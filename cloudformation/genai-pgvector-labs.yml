@@ -85,14 +85,14 @@ Parameters:
   AssetsBucketName:
     Type: String
     Default: ws-assets-prod-iad-r-pdx-f3b3f9f1a7d6a3d0
-    Description: >
+    Description: >-
       S3 bucket holding prereq.sh and the psycopg Lambda layer zips. Must be in
       the same region as the stack. Workshop Studio supplies this automatically.
 
   AssetsBucketPrefix:
     Type: String
     Default: 31d6eec7-687f-495c-8ad6-aa7f38c803fb/
-    Description: >
+    Description: >-
       Key prefix within AssetsBucketName, including the trailing slash.
       Workshop Studio supplies this automatically.
 
