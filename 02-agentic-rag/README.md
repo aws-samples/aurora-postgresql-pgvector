@@ -92,9 +92,13 @@ conversation when you switch the toggle. The tool calls the Knowledge Base in `A
 
 ## Run it locally
 
-You need Python 3.13, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
+You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
 pgvector 0.8 or later, and AWS credentials that can call `amazon.titan-embed-text-v2:0` and the
 Claude model the agent uses in your Region.
+
+uv 0.11.21 cannot download Python 3.14.11 (`uv python install 3.14.11` fails with "No
+download found"), so install that interpreter first, from python.org or your package
+manager. `uv sync --locked` then finds it through the `.python-version` file.
 
 ```bash
 uv sync --locked

@@ -182,10 +182,14 @@ that names the message number when a message in the sorted set has expired or be
 
 ## Run it locally
 
-You need Python 3.13, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
+You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
 pgvector 0.8 or later, a Valkey 9 endpoint in cluster mode with the search module and TLS (the
 cache from module 6), and AWS credentials that can call `amazon.titan-embed-text-v2:0` and
 `global.anthropic.claude-haiku-5-5` in your Region.
+
+uv 0.11.21 cannot download Python 3.14.11 (`uv python install 3.14.11` fails with "No
+download found"), so install that interpreter first, from python.org or your package
+manager. `uv sync --locked` then finds it through the `.python-version` file.
 
 ```bash
 uv sync --locked

@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.14.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Aurora PostgreSQL](https://img.shields.io/badge/Aurora_PostgreSQL-18.3-527FFF?style=for-the-badge&logo=amazonrds&logoColor=white)](https://aws.amazon.com/rds/aurora/)
 [![Amazon Bedrock](https://img.shields.io/badge/Amazon-Bedrock-FF9900?style=for-the-badge&logo=amazonwebservices&logoColor=white)](https://aws.amazon.com/bedrock/)
 [![Claude Sonnet 5](https://img.shields.io/badge/Claude-Sonnet_5-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://aws.amazon.com/bedrock/claude/)
@@ -63,7 +63,7 @@ You will need:
 - An AWS account with permissions for the services used by the selected lab.
 - Amazon Bedrock model access (Claude Sonnet 5, Claude Haiku 4.5, and Titan Text Embeddings V2) for labs that generate embeddings or text.
 - An Aurora PostgreSQL 18.3 cluster with the `vector` extension enabled.
-- Python 3.13+ and PostgreSQL client tools.
+- Python 3.14.11 and PostgreSQL client tools.
 
 Dependencies are locked once at the repository root (`pyproject.toml` and `uv.lock`). Labs include their own `.env` example, notebook, or Streamlit app. Start with the README in the lab directory you want to run.
 
@@ -81,7 +81,7 @@ Dependencies are locked once at the repository root (`pyproject.toml` and `uv.lo
 | Component | Standard |
 | --- | --- |
 | Aurora PostgreSQL | 18.3 (`aurora-postgresql18` parameter group family) |
-| Python | 3.13+ |
+| Python | 3.14.11 |
 | Generation model | Claude Sonnet 5 via the Bedrock global cross-region inference profile (`global.anthropic.claude-sonnet-5`); Claude Haiku 4.5 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`) on latency-sensitive paths |
 | Embeddings | Amazon Titan Text Embeddings V2 (`amazon.titan-embed-text-v2:0`, 1024 dimensions); vector columns are `vector(1024)` |
 | Vector indexing | pgvector HNSW with cosine distance (`vector_cosine_ops`, `<=>`) |
@@ -94,12 +94,12 @@ Every lab reads its model IDs from environment variables (`BEDROCK_MODEL_ID`, `E
 
 The hosted workshop environment is pre-configured with:
 
-- Python 3.13+ with the required ML and application libraries.
+- Python 3.14.11 with the required ML and application libraries.
 - PostgreSQL 18 client tools.
 - AWS CLI and AWS SDKs.
 - Jupyter notebook and Streamlit support.
 
-For local or self-managed environments, run `uv sync --locked` from the repository root.
+For local or self-managed environments, run `uv sync --locked` from the repository root with Python 3.14.11 installed. uv 0.11.21 cannot download that version itself, so install it first; uv then finds it through the `.python-version` file.
 
 ## Security and Cost Notes
 
