@@ -8,6 +8,7 @@ other order are garbage collected at once instead of at some later point.
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -307,8 +308,51 @@ def test_the_message_names_both_causes_of_a_silent_start_and_the_check_for_each(
     assert "uv sync --locked --project 04-mcp-data-agent/mcp-server" in fix
     for step in ("Secrets Manager", "looks up the cluster", "RDS Data API"):
         assert step in fix
-    assert "will not help" in fix and "`workshop-refresh-env`" in fix
-    assert "run the command again" not in fix
+    assert "may not help" in fix and "will not help" not in fix
+    assert "`workshop-refresh-env`" in fix and "run the command again" not in fix
+    assert "so look at the next cause" in fix and "there the cause" not in fix
+    assert "If it reports nothing wrong" in fix and "execute-statement" in fix
+    assert "start it again from a terminal where you ran `workshop-refresh-env`" in fix
+    assert "keeps the environment it started with" in fix
+
+
+def data_api_check(fix: str) -> str:
+    """Return the ``aws rds-data execute-statement`` command in ``fix``, without its backticks."""
+    found = re.search(r"`(aws rds-data execute-statement [^`]*)`", fix)
+    assert found, fix
+    return found[1]
+
+
+def test_the_data_api_check_uses_the_cluster_secret_database_and_region_the_server_gets(
+    monkeypatch,
+):
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", READER_SECRET)
+    monkeypatch.setenv("AWS_REGION", "us-east-2")
+    launched = []
+    monkeypatch.setattr(analytics, "launch_client", launched.append)
+    analytics.mcp_client()
+    server = dict(zip(launched[0][::2], launched[0][1::2], strict=True))
+
+    fix = analytics.server_start_problem()["fix"]
+    check = shlex.split(os.path.expandvars(data_api_check(fix)))
+
+    assert check[:3] == ["aws", "rds-data", "execute-statement"]
+    assert dict(zip(check[3::2], check[4::2], strict=True)) == {
+        "--resource-arn": server["--db_cluster_arn"],
+        "--secret-arn": server["--secret_arn"],
+        "--database": server["--database"],
+        "--sql": "SELECT 1",
+        "--region": server["--region"],
+    }
+
+
+def test_every_dollar_sign_in_the_message_is_inside_a_code_span():
+    problem = analytics.server_start_problem()
+    text = f"{problem['error']}\n\n{problem['fix']}"
+
+    assert "$" in text
+    assert "$" not in re.sub(r"`[^`\n]*`", "", text)
 
 
 def test_a_client_timeout_at_startup_is_reported_as_a_failed_start():

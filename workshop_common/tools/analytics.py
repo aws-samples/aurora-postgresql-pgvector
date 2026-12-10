@@ -268,14 +268,20 @@ def server_start_problem() -> dict[str, str]:
         "- DB_CLUSTER_ARN is wrong: check it in ~/.workshop/pg-env.sh.\n"
         "- The server was still installing its packages on a first start, so it did not answer "
         f"within {STARTUP_TIMEOUT_SECONDS} seconds and printed no error line: run `uv sync "
-        "--locked --project 04-mcp-data-agent/mcp-server`, then start the agent again. The "
-        "workshop's Code Editor runs that command during setup, so there the cause is the next "
-        "one.\n"
+        "--locked --project 04-mcp-data-agent/mcp-server`, then start the agent again. On the "
+        "workshop's Code Editor, setup already ran that command, so look at the next cause.\n"
         "- The server's AWS calls had not finished by then. Before it answers, it reads the "
         "reader secret from Secrets Manager, looks up the cluster and runs a query through the "
-        "RDS Data API, so starting the agent again will not help. Run `workshop-refresh-env`: "
+        "RDS Data API, so starting the agent again may not help. Run `workshop-refresh-env`: "
         "it calls Amazon RDS and Secrets Manager from this terminal and says which call failed "
-        "and why. Fix what it reports, then start the agent again.",
+        "and why. It does not read the reader secret or use the Data API. If it reports nothing "
+        "wrong, run a query the way the server does: `aws rds-data execute-statement "
+        '--resource-arn "$DB_CLUSTER_ARN" --secret-arn "$MCP_READER_SECRET_ARN" '
+        f'--database {DATABASE} --sql "SELECT 1" --region "$AWS_REGION"`. The command prints a '
+        "record with the value 1 when the query works, and an error when it does not. Fix what "
+        "either command reports, then start the agent again. If you use the app, stop it and "
+        "start it again from a terminal where you ran `workshop-refresh-env`, because the "
+        "running app keeps the environment it started with.",
     )
 
 
