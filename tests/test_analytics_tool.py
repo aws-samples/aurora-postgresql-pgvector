@@ -416,7 +416,7 @@ def test_a_normal_stop_closes_the_session_and_ends_its_thread_and_the_server(ser
     assert runtime_warnings(caught) == []
 
 
-def test_a_second_stop_returns_at_once_and_the_client_stays_stopped(either_client):
+def test_a_second_stop_returns_and_the_client_stays_stopped(either_client):
     client = either_client(FAKE_SERVER)
     start(client)
     pid = server_pid(client)
