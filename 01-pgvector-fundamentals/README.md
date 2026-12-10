@@ -73,16 +73,25 @@ uv run python 01-pgvector-fundamentals/load_products.py
 
 It embeds the catalog and loads it through the same functions as the notebook, in
 `workshop_common/catalog.py`, then adds the full-text column that `search_products` reads.
-Embedding takes a few minutes. It ends with one line:
+Embedding takes a few minutes. It ends with two lines:
 
 ```text
 Loaded 10,002 rows into products in <seconds> s: <new> new, <updated> updated. products now holds 10,002 rows.
+The Lab 1 vector indexes are not built: Lab 1, task 2 builds products_embedding_hnsw (notebook section 3), and Lab 1, task 3 builds products_embedding_halfvec (notebook section 5). Until then, a vector search reads every row.
 ```
 
-Running it again replaces the rows with the same values. It keeps the table, so Lab 4's views and
-foreign key stay in place. The script does not build the HNSW and `halfvec` indexes from
-sections 3 and 5 of the notebook, and it removes them if they exist. Searches still work without
-them, by scanning the table.
+A load keeps the table, so Lab 4's views and foreign key stay in place. It removes the HNSW and
+`halfvec` indexes if they exist, and searches still work without them.
+
+When `products` already holds all 10,002 catalog rows with their embeddings, as it does after
+the notebook, the script embeds, loads and drops nothing, and prints:
+
+```text
+products already holds all 10,002 catalog rows with their embeddings. Nothing was embedded, loaded or dropped.
+```
+
+If the full-text column is missing, it adds only that column, and the line ends with
+`Added the full-text column that search_products reads.`
 
 ## How it works
 

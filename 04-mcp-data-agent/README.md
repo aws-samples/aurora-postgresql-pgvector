@@ -103,9 +103,10 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
    and `SELECT` on the views again and prints each grant. If not, it tells you that
    `setup_reader.py` is the next step.
 
-   The views and a foreign key depend on Lab 1's `products` table. Lab 1's load cell and
-   `load_products.py` keep the table and replace its rows, so you can load Lab 1 again without
-   touching Lab 4.
+   The views and a foreign key depend on Lab 1's `products` table. Lab 1's load cell keeps the
+   table and replaces its rows. `load_products.py` does the same, or changes nothing when the
+   table already holds the whole catalog. Either way you can load Lab 1 again without touching
+   Lab 4.
 
 2. Create the reader role from the secret:
 

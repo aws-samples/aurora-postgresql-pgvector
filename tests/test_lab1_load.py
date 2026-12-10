@@ -41,6 +41,15 @@ LATER_SECTIONS_DDL = (
     "(to_tsvector('english', coalesce(product_name, ''))) STORED",
     "CREATE INDEX products_search_vector_gin ON products USING gin (search_vector)",
 )
+ALREADY_LOADED = (
+    "products already holds all 30 catalog rows with their embeddings. Nothing was embedded, "
+    "loaded or dropped."
+)
+INDEXES_NOT_BUILT = (
+    "The Lab 1 vector indexes are not built: Lab 1, task 2 builds products_embedding_hnsw "
+    "(notebook section 3), and Lab 1, task 3 builds products_embedding_halfvec (notebook section "
+    "5). Until then, a vector search reads every row."
+)
 VIEWS = ["customers", "order_items", "order_lines", "order_lines_history", "orders", "products"]
 
 
@@ -250,19 +259,57 @@ def test_the_notebook_and_the_script_build_the_same_table(
     assert from_notebook["indexes"] == ["products_pkey", "products_search_vector_gin"]
 
 
-def test_running_the_script_twice_prints_the_count_and_time_and_keeps_the_table(
+def no_embedding(monkeypatch):
+    monkeypatch.setattr(shared, "embed", lambda text: pytest.fail("embedded a loaded catalog"))
+
+
+def test_the_script_loads_a_partial_table_and_says_the_lab_1_indexes_are_not_built(
     catalog_db, fake_catalog, load_lab_module, capsys
 ):
-    first = SUMMARY.search(run_script(load_lab_module, capsys))
-    table = products_table()
-    second = SUMMARY.search(run_script(load_lab_module, capsys))
+    out = run_script(load_lab_module, capsys)
 
-    assert first.groupdict() == {"rows": "30", "new": "6", "updated": "24", "total": "30"}
-    assert second.groupdict() == {"rows": "30", "new": "0", "updated": "30", "total": "30"}
+    summary = SUMMARY.search(out)
+    assert summary.groupdict() == {"rows": "30", "new": "6", "updated": "24", "total": "30"}
+    assert out.splitlines()[-1] == INDEXES_NOT_BUILT
+
+
+def test_a_second_run_finds_the_catalog_loaded_and_embeds_nothing(
+    catalog_db, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    run_script(load_lab_module, capsys)
+    table = products_table()
+    no_embedding(monkeypatch)
+
+    out = run_script(load_lab_module, capsys)
+
+    assert out == f"{ALREADY_LOADED}\n"
     assert products_table() == table
 
 
-def test_the_script_after_lab_1_and_lab_4_keeps_lab_4_and_search(
+def test_the_script_after_a_complete_lab_1_keeps_its_indexes_and_lab_4(
+    seeded_reader, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    run_script(load_lab_module, capsys)
+    with connect() as db:
+        for statement in LATER_SECTIONS_DDL[:2]:
+            db.execute(statement)
+    before, table = lab4_state(), products_table()
+    no_embedding(monkeypatch)
+
+    out = run_script(load_lab_module, capsys)
+
+    assert out == f"{ALREADY_LOADED}\n"
+    assert lab4_state() == before
+    assert products_table() == table
+    assert table["indexes"] == [
+        "products_embedding_halfvec",
+        "products_embedding_hnsw",
+        "products_pkey",
+        "products_search_vector_gin",
+    ]
+
+
+def test_the_script_after_a_partial_lab_1_and_lab_4_drops_the_indexes_and_says_so(
     seeded_reader, fake_catalog, load_lab_module, capsys
 ):
     with connect() as db:
@@ -271,14 +318,55 @@ def test_the_script_after_lab_1_and_lab_4_keeps_lab_4_and_search(
             db.execute(statement)
     before = lab4_state()
 
-    run_script(load_lab_module, capsys)
+    out = run_script(load_lab_module, capsys)
 
+    assert out.splitlines()[-1] == INDEXES_NOT_BUILT
     assert lab4_state() == before
     assert products_table()["indexes"] == ["products_pkey", "products_search_vector_gin"]
     query = fake_catalog["text"][0]
     with connect() as db:
         vector = np.asarray(shared.embed(query), dtype=np.float32)
         assert run_hybrid(db, vector, "Renamed product 0", 5)[0][0] == "P000"
+
+
+def test_a_loaded_catalog_without_the_full_text_column_gets_only_that_column(
+    catalog_db, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    run_script(load_lab_module, capsys)
+    with connect() as db:
+        db.execute("ALTER TABLE products DROP COLUMN search_vector")
+        db.execute(LATER_SECTIONS_DDL[0])
+    no_embedding(monkeypatch)
+
+    out = run_script(load_lab_module, capsys)
+
+    assert out == (
+        f"{ALREADY_LOADED} Added the full-text column that search_products reads.\n"
+    )
+    table = products_table()
+    assert "search_vector" in table["columns"]
+    assert table["indexes"] == [
+        "products_embedding_hnsw",
+        "products_pkey",
+        "products_search_vector_gin",
+    ]
+
+
+def test_a_row_without_an_embedding_makes_the_script_load_again(
+    catalog_db, fake_catalog, load_lab_module, capsys
+):
+    run_script(load_lab_module, capsys)
+    with connect() as db:
+        db.execute("ALTER TABLE products ALTER COLUMN embedding DROP NOT NULL")
+        db.execute("UPDATE products SET embedding = NULL WHERE id = 'P003'")
+
+    out = run_script(load_lab_module, capsys)
+
+    summary = SUMMARY.search(out)
+    assert summary.groupdict() == {"rows": "30", "new": "0", "updated": "30", "total": "30"}
+    with connect() as db:
+        missing = db.execute("SELECT count(*) FROM products WHERE embedding IS NULL").fetchone()
+        assert missing[0] == 0
 
 
 def test_the_script_without_pghost_exits_1_with_the_fix_before_embedding(
