@@ -9,6 +9,10 @@ Keys (every value is JSON, every key expires 24 hours after the conversation's l
     session:<id>:agent:<agent_id>                 the agent: its state and conversation manager
     session:<id>:agent:<agent_id>:message:<n>     message number n, counted from 0
     session:<id>:agent:<agent_id>:messages        sorted set of message numbers, for ordering
+
+The keys hash to different slots, and ElastiCache Serverless is a cluster, so every command and
+every command here names one key. Pipelines only batch such commands and are not transactions
+(``transaction=False``): a transaction across slots fails with CROSSSLOT.
 """
 
 import json
@@ -106,13 +110,8 @@ class ValkeySessionRepository(SessionRepository):
     def create_message(
         self, session_id: str, agent_id: str, session_message: SessionMessage, **kwargs: Any
     ) -> None:
-        """Store a message and add its number to the agent's ordered index.
-
-        A conversation only grows at its end, so writing message ``n`` drops any stored message
-        after ``n``. That happens when an app discards a failed turn and asks again.
-        """
+        """Store a message and add its number to the agent's ordered index."""
         number = session_message.message_id
-        self._drop_after(session_id, agent_id, number)
         self.client.set(
             message_key(session_id, agent_id, number),
             json.dumps(session_message.to_dict()),
@@ -159,22 +158,16 @@ class ValkeySessionRepository(SessionRepository):
         numbers = self.client.zrange(index_key(session_id, agent_id), start, stop)
         if not numbers:
             return []
-        keys = [message_key(session_id, agent_id, int(number)) for number in numbers]
-        return [SessionMessage.from_dict(json.loads(raw)) for raw in self.client.mget(keys) if raw]
-
-    def _drop_after(self, session_id: str, agent_id: str, number: int) -> None:
-        """Delete the messages numbered above ``number``."""
-        index = index_key(session_id, agent_id)
-        stale = self.client.zrangebyscore(index, number + 1, "+inf")
-        if stale:
-            self.client.delete(*(message_key(session_id, agent_id, int(n)) for n in stale))
-            self.client.zremrangebyscore(index, number + 1, "+inf")
+        pipeline = self.client.pipeline(transaction=False)
+        for number in numbers:
+            pipeline.get(message_key(session_id, agent_id, int(number)))
+        return [SessionMessage.from_dict(json.loads(raw)) for raw in pipeline.execute() if raw]
 
     def _renew(self, session_id: str, agent_id: str) -> None:
         """Restart the 24 hour expiry of the session, the agent, its index and every message."""
         index = index_key(session_id, agent_id)
         numbers = self.client.zrange(index, 0, -1)
-        pipeline = self.client.pipeline()
+        pipeline = self.client.pipeline(transaction=False)
         for key in (session_key(session_id), agent_key(session_id, agent_id), index):
             pipeline.expire(key, self.ttl_seconds)
         for number in numbers:

@@ -59,6 +59,12 @@ class ScriptedSearchClient(fakeredis.FakeValkey):
         self.search_reply = search_reply if search_reply is not None else [0]
         self.search_commands = []
 
+    def pipeline(self, transaction=True, shard_hint=None):
+        """Refuse transactions: search does not promise read-after-write inside MULTI/EXEC."""
+        if transaction:
+            raise ResponseError("this test client has no transactions")
+        return super().pipeline(transaction=False, shard_hint=shard_hint)
+
     def execute_command(self, *args, **options):
         name = str(args[0])
         if not name.startswith("FT."):

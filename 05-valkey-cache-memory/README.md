@@ -135,7 +135,8 @@ hours after the conversation's last write.
 `read_session`, `read_agent` and `read_message` read the keys above. `list_messages` reads the
 sorted set by rank for `offset` and `limit`, then the message keys. Tool calls and results are
 stored as they are: an assistant `toolUse` message and the user `toolResult` message that answers
-it. IDs may hold only letters, digits, `_`, `.` and `-`, so one ID can never reach another
+it. ElastiCache Serverless is a cluster and these keys hash to different slots, so every command
+names one key and no pipeline is a transaction. IDs may hold only letters, digits, `_`, `.` and `-`, so one ID can never reach another
 session's keys.
 
 ## Run it locally

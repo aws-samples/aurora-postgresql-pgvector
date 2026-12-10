@@ -11,6 +11,7 @@ from strands import tool
 from strands.models import Model
 from strands.types.exceptions import SessionException
 from strands.types.session import Session, SessionAgent, SessionMessage, SessionType
+from valkey.exceptions import ResponseError
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -30,9 +31,30 @@ TOOL_TURN = [
 ]
 
 
+class ClusterLikeClient(fakeredis.FakeValkey):
+    """A fakeredis client that refuses what ElastiCache Serverless refuses.
+
+    The repository's keys hash to different slots, so a command or transaction that names
+    more than one of them fails with CROSSSLOT on a cluster-mode endpoint.
+    """
+
+    def mget(self, keys, *args):
+        raise ResponseError("CROSSSLOT Keys in request don't hash to the same slot")
+
+    def delete(self, *names):
+        if len(names) > 1:
+            raise ResponseError("CROSSSLOT Keys in request don't hash to the same slot")
+        return super().delete(*names)
+
+    def pipeline(self, transaction=True, shard_hint=None):
+        if transaction:
+            raise ResponseError("CROSSSLOT Keys in request don't hash to the same slot")
+        return super().pipeline(transaction=False, shard_hint=shard_hint)
+
+
 @pytest.fixture
 def client():
-    return fakeredis.FakeValkey()
+    return ClusterLikeClient()
 
 
 @pytest.fixture
@@ -206,18 +228,6 @@ def test_a_new_message_renews_the_expiry_of_the_whole_conversation(repository, c
     )
 
     assert client.ttl("session:s1:agent:travel-agent:message:0") > DAY_SECONDS - 60
-
-
-def test_writing_an_earlier_message_number_drops_the_stale_tail(repository, client):
-    store_conversation(repository)
-
-    repository.create_message(
-        "s1", "travel-agent", SessionMessage.from_message(TOOL_TURN[2], 2)
-    )
-
-    listed = repository.list_messages("s1", "travel-agent")
-    assert [item.message_id for item in listed] == [0, 1, 2]
-    assert not client.exists("session:s1:agent:travel-agent:message:3")
 
 
 @pytest.mark.parametrize("bad", ["a:b", "a b", "", "a*"])

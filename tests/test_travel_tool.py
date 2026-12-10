@@ -85,7 +85,7 @@ def test_a_missing_table_names_the_loader_that_creates_it(travel_db, monkeypatch
 
 
 def test_missing_database_settings_are_an_error_not_an_exception(monkeypatch):
-    monkeypatch.delenv("PGHOST")
+    monkeypatch.delenv("PGHOST", raising=False)
     monkeypatch.setattr(travel, "embed", lambda query: _axis(0))
 
     found = search_travel_knowledge("anything")

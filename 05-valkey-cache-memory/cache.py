@@ -109,7 +109,7 @@ class SemanticCache:
             ValueError: If ``question`` is blank.
         """
         key = KEY_PREFIX + hashlib.sha256(question.encode()).hexdigest()
-        pipeline = self.client.pipeline()
+        pipeline = self.client.pipeline(transaction=False)
         pipeline.hset(
             key,
             mapping={
