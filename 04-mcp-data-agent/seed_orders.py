@@ -10,15 +10,20 @@ same rows every time. The data tells one story, so the lab's year-over-year ques
 answers worth explaining (January to November 2026 against January to November 2025, revenue
 being quantity times unit price over delivered and shipped orders):
 
-- The store grows modestly, about 15% overall. Segments diverge: ``small_business`` about +30%,
-  ``consumer`` about +12%, ``enterprise`` about -8%. Enterprise buys in bulk, so its share of
-  revenue is larger than its share of orders. Items above 100 are sold one at a time, and demand
-  falls as price rises.
-- Categories diverge: ``Electronics`` and ``Video Games`` climb, ``Toys & Games`` grows slowly,
-  ``Grocery & Gourmet Food`` declines (``CATEGORY_TRENDS``); every other category gets a seeded
-  trend between -5% and +15%. A trend moves a category's share of order lines, so each category
-  grows by its trend plus or minus what the store as a whole does: the named trends are targets
-  that the store's growth lifts by several points.
+- The store grows modestly, about 16% overall. Segments diverge in orders: ``small_business``
+  about +30%, ``consumer`` about +12%, ``enterprise`` about -8% (``SEGMENT_TRENDS``). Enterprise
+  buys in bulk, so its share of revenue is larger than its share of orders. Items above $100 are
+  sold one at a time, and demand falls as price rises.
+- Big categories sell the most, with diminishing returns (a category's weight is its number of
+  products to the power 0.8), and inside a category a few best sellers lead and the long tail
+  sells little: a product's popularity follows a seeded rank. No product is in more than 1% of
+  the orders.
+- Categories grow by revenue targets (``CATEGORY_GROWTH``): ``Home & Kitchen`` about +35%,
+  ``Sports & Outdoors`` about +25% and ``Baby Products`` about -15%, while ``Toys & Games``, the
+  largest category, grows with the store. Every other category draws a target within 5 points
+  of the store's growth, and those targets shift down together to give up the share the named
+  ones gain (``category_trends``), so the rest of the catalog grows more slowly than the store.
+  A category of a few products sells a few dozen lines a year, so its growth swings widely.
 - Seasonality applies in both years: January and February are slow, July has a Prime Day bump,
   November is the busiest month, and Black Friday to Cyber Monday (2025-11-28 to 2025-12-01 and
   2026-11-27 to 2026-11-30) run at three times the surrounding daily rate.
@@ -27,6 +32,11 @@ being quantity times unit price over delivered and shipped orders):
   the top 10% of customers place about 40% of the orders.
 - Orders are ``shipped`` only in the last 14 days of the window (most of those are); older
   orders are delivered, cancelled (about 6%) or returned (about 6%).
+
+Order sizes, statuses, products and quantities come from evenly spread sequences (``_Spread``)
+rather than independent draws, so every segment's and category's totals follow the design to
+within a few lines. The story therefore holds for almost any seed, not only ``SEED``: the tests
+check it on 20 seeds.
 
 Orders before 2026-01-01 are history: they go to Amazon S3 as Parquet files (one per quarter of
 2025, in the bucket named by ``LAKE_BUCKET``), and Aurora reads them in place through the
@@ -57,7 +67,7 @@ from workshop_common import lake
 from workshop_common.bedrock import REGION
 from workshop_common.db import connect, table_exists
 
-SEED = 20261384
+SEED = 20261395
 CUSTOMERS = 2000
 ORDERS = 20000
 WINDOW_START = datetime(2025, 1, 1, tzinfo=timezone.utc)
@@ -74,6 +84,7 @@ REGION_WEIGHTS = (40, 30, 20, 10)
 SHIPPING_DAYS = 14
 RECENT_STATUSES = (("shipped", "delivered", "cancelled"), (80, 12, 8))
 SETTLED_STATUSES = (("delivered", "cancelled", "returned"), (88, 6, 6))
+REVENUE_STATUSES = frozenset({"delivered", "shipped"})
 MAX_ITEMS_PER_ORDER = 4
 QUANTITY_PROFILES = {
     "consumer": ((1, 2, 3, 4, 5), (60, 25, 8, 5, 2)),
@@ -82,19 +93,27 @@ QUANTITY_PROFILES = {
 }
 SINGLE_UNIT_PRICE = 100
 FULL_DEMAND_PRICE = 50.0
-
-# The story the data tells, Jan-Nov 2026 against Jan-Nov 2025. Each trend is a yearly growth rate:
-# a segment's orders and a category's share of order lines move along it, smoothly through time.
-SEGMENT_TRENDS = {"consumer": 0.12, "small_business": 0.30, "enterprise": -0.08}
-CATEGORY_TRENDS = {
-    "Electronics": 0.35,
-    "Video Games": 0.30,
-    "Toys & Games": 0.06,
-    "Grocery & Gourmet Food": -0.15,
+MEAN_QUANTITY = {
+    segment: sum(q * w for q, w in zip(*profile)) / sum(profile[1])
+    for segment, profile in QUANTITY_PROFILES.items()
 }
-OTHER_TREND_RANGE = (-0.05, 0.15)
-CATEGORY_TRAFFIC_EXPONENT = 0.5
-MIN_CATEGORY_TRAFFIC = 30.0
+
+# The story the data tells, Jan-Nov 2026 against Jan-Nov 2025. A segment's orders grow by its
+# trend; a category's revenue grows by its target (see category_trends).
+SEGMENT_TRENDS = {"consumer": 0.12, "small_business": 0.30, "enterprise": -0.08}
+CATEGORY_GROWTH = {
+    "Home & Kitchen": 0.35,
+    "Sports & Outdoors": 0.25,
+    "Baby Products": -0.15,
+}
+STORE_PACED_CATEGORY = "Toys & Games"
+OTHER_GROWTH_SPREAD = 0.05
+LOWEST_TARGET = -0.5
+CATEGORY_SIZE_EXPONENT = 0.8
+POPULARITY_EXPONENT = 0.7
+POPULARITY_OFFSET = 10
+GOLDEN_STEP = (math.sqrt(5) - 1) / 2
+SILVER_STEP = math.sqrt(2) - 1
 MONTH_INDEX = (0.82, 0.80, 0.95, 0.97, 1.00, 0.98, 1.12, 0.97, 1.00, 1.05, 1.25, 1.15)
 HOLIDAY_DAYS = frozenset(
     {date(2025, 11, 28) + timedelta(days=n) for n in range(4)}
@@ -232,6 +251,13 @@ def generate_customers(rng: random.Random) -> list[Customer]:
 
     Purchase frequency (``activity``) is log-normal, so a tenth of the customers place roughly
     40% of the orders.
+
+    Args:
+        rng: The seeded generator; the only source of randomness.
+
+    Returns:
+        ``CUSTOMERS`` customers numbered from 1, each with a segment, region, signup time, the
+        end of its activity and its purchase frequency.
     """
     customers = []
     for number in range(1, CUSTOMERS + 1):
@@ -245,16 +271,49 @@ def generate_customers(rng: random.Random) -> list[Customer]:
     return customers
 
 
-def category_trends(rng: random.Random, categories: list[str]) -> dict[str, float]:
-    """Return each category's yearly trend: the named ones, a seeded draw for the rest.
+def _category_weight(size: int) -> float:
+    """Return a category's share weight: its number of products, with diminishing returns."""
+    return size**CATEGORY_SIZE_EXPONENT
 
-    Named categories absent from ``categories`` are ignored. The others are drawn in sorted
-    order, so the same seed gives the same trends.
+
+def category_trends(
+    rng: random.Random, sizes: dict[str, int], store_growth: float
+) -> dict[str, float]:
+    """Return each category's revenue growth target, January to November 2026 over 2025.
+
+    The named categories take ``CATEGORY_GROWTH``, ``STORE_PACED_CATEGORY`` takes the store's
+    growth, and every other category draws a target within ``OTHER_GROWTH_SPREAD`` of it. A
+    category's share of order lines moves by ``(1 + target) / (1 + store_growth)`` a year, and
+    the shares add up to one, so the targets weighted by share of lines must average
+    ``store_growth``: the drawn targets shift together by whatever the named ones add (on lab 1's
+    catalog, about six points down), never below ``LOWEST_TARGET``.
+
+    Args:
+        rng: The seeded generator. Targets are drawn in sorted category order, so the same seed
+            gives the same targets.
+        sizes: The number of priced products in each category of the catalog. Named categories
+            missing from it are ignored.
+        store_growth: The growth the order plan gives the store (see ``_store_growth``).
+
+    Returns:
+        The target of every category in ``sizes``.
     """
-    return {
-        name: CATEGORY_TRENDS[name] if name in CATEGORY_TRENDS else rng.uniform(*OTHER_TREND_RANGE)
-        for name in sorted(categories)
-    }
+    targets, drawn = {}, []
+    for name in sorted(sizes):
+        if name in CATEGORY_GROWTH:
+            targets[name] = CATEGORY_GROWTH[name]
+        elif name == STORE_PACED_CATEGORY:
+            targets[name] = store_growth
+        else:
+            targets[name] = store_growth + rng.uniform(-OTHER_GROWTH_SPREAD, OTHER_GROWTH_SPREAD)
+            drawn.append(name)
+    if drawn:
+        weights = {name: _category_weight(size) for name, size in sizes.items()}
+        excess = sum(weights[name] * (targets[name] - store_growth) for name in targets)
+        shift = excess / sum(weights[name] for name in drawn)
+        for name in drawn:
+            targets[name] = max(LOWEST_TARGET, targets[name] - shift)
+    return targets
 
 
 def _growth_factor(trend: float, day: int) -> float:
@@ -274,16 +333,17 @@ def _day_demand(rng: random.Random) -> list[float]:
 
 
 def _allocate_orders(rng: random.Random, demand: list[float]) -> list[tuple[int, str]]:
-    """Spread exactly ``ORDERS`` over ``(day, segment)`` cells in proportion to their demand.
+    """Spread exactly ``ORDERS`` over ``(segment, day)`` cells in proportion to their demand.
 
     A cell's demand is the day's rate times the segment's base weight times the segment's trend.
-    Evenly spaced points along the cumulative demand, from one random start, pick the cells, so
-    every cell gets its expected count to within one order.
+    Evenly spaced points along the cumulative demand, from one random start, pick the cells. The
+    cells run segment by segment, so every run of a segment's days (a year, say) gets its
+    expected number of orders to within one.
     """
     cells = [
         (day, segment, rate * weight * _growth_factor(SEGMENT_TRENDS[segment], day))
-        for day, rate in enumerate(demand)
         for segment, weight in zip(SEGMENTS, SEGMENT_WEIGHTS)
+        for day, rate in enumerate(demand)
     ]
     step = sum(cell[2] for cell in cells) / ORDERS
     point = rng.random() * step
@@ -297,6 +357,26 @@ def _allocate_orders(rng: random.Random, demand: list[float]) -> list[tuple[int,
     while len(placed) < ORDERS:
         placed.append(placed[-1])
     return placed
+
+
+class _Spread:
+    """Evenly spread picks: the values ``start + n * step`` modulo 1, from a seeded start.
+
+    Any run of these values (a low-discrepancy sequence) falls in each part of [0, 1) in
+    proportion to its length, give or take one value, so picks made through it follow their
+    weights over any stretch of time instead of drifting by chance. Kinds of pick that advance
+    together use different steps (the golden and silver ratios), so they are not correlated.
+    """
+
+    def __init__(self, rng: random.Random, step: float):
+        self.value = rng.random()
+        self.step = step
+
+    def pick(self, cumulative: list[float]) -> int:
+        """Return the index of the next pick, for weights given as running totals."""
+        self.value = (self.value + self.step) % 1.0
+        index = bisect.bisect(cumulative, self.value * cumulative[-1])
+        return min(index, len(cumulative) - 1)
 
 
 class _Roster:
@@ -326,78 +406,124 @@ class _Roster:
         return rng.choices(active, [c.activity for c in active])[0]
 
 
-class _Shelf:
-    """The products, picked by a category whose weight follows its trend, then a product in it.
+def _price_effect(price: Any) -> float:
+    """Return how much a price leaves of a product's demand: all of it up to FULL_DEMAND_PRICE."""
+    price = float(price)
+    return 1.0 if price <= FULL_DEMAND_PRICE else FULL_DEMAND_PRICE / price
 
-    A category's weight on a day is ``len(products) ** 0.5`` (at least ``MIN_CATEGORY_TRAFFIC``)
-    times its trend factor, so a small category still sells and a category's share of lines moves
-    with its trend. ``plan`` hands out each day's lines to the categories by those weights, so
-    the totals follow them closely instead of drifting by chance. Within a category products come
-    from a shuffled deck, so every product sells about equally often.
+
+def _demand_curve(
+    rng: random.Random, products: list[tuple[str, Any, str]]
+) -> tuple[list[tuple[str, Any, str]], list[float]]:
+    """Return a category's products in price order and the running total of their demand.
+
+    A product's demand is its popularity, ``(rank + POPULARITY_OFFSET) ** -POPULARITY_EXPONENT``
+    for a seeded random rank, times its price effect. Price order makes a run of evenly spread
+    picks cover cheap and dear products in proportion, so revenue follows the demand too.
+    """
+    ranked = list(products)
+    rng.shuffle(ranked)
+    demand = {
+        product[0]: (rank + POPULARITY_OFFSET) ** -POPULARITY_EXPONENT * _price_effect(product[1])
+        for rank, product in enumerate(ranked, start=1)
+    }
+    by_price = sorted(products, key=lambda product: (product[1], product[0]))
+    return by_price, list(itertools.accumulate(demand[product[0]] for product in by_price))
+
+
+class _Shelf:
+    """The products, picked line by line: a category planned for the day, then a product in it.
+
+    On day ``d`` a category's weight is ``_category_weight(len(products))`` times
+    ``(1 + target) ** (d / 365)``, and the day's lines go to the categories in proportion to
+    their weights. The targets average the store's growth (``category_trends``), so a category's
+    share of lines moves by ``(1 + target) / (1 + store growth)`` a year. Inside a category a few
+    products sell most (``_demand_curve``). Each segment has its own evenly spread picks in each
+    category, for products and for quantities, so every segment buys each category's products
+    and quantities in proportion to their weights.
     """
 
-    def __init__(self, rng: random.Random, products: list[tuple[str, Any, str]]):
+    def __init__(
+        self, rng: random.Random, products: list[tuple[str, Any, str]], store_growth: float
+    ):
         by_category: dict[str, list[tuple[str, Any, str]]] = {}
-        for product in products:
+        for product in sorted(products):
             by_category.setdefault(product[2], []).append(product)
         self.names = sorted(by_category)
-        self.trends = category_trends(rng, self.names)
-        self.base = [
-            max(MIN_CATEGORY_TRAFFIC, len(by_category[name]) ** CATEGORY_TRAFFIC_EXPONENT)
-            for name in self.names
+        self.everything = sorted(products)
+        self.category = {product[0]: product[2] for product in self.everything}
+        self.products, self.cumulative = {}, {}
+        for name in self.names:
+            self.products[name], self.cumulative[name] = _demand_curve(rng, by_category[name])
+        sizes = {name: len(by_category[name]) for name in self.names}
+        self.largest = max(self.names, key=lambda name: (sizes[name], name))
+        self.weights = {name: _category_weight(size) for name, size in sizes.items()}
+        self.trends = category_trends(rng, sizes, store_growth)
+        cells = [(segment, name) for segment in SEGMENTS for name in self.names]
+        self.picks = {cell: _Spread(rng, GOLDEN_STEP) for cell in cells}
+        self.quantities = {cell: _Spread(rng, SILVER_STEP) for cell in cells}
+        self.slots: dict[tuple[int, str], list[str]] = {}
+
+    def plan(self, rng: random.Random, lines: dict[tuple[int, str], int]) -> None:
+        """Assign every line of every ``(day, segment)`` cell to a category.
+
+        Each segment keeps its own tally of the lines each category is owed (its expected share
+        so far minus the lines it has had), and the most owed category takes the next line, so a
+        segment's lines per category never stray more than a line or two from the weights.
+        """
+        for segment in SEGMENTS:
+            owed = {name: rng.random() - 0.5 for name in self.names}
+            for day in sorted(day for day, cell in lines if cell == segment):
+                self.slots[(day, segment)] = self._assign(rng, owed, day, lines[(day, segment)])
+
+    def _assign(
+        self, rng: random.Random, owed: dict[str, float], day: int, count: int
+    ) -> list[str]:
+        """Return the categories of a day's ``count`` lines, in a random order."""
+        weights = [
+            self.weights[name] * _growth_factor(self.trends[name], day) for name in self.names
         ]
-        self.decks = {name: by_category[name] for name in self.names}
-        for deck in self.decks.values():
-            rng.shuffle(deck)
-        self.positions = dict.fromkeys(self.names, 0)
-        self.slots: dict[int, list[str]] = {}
+        total = sum(weights)
+        for name, weight in zip(self.names, weights):
+            owed[name] += count * weight / total
+        chosen = []
+        for _ in range(count):
+            name = max(owed, key=owed.get)
+            owed[name] -= 1
+            chosen.append(name)
+        rng.shuffle(chosen)
+        return chosen
 
-    def plan(self, rng: random.Random, lines_per_day: dict[int, int]) -> None:
-        """Assign every line of every day to a category, in proportion to the day's weights.
+    def next_category(self, day: int, segment: str) -> str:
+        """Return the category planned for the next unplaced line of ``(day, segment)``."""
+        return self.slots[(day, segment)].pop()
 
-        Each category tracks how many lines it is owed (its expected share so far minus the lines
-        it has had) and the most owed category takes the next line, so a category's total never
-        strays more than a line or two from its expectation. The order within a day is shuffled.
+    def product(self, segment: str, category: str) -> tuple[str, Any, str]:
+        """Return the segment's next pick among the products of ``category``, by demand."""
+        index = self.picks[(segment, category)].pick(self.cumulative[category])
+        return self.products[category][index]
+
+    def distinct_product(
+        self, segment: str, category: str, taken: dict[str, Any]
+    ) -> tuple[str, Any, str] | None:
+        """Return a product for a line that the order does not hold yet.
+
+        It comes from ``category`` if one of ``ITEM_ATTEMPTS`` picks is new to the order, else
+        from the largest category, else it is the first new product in id order. None only when
+        the order already holds every product of the catalog.
         """
-        owed = {name: rng.random() - 0.5 for name in self.names}
-        for day in sorted(lines_per_day):
-            count = lines_per_day[day]
-            weights = [
-                base * _growth_factor(self.trends[name], day)
-                for base, name in zip(self.base, self.names)
-            ]
-            total = sum(weights)
-            for name, weight in zip(self.names, weights):
-                owed[name] += count * weight / total
-            chosen = []
-            for _ in range(count):
-                name = max(owed, key=owed.get)
-                owed[name] -= 1
-                chosen.append(name)
-            rng.shuffle(chosen)
-            self.slots[day] = chosen
+        for name in (category, self.largest):
+            for _ in range(ITEM_ATTEMPTS):
+                product = self.product(segment, name)
+                if product[0] not in taken:
+                    return product
+        return next((product for product in self.everything if product[0] not in taken), None)
 
-    def next_category(self, day: int) -> str:
-        """Return the category planned for the next unplaced line of ``day``."""
-        return self.slots[day].pop()
-
-    def product(self, rng: random.Random, category: str) -> tuple[str, Any, str]:
-        """Return the next product of ``category`` from its deck.
-
-        Demand falls with price: a product above ``FULL_DEMAND_PRICE`` is passed over with
-        probability ``1 - FULL_DEMAND_PRICE / price``, so a few catalog outliers do not
-        decide a category's revenue.
-        """
-        deck = self.decks[category]
-        while True:
-            if self.positions[category] == len(deck):
-                rng.shuffle(deck)
-                self.positions[category] = 0
-            candidate = deck[self.positions[category]]
-            self.positions[category] += 1
-            price = float(candidate[1])
-            if price <= FULL_DEMAND_PRICE or rng.random() < FULL_DEMAND_PRICE / price:
-                return candidate
+    def quantity(self, segment: str, category: str, price: Any) -> int:
+        """Return a line's quantity: one above ``SINGLE_UNIT_PRICE``, else from the profile."""
+        quantities, weights = QUANTITY_PROFILES[segment]
+        index = self.quantities[(segment, category)].pick(list(itertools.accumulate(weights)))
+        return 1 if price > SINGLE_UNIT_PRICE else quantities[index]
 
 
 class _Placed(NamedTuple):
@@ -409,40 +535,95 @@ class _Placed(NamedTuple):
     size: int
 
 
-def _status(rng: random.Random, placed: datetime) -> str:
-    recent = placed > WINDOW_END - timedelta(days=SHIPPING_DAYS)
-    names, weights = RECENT_STATUSES if recent else SETTLED_STATUSES
-    return rng.choices(names, weights)[0]
+class _Statuses:
+    """Order statuses that cost every segment and category the same share of revenue.
+
+    An order is lost (cancelled or returned; only cancelled in the last ``SHIPPING_DAYS``) or
+    kept (delivered, or shipped in the last ``SHIPPING_DAYS``). Each ``(segment, category)``
+    tracks the revenue it should have lost so far, at the status weights' lost share, minus the
+    revenue it has lost. An order is lost when that balance is positive for its lead category,
+    the category of its largest line, and every category in the order then adds its revenue to
+    its balance. So no category's year is moved by a run of chance cancellations. Which lost or
+    kept status an order gets comes from evenly spread picks per segment.
+    """
+
+    def __init__(self, rng: random.Random):
+        self.owed: dict[tuple[str, str], float] = collections.defaultdict(float)
+        self.spreads = {
+            (segment, recent, lost): _Spread(rng, SILVER_STEP)
+            for segment in SEGMENTS
+            for recent in (False, True)
+            for lost in (False, True)
+        }
+
+    def pick(self, segment: str, placed: datetime, revenue: dict[str, float]) -> str:
+        """Return the status of an order, given its revenue in each of its categories."""
+        recent = placed > WINDOW_END - timedelta(days=SHIPPING_DAYS)
+        names, weights = RECENT_STATUSES if recent else SETTLED_STATUSES
+        lost_weight = sum(w for n, w in zip(names, weights) if n not in REVENUE_STATUSES)
+        lead = max(sorted(revenue), key=revenue.__getitem__)
+        lost = self.owed[(segment, lead)] > 0
+        for category, amount in revenue.items():
+            self.owed[(segment, category)] += amount * lost_weight / sum(weights)
+            self.owed[(segment, category)] -= amount if lost else 0.0
+        group = [(n, w) for n, w in zip(names, weights) if (n in REVENUE_STATUSES) != lost]
+        index = self.spreads[(segment, recent, lost)].pick(
+            list(itertools.accumulate(w for _, w in group))
+        )
+        return group[index][0]
 
 
-def _order_items(
-    rng: random.Random, shelf: _Shelf, order_id: int, placed: _Placed
-) -> list[tuple[Any, ...]]:
-    """Return the item rows of an order: distinct products, each with a segment-typical quantity."""
-    quantities, weights = QUANTITY_PROFILES[placed.segment]
+def _order_items(shelf: _Shelf, order_id: int, placed: _Placed) -> list[tuple[Any, ...]]:
+    """Return the item rows of an order: distinct products, each with a segment-typical quantity.
+
+    Each line takes the category planned for it. When ``ITEM_ATTEMPTS`` picks there all find
+    products the order already holds (a category of one or two products, planned twice for one
+    order), the line takes a product of the largest category instead, so the order keeps all
+    its lines.
+    """
     chosen: dict[str, tuple[Any, ...]] = {}
     for _ in range(placed.size):
-        category = shelf.next_category(placed.day)
-        for _ in range(ITEM_ATTEMPTS):
-            product_id, price, _category = shelf.product(rng, category)
-            if product_id not in chosen:
-                quantity = 1 if price > SINGLE_UNIT_PRICE else rng.choices(quantities, weights)[0]
-                chosen[product_id] = (order_id, product_id, quantity, price)
-                break
+        category = shelf.next_category(placed.day, placed.segment)
+        product = shelf.distinct_product(placed.segment, category, chosen)
+        if product is None:
+            break
+        product_id, price, product_category = product
+        quantity = shelf.quantity(placed.segment, product_category, price)
+        chosen[product_id] = (order_id, product_id, quantity, price)
     return list(chosen.values())
 
 
 def _place_orders(rng: random.Random) -> list[_Placed]:
-    """Return the orders in time order: exact timestamp, day, segment and number of lines."""
+    """Return the orders in time order: exact timestamp, day, segment and number of lines.
+
+    Each segment's order sizes come from its own evenly spread picks, so its orders average
+    the same number of lines in every stretch of time.
+    """
     cells = _allocate_orders(rng, _day_demand(rng))
     times = [
         WINDOW_START + timedelta(days=day, seconds=rng.randrange(SECONDS_PER_DAY))
         for day, _ in cells
     ]
-    sizes = [rng.randint(1, MAX_ITEMS_PER_ORDER) for _ in cells]
+    spreads = {segment: _Spread(rng, GOLDEN_STEP) for segment in SEGMENTS}
+    even = list(range(1, MAX_ITEMS_PER_ORDER + 1))
+    sizes = [1 + spreads[segment].pick(even) for _, segment in cells]
     return sorted(
         _Placed(when, day, segment, size) for when, (day, segment), size in zip(times, cells, sizes)
     )
+
+
+def _store_growth(placed: list[_Placed]) -> float:
+    """Return the growth the order plan gives the store before any category moves.
+
+    It is the growth of expected units, January to November 2026 over 2025: each order's lines
+    times its segment's mean quantity. Seasonality, the holiday calendar and the segments'
+    trends are in it, so a category whose share of lines stays put grows by about this much.
+    """
+    units: dict[int, float] = collections.defaultdict(float)
+    for order in placed:
+        if order.when.month <= WINDOW_END.month:
+            units[order.when.year] += order.size * MEAN_QUANTITY[order.segment]
+    return units[WINDOW_END.year] / units[WINDOW_START.year] - 1
 
 
 def generate_orders(
@@ -451,26 +632,39 @@ def generate_orders(
     """Return the order rows and the order item rows.
 
     Orders are spread over the window by seasonality and by each segment's trend (see the module
-    docstring), numbered in time order. An order is placed while its customer is active: after
-    signup and before any churn. Each item takes its ``unit_price`` from the product's price.
+    docstring) and numbered in time order. An order is placed while its customer is active:
+    after signup and before any churn. Each item takes its ``unit_price`` from the product's
+    price. Statuses cost every segment and category the same share of its revenue in every
+    stretch of time (``_Statuses``).
 
     Args:
         rng: The seeded generator; the only source of randomness.
         customers: The output of ``generate_customers``.
-        products: ``(product_id, price, category)`` rows of the priced products.
+        products: ``(product_id, price, category)`` rows of the priced products, in any order.
+
+    Returns:
+        ``(orders, items)``: ``(order_id, customer_id, ordered_at, status)`` rows and
+        ``(order_id, product_id, quantity, unit_price)`` rows.
     """
     placed = _place_orders(rng)
-    roster, shelf = _Roster(customers), _Shelf(rng, products)
-    lines_per_day: dict[int, int] = collections.Counter()
+    roster = _Roster(customers)
+    shelf = _Shelf(rng, products, _store_growth(placed))
+    lines_per_cell: dict[tuple[int, str], int] = collections.Counter()
     for order in placed:
-        lines_per_day[order.day] += order.size
-    shelf.plan(rng, lines_per_day)
+        lines_per_cell[(order.day, order.segment)] += order.size
+    shelf.plan(rng, lines_per_cell)
+    statuses = _Statuses(rng)
     orders: list[tuple[Any, ...]] = []
     items: list[tuple[Any, ...]] = []
     for order_id, order in enumerate(placed, start=1):
         customer = roster.pick(rng, order.segment, order.when)
-        orders.append((order_id, customer.customer_id, order.when, _status(rng, order.when)))
-        items.extend(_order_items(rng, shelf, order_id, order))
+        lines = _order_items(shelf, order_id, order)
+        revenue: dict[str, float] = collections.defaultdict(float)
+        for _, product_id, quantity, price in lines:
+            revenue[shelf.category[product_id]] += float(quantity * price)
+        status = statuses.pick(order.segment, order.when, revenue)
+        orders.append((order_id, customer.customer_id, order.when, status))
+        items.extend(lines)
     return orders, items
 
 

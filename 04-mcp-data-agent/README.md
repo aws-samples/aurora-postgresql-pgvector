@@ -9,18 +9,39 @@ The data is synthetic. `seed_orders.py` generates 2,000 customers and 20,000 ord
 2025-01-01 through 2026-11-30, priced from the `products` table you loaded in lab 1. The
 customers have no names or emails.
 
-The data tells a story you can ask about. Comparing January to November 2026 with the same
-months of 2025, revenue grows by roughly 15% overall (revenue is `quantity * unit_price` over
-delivered and shipped orders). The customer segments diverge: `small_business` grows the most,
-`consumer` grows moderately and `enterprise` shrinks, although enterprise customers buy in bulk
-and so bring a bigger share of revenue than of orders. The product categories diverge too:
-`Electronics` and `Video Games` climb fastest, `Toys & Games` grows slowly and `Grocery &
-Gourmet Food` declines. Sales are seasonal in both years: January and February are slow, July
-has a bump, November is the busiest month, and Black Friday through Cyber Monday are the four
-busiest days of the year. A few customers place a large share of the orders (the top 10% place
-about 40%), some customers churn, and about 55% signed up before 2025. Orders are `shipped` only
-in the last 14 days of the window; older orders are `delivered`, `cancelled` or `returned`, so
-the 2025 history in the data lake has no `shipped` orders.
+The data tells a story you can ask about. Revenue is `quantity * unit_price` over delivered and
+shipped orders, and the orders end on 2026-11-30, so a year-over-year comparison sets January to
+November 2026 against the same months of 2025. These are the numbers the script's fixed seed
+gives:
+
+| Segment or category | Jan-Nov 2025 | Jan-Nov 2026 | Growth |
+| --- | ---: | ---: | ---: |
+| Whole store | $978,880 | $1,145,168 | +17% |
+| `consumer` | $514,977 | $598,076 | +16% |
+| `small_business` | $273,594 | $368,080 | +35% |
+| `enterprise` | $190,309 | $179,012 | -6% |
+| Home & Kitchen | $137,135 | $186,493 | +36% |
+| Sports & Outdoors | $95,708 | $119,898 | +25% |
+| Toys & Games | $472,303 | $544,002 | +15% |
+| Baby Products | $30,701 | $25,440 | -17% |
+
+The customer segments diverge: `small_business` grows the most, `consumer` grows with the store
+and `enterprise` shrinks, although enterprise customers buy in bulk and so bring a bigger share
+of revenue than of orders. The product categories diverge too. `Toys & Games` holds two thirds
+of lab 1's priced products, earns about half the revenue and grows with the store; `Home &
+Kitchen` and `Sports & Outdoors` climb fastest and `Baby Products` declines. The other categories
+grow more slowly than the store, and a category with only a few products sells a few dozen order
+lines a year, so its growth swings widely. Inside each category a few products sell far more
+than the rest.
+
+Sales are seasonal in both years: January and February are slow, July has a bump, November is
+the busiest month, and Black Friday through Cyber Monday are the four busiest days of the year.
+January to November 2026 holds all four of those days (27 to 30 November), but January to
+November 2025 holds only three, because Cyber Monday 2025 is 1 December. A few customers place a
+large share of the orders (the top 10% place about 40%), some customers churn, and about 55%
+signed up before 2025. Orders are `shipped` only in the last 14 days of the window; older orders
+are `delivered`, `cancelled` or `returned`, so the 2025 history in the data lake has no
+`shipped` orders.
 
 The orders live in two places. Orders from 2026-01-01 are live tables in Aurora. Orders before
 that date, the 2025 history, are Parquet files in Amazon S3 (a data lake), and Aurora reads them

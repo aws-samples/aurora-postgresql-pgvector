@@ -1,7 +1,11 @@
 """Shared fixtures: a pgvector-enabled connection that skips when no database is configured."""
 
+import collections
+import importlib.util
 import os
+import random
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import fakeredis
@@ -196,5 +200,88 @@ def seed_lab4():
                 )
             seed_module.create_history_view(db)
         return counts, lake_lines
+
+    return run
+
+
+LAB4_DIR = Path(__file__).resolve().parent.parent / "04-mcp-data-agent"
+REVENUE_STATUSES = ("delivered", "shipped")
+
+
+class Story:
+    """One run of lab 4's order generator over a catalog, with the lookups the story tests need.
+
+    Growth compares January to November 2026 with January to November 2025, and revenue is
+    ``quantity * unit_price`` over delivered and shipped orders, summed exactly as ``Decimal``.
+    """
+
+    def __init__(self, module, products, seed: int):
+        self.seed = module
+        self.products = products
+        self.category = {product_id: category for product_id, _, category in products}
+        rng = random.Random(seed)
+        self.customers = module.generate_customers(rng)
+        self.orders, self.items = module.generate_orders(rng, self.customers, products)
+        self.segment = {row[0]: row[1] for row in self.customers}
+        self.when = {row[0]: row[2] for row in self.orders}
+        self.status = {row[0]: row[3] for row in self.orders}
+        self.buyer = {row[0]: row[1] for row in self.orders}
+
+    def in_period(self, order_id: int, year: int) -> bool:
+        placed = self.when[order_id]
+        return placed.year == year and placed.month <= 11
+
+    def segment_of(self, item) -> str:
+        return self.segment[self.buyer[item[0]]]
+
+    def category_of(self, item) -> str:
+        return self.category[item[1]]
+
+    def revenue(self, key, year: int) -> dict[str, Decimal]:
+        """Return revenue per ``key(item)`` over January to November of ``year``."""
+        totals: dict[str, Decimal] = collections.defaultdict(Decimal)
+        for item in self.items:
+            order_id = item[0]
+            if self.status[order_id] in REVENUE_STATUSES and self.in_period(order_id, year):
+                totals[key(item)] += item[2] * item[3]
+        return totals
+
+    def total(self, year: int) -> Decimal:
+        return self.revenue(lambda item: "all", year)["all"]
+
+    def growth(self, key) -> dict[str, float]:
+        before, after = self.revenue(key, 2025), self.revenue(key, 2026)
+        return {name: float(after[name] / before[name] - 1) for name in before}
+
+    def store_growth(self) -> float:
+        return float(self.total(2026) / self.total(2025) - 1)
+
+    def daily_orders(self) -> collections.Counter:
+        return collections.Counter(self.when[order_id].date() for order_id in self.when)
+
+    def monthly_orders(self) -> collections.Counter:
+        return collections.Counter((p.year, p.month) for p in self.when.values())
+
+
+@pytest.fixture(scope="session")
+def lab4_seed():
+    """Return lab 4's ``seed_orders`` module, loaded once; it imports ``setup_reader`` beside it."""
+    sys.path.insert(0, str(LAB4_DIR))
+    try:
+        path = LAB4_DIR / "seed_orders.py"
+        spec = importlib.util.spec_from_file_location("seed_orders_story", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(LAB4_DIR))
+    return module
+
+
+@pytest.fixture(scope="session")
+def story_of(lab4_seed):
+    """Return ``story_of(products, seed=SEED)``: one generator run as a ``Story``."""
+
+    def run(products, seed: int | None = None) -> Story:
+        return Story(lab4_seed, products, lab4_seed.SEED if seed is None else seed)
 
     return run
