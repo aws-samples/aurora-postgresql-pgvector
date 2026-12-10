@@ -1,144 +1,156 @@
-# 🎬 Intelligent Movie Recommendations System
+# Lab 3: In-database AI with Aurora machine learning
 
-This enterprise-ready recommendation system combines Amazon Aurora PostgreSQL with powerful AWS AI services to deliver personalized movie suggestions. Our solution leverages Amazon Bedrock's Titan Text for embeddings and Anthropic's Claude for natural language processing, while using Aurora ML to generate embeddings directly within the database context.
+In this lab Amazon Aurora PostgreSQL calls Amazon Bedrock from SQL. The `aws_ml` extension adds
+`aws_bedrock.invoke_model_get_embeddings`, which turns text into a Titan Text Embeddings V2
+vector, and `aws_bedrock.invoke_model`, which sends a request to Claude and returns its reply.
+A Strands agent uses SQL functions built on these calls as its tools, so the embedding and the
+review summary are computed in the database and the Python process only runs queries.
 
-## 🎯 Key Components
+## What runs where
 
-We integrate several AWS services to create an efficient recommendation engine:
+| Step | Where it runs | How |
+| --- | --- | --- |
+| Embed each movie (title, overview, keywords, genres, cast) | Inside Aurora | `movie.generate_movie_embeddings()` calls `aws_bedrock.invoke_model_get_embeddings` |
+| Embed a search phrase and rank movies | Inside Aurora | `movie.get_top6_movies(text)` and the `search_movies` query use `movie_embedding <=> ...` |
+| Summarize a movie's reviews with Claude | Inside Aurora | `movie.get_reviews_summary(bigint)` calls `aws_bedrock.invoke_model` |
+| Choose tools, call them, write the answer | Python (Strands agent) | `agent.py` and `app.py` call Claude through Bedrock |
 
-- **Amazon Bedrock**: Powers our AI capabilities through foundation models
-- **Aurora PostgreSQL + pgvector**: Stores and processes vector embeddings
-- **Aurora ML**: Generates embeddings directly in the database using Bedrock
-- **Titan Text**: Creates text embeddings for movie content
-- **Claude**: Provides natural language understanding capabilities
+The vectors are 1024 dimensions, stored in `movie.movies.movie_embedding` with an HNSW index for
+cosine distance. The embedding model is `amazon.titan-embed-text-v2:0`; the review summaries use
+`global.anthropic.claude-sonnet-5-5`.
 
-## 🏗️ Architecture
+## Prerequisites
 
-![Architecture](static/ARCH.png)
+- Aurora PostgreSQL 18.6 with the `vector` and `aws_ml` extensions. Creating `aws_ml` needs a user
+  with `rds_superuser`.
+- An IAM role attached to the cluster with the `Bedrock` feature name, allowing
+  `bedrock:InvokeModel` on the two models above. The workshop template creates and attaches it. Outside
+  the workshop, create the role and attach it:
 
-## 🔄 System Workflow
+  ```bash
+  aws rds add-role-to-db-cluster \
+    --db-cluster-identifier <your-cluster-id> \
+    --role-arn arn:aws:iam::<account-id>:role/<your-bedrock-role> \
+    --feature-name Bedrock \
+    --region ${AWS_REGION:-us-west-2}
+  ```
 
-Our system processes and recommends movies through these key steps:
+  See [Setting up Aurora PostgreSQL to use Aurora machine learning](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br).
+- Amazon Bedrock access to both models in the cluster's Region. The cluster calls Bedrock in its
+  own Region.
+- `psql`, `gunzip` and the repository's Python environment (`uv sync --locked`).
 
-1. **Data Initialization**: Uses TMDB API data to populate movie details, cast information, and reviews in the PostgreSQL database.
+## Set up the database
 
-2. **Embedding Generation**: Creates vector representations of movies using `aws_bedrock.invoke_model_get_embeddings`, storing them in vector columns for efficient similarity search.
-
-3. **Recommendation Engine**: Provides suggestions based on:
-   - Movie content similarity (cast, genre, overview)
-   - Collaborative filtering from user watch patterns
-
-4. **Review Analysis**: Generates concise summaries of movie reviews using `aws_bedrock.invoke_model`.
-
-## 🚀 Setup Guide
-
-### Prerequisites
-
-**Amazon Bedrock model access** — enable the following models in the Bedrock console (us-west-2 or your target region):
-- **Amazon Titan Embeddings V2** (`amazon.titan-embed-text-v2:0`) — used for all vector embeddings
-- **Anthropic Claude Sonnet 5.5** (`global.anthropic.claude-sonnet-5-5`) — used for review summaries; `global.anthropic.claude-sonnet-5-5` is also available as an override
-
-**Aurora ML — IAM role for Bedrock** — your Aurora cluster must have an IAM role with `bedrock:InvokeModel` attached via the Bedrock feature:
+From the repository root, load the database settings and run the setup file:
 
 ```bash
-# 1. Create or reuse a role with the AmazonBedrockFullAccess policy (or a least-privilege inline policy)
-# 2. Attach it to the cluster
-aws rds add-role-to-db-cluster \
-  --db-cluster-identifier <your-cluster-id> \
-  --role-arn arn:aws:iam::<account-id>:role/<your-bedrock-role> \
-  --feature-name Bedrock \
-  --region ${AWS_REGION:-us-west-2}
+source ~/.workshop/pg-env.sh
+psql -f 03-aurora-ml/setup.sql
 ```
 
-See the [Aurora ML setup guide](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br) for full details.
+`setup.sql` does this, in order:
 
-**Other requirements:**
-- Aurora PostgreSQL cluster (Aurora PostgreSQL 18.6 recommended)
-- Python 3.13+
+1. Creates the `vector` and `aws_ml` extensions.
+2. Loads `data/movies.sql.gz` (the `movie` schema with 9,985 movies and their reviews), but only
+   when `movie.movies` does not exist yet.
+3. Adds the `movie_embedding vector(1024)` column.
+4. Creates the functions in `data/functions.sql`.
+5. Calls `movie.generate_movie_embeddings()`.
+6. Creates the HNSW index `movies_embedding_hnsw_idx`.
 
-### Installation Steps
+The embedding step makes one Bedrock call per movie, one after another: 9,985 calls on a fresh
+load. It commits after every batch of 100 movies and prints a notice with the count of movies left.
+It only embeds movies whose `movie_embedding` is still `NULL`, so after an interruption you run
+`psql -f 03-aurora-ml/setup.sql` again and it continues where it stopped. A second run on a
+finished database makes no Bedrock call. To watch progress from another terminal:
 
-1. Clone and setup environment:
 ```bash
-git clone https://github.com/aws-samples/aurora-postgresql-pgvector.git
-cd aurora-postgresql-pgvector/04-aurora-ml-movie-recommendations
-python3.13 -m venv env
-source env/bin/activate
+psql -c "SELECT count(*) AS movies, count(movie_embedding) AS embedded FROM movie.movies"
 ```
 
-2. Configure `.env` file:
+## Try the SQL
+
 ```bash
-DBUSER='username'
-DBPASSWORD='password'
-DBHOST='aurora-cluster-host'
-DBPORT=5432
-DBNAME='dbname'
+psql -c "SELECT id, title FROM movie.get_top6_movies('a heist movie with a twist')"
+psql -c "SELECT movie.get_reviews_summary(12)"
 ```
 
-3. Install dependencies:
+`get_reviews_summary` joins the movie's reviews, sends them to Claude with a request that holds only
+`anthropic_version`, `max_tokens` and `messages`, and returns the text of the reply. The reply
+holds several content blocks, so the function takes the text from the blocks whose `type` is
+`text` instead of reading the first block. It returns a sentence saying so when the movie has no reviews.
+
+## Run the agent
+
 ```bash
-pip install -r requirements.txt
+uv run python 03-aurora-ml/agent.py "Suggest a heist movie with a twist and summarize its reviews"
+uv run streamlit run 03-aurora-ml/app.py
 ```
 
-### Database Setup
+The script prints each tool call and its outcome, then the answer. The app streams the answer and
+shows each tool call in an expander with its input and result.
 
-1. Enable required extensions:
-```sql
-CREATE EXTENSION vector;
-CREATE EXTENSION aws_ml CASCADE;
-```
+## The tools
 
-2. Initialize database:
+The tools are in `workshop_common/tools/auroraml.py`. Each runs a parameterized SQL statement and
+returns a JSON dict.
+
+| Tool | SQL | Returns |
+| --- | --- | --- |
+| `recommend_movies(query)` | `movie.get_top6_movies(query)` | `results`: six items with `id`, `title`, `poster`, `overview` (shortened to 300 characters) |
+| `search_movies(query, k=5)` | One statement that embeds the query inside Aurora and orders by `movie_embedding <=>` | `results`: up to `k` items (clamped to 1 through 20) with `id`, `title`, `overview`, `poster`, `distance` |
+| `summarize_reviews(movie_id)` | `movie.get_reviews_summary(movie_id)` | `movie_id`, `title`, `summary` |
+
+When a prerequisite is missing, a tool returns `{"error": ..., "fix": ...}` and the `fix` names
+module 4. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
+schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no embeddings yet, and, for
+`summarize_reviews`, an id that no movie has. Other errors raise. That includes an error from
+Bedrock through the cluster, such as a missing model access or a cluster role without
+`bedrock:InvokeModel`; the agent reports the message to the user.
+
+## Check it on a cluster
+
+Run these from the repository root after `source ~/.workshop/pg-env.sh`.
+
 ```bash
-createdb moviedb
-gunzip -c data/movies.sql.gz | psql -d moviedb
-psql -d moviedb -f data/functions.sql
+# 1. The extensions
+psql -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('aws_ml', 'vector') ORDER BY 1"
+
+# 2. SQL reaches Bedrock through the cluster role (expect 1024)
+psql -c "SELECT array_length(aws_bedrock.invoke_model_get_embeddings(model_id := 'amazon.titan-embed-text-v2:0', content_type := 'application/json', json_key := 'embedding', model_input := '{\"inputText\": \"hello\", \"dimensions\": 1024, \"normalize\": true}'), 1)"
+
+# 3. Setup, timed (expect 9985 embedded)
+time psql -f 03-aurora-ml/setup.sql
+psql -c "SELECT count(*) AS movies, count(movie_embedding) AS embedded FROM movie.movies"
+
+# 4. A second run makes no Bedrock call and returns at once
+time psql -f 03-aurora-ml/setup.sql
+
+# 5. The functions
+psql -c "SELECT id, title FROM movie.get_top6_movies('a heist movie with a twist')"
+psql -c "SELECT movie.get_reviews_summary(12)"
+
+# 6. The index
+psql -c "SELECT indexdef FROM pg_indexes WHERE indexname = 'movies_embedding_hnsw_idx'"
+
+# 7. The agent calls the tools (expect a search tool, then summarize_reviews)
+uv run python 03-aurora-ml/agent.py "Suggest a heist movie with a twist and summarize its reviews"
 ```
 
-3. Add the embedding column and generate embeddings:
-```sql
-ALTER TABLE movie.movies ADD COLUMN movie_embedding vector(1024);
-CALL movie.generate_movie_embeddings();
-```
+## Tests
 
-   > **Note:** If you previously ran this lab with Titan Embeddings V1 (1536-dim), you must drop the old column, recreate it as `vector(1024)`, and re-run `generate_movie_embeddings()` to regenerate all embeddings with Titan V2.
-
-4. Create the HNSW index for fast cosine-distance search (run after embeddings are generated):
-```sql
-CREATE INDEX IF NOT EXISTS movies_embedding_hnsw_idx
-    ON movie.movies
-    USING hnsw (movie_embedding vector_cosine_ops);
-```
-
-## 💻 Running the Application
-
-1. Launch the application:
 ```bash
-streamlit run ./app.py --server.port 8080
+uv run pytest tests/test_auroraml_tools.py tests/test_auroraml_app.py
 ```
 
-2. Access the interface and start exploring movie recommendations.
+Aurora machine learning exists only on Aurora, so the tests create a stand-in `aws_bedrock` schema
+in a scratch PostgreSQL database. Its two functions have the documented signatures, log every call,
+and reject a request that does not match what the lab sends. The tests load a 40-movie slice,
+run the real `functions.sql` and the tools against it, and check that the search orders by cosine
+distance, that `k` is clamped, that the summary uses the text blocks, and that a second embedding run
+changes no row. The stand-in is not part of the lab.
 
-![Streamlit Application](static/Preview_App.png)
-
-## 🔍 Understanding Vector Embeddings
-
-Our system creates 1024-dimensional vectors that capture movie characteristics including:
-- Plot elements and themes
-- Genre combinations
-- Cast relationships
-- User viewing patterns
-
-These embeddings enable the system to understand complex relationships between movies and provide nuanced recommendations.
-
-## 📚 Best Practices
-
-For optimal performance:
-- Regularly update movie data and embeddings
-- Monitor embedding generation performance
-- Index vector columns for faster similarity search
-- Implement batch processing for large updates
-
-## 📜 License
+## License
 
 Released under the [MIT-0 License](https://spdx.org/licenses/MIT-0.html).

@@ -355,7 +355,7 @@ def test_text_naming_an_old_lab_directory_is_a_removed_lab_reference(checker, tm
 
 
 def test_new_lab_names_are_not_removed_lab_references(checker, tmp_path):
-    text = "See 03-aurora-ml/chatbot-legacy and 02-agentic-rag and 05-valkey-cache-memory.\n"
+    text = "See 03-aurora-ml/setup.sql and 02-agentic-rag and 05-valkey-cache-memory.\n"
     assert problems_for(checker, tmp_path, "a.md", text) == []
 
 
@@ -382,7 +382,7 @@ def test_no_two_scan_roots_overlap():
 
 def test_a_surviving_03_aurora_ml_directory_is_not_a_removed_lab(checker, tmp_path):
     (tmp_path / "03-aurora-ml").mkdir()
-    write(tmp_path, f"{LAB}/a.md", "See 03-aurora-ml/chatbot-legacy for the lab.\n")
+    write(tmp_path, f"{LAB}/a.md", "See 03-aurora-ml/setup.sql for the lab.\n")
     found = checker.collect_problems()
     assert not [p for p in found if "removed lab" in p], found
 

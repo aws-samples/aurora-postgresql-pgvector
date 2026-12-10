@@ -52,7 +52,7 @@ REMOVED_LAB_DIRS = (
     "10-capstone-agent",
 )
 SDK_BANNED_PREFIXES = (
-    "02-agentic-rag/", "03-aurora-ml/chatbot-legacy/", "05-valkey-cache-memory/",
+    "02-agentic-rag/", "03-aurora-ml/", "05-valkey-cache-memory/",
     "workshop_common/")
 SDK_BANNED_FILES = frozenset({"pyproject.toml"})
 REQUIREMENT_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml)$")
