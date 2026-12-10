@@ -65,7 +65,7 @@ You will need:
 - An Aurora PostgreSQL 18.3 cluster with the `vector` extension enabled.
 - Python 3.13+ and PostgreSQL client tools.
 
-Most labs include their own `requirements.txt`, `.env` example, notebook, or Streamlit app. Start with the README in the lab directory you want to run.
+Dependencies are locked once at the repository root (`pyproject.toml` and `uv.lock`). Labs include their own `.env` example, notebook, or Streamlit app. Start with the README in the lab directory you want to run.
 
 ## Core Patterns
 
@@ -99,7 +99,7 @@ The hosted workshop environment is pre-configured with:
 - AWS CLI and AWS SDKs.
 - Jupyter notebook and Streamlit support.
 
-For local or self-managed environments, install dependencies per lab instead of installing every requirements file at the repo root.
+For local or self-managed environments, run `uv sync --locked` from the repository root.
 
 ## Security and Cost Notes
 

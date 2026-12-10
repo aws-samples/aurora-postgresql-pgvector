@@ -73,14 +73,9 @@ CREATE EXTENSION IF NOT EXISTS vector;
 Install the notebook dependencies:
 
 ```bash
-python3.11 -m venv env
-source env/bin/activate
-
-# For the Bedrock notebook:
-pip install -r requirements.txt
-
-# For the open-source SageMaker notebook:
-pip install -r opensource_requirements.txt
+# From the repository root, install the locked environment:
+uv sync --locked
+source .venv/bin/activate
 ```
 
 ## Why Two Different Indexes?
