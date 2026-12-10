@@ -10,10 +10,11 @@ same rows every time. The data tells one story, so the lab's year-over-year ques
 answers worth explaining (January to November 2026 against January to November 2025, revenue
 being quantity times unit price over delivered and shipped orders):
 
-- The store grows modestly, about 16% overall. Segments diverge in orders: ``small_business``
-  about +30%, ``consumer`` about +12%, ``enterprise`` about -8% (``SEGMENT_TRENDS``). Enterprise
-  buys in bulk, so its share of revenue is larger than its share of orders. Items above $100 are
-  sold one at a time, and demand falls as price rises.
+- The store grows modestly: about 16% for a typical seed, and 17% for ``SEED`` (the README's
+  table). Segments diverge in orders: ``small_business`` about +30%, ``consumer`` about +12%,
+  ``enterprise`` about -8% (``SEGMENT_TRENDS``). Enterprise buys in bulk, so its share of revenue
+  is larger than its share of orders. Items above $100 are sold one at a time, and demand falls as
+  price rises.
 - Big categories sell the most, with diminishing returns (a category's weight is its number of
   products to the power 0.8), and inside a category a few best sellers lead and the long tail
   sells little: a product's popularity follows a seeded rank. No product is in more than 1% of
@@ -39,8 +40,9 @@ Order sizes, products and quantities come from evenly spread sequences (``_Sprea
 independent draws, so every segment's and category's lines follow the design to within a few lines.
 Statuses are independent draws, so whether an order is cancelled or returned does not depend on its
 value or its categories. That chance moves a named category's revenue growth by a few points from
-seed to seed: the tests check that each named category lands within 7 points of its target for at
-least 15 of the 20 seeds from ``SEED``, and within 5 points for ``SEED`` itself.
+seed to seed: the tests check that each named category lands within ``SEEDS_TOLERANCE`` of its
+target for at least ``SEEDS_REQUIRED`` of the ``SEEDS_CHECKED`` seeds from ``SEED`` (constants in
+``tests/test_seed_lab1_catalog.py``), and within 5 points for ``SEED`` itself.
 
 Orders before 2026-01-01 are history: they go to Amazon S3 as Parquet files (one per quarter of
 2025, in the bucket named by ``LAKE_BUCKET``), and Aurora reads them in place through the
@@ -454,7 +456,6 @@ class _Shelf:
             by_category.setdefault(product[2], []).append(product)
         self.names = sorted(by_category)
         self.everything = sorted(products)
-        self.category = {product[0]: product[2] for product in self.everything}
         self.products, self.cumulative = {}, {}
         for name in self.names:
             self.products[name], self.cumulative[name] = _demand_curve(rng, by_category[name])

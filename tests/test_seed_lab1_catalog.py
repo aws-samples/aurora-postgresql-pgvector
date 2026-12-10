@@ -3,8 +3,9 @@
 Lab 1's own notebook cell parses ``amazon.csv``, so these tests see the products that
 ``seed_orders.py`` reads from the ``products`` table. For ``SEED`` they pin the exact revenue and
 row counts (CI on Linux proves the rows match macOS), check every figure the README states and
-the best sellers, and check that the story is typical: for at least 15 of the 20 seeds from
-``SEED``, each named category lands within 7 points of its target.
+the best sellers, and check that the story is typical: for at least ``SEEDS_REQUIRED`` of the
+``SEEDS_CHECKED`` seeds from ``SEED``, each named category lands within ``SEEDS_TOLERANCE`` of
+its target.
 
 Growth compares January to November 2026 with January to November 2025, and revenue is
 ``quantity * unit_price`` over delivered and shipped orders.
@@ -91,7 +92,7 @@ def real(story_of, products):
     return story_of(products)
 
 
-def story_problems(story, tolerance=SEEDS_TOLERANCE) -> list[str]:
+def story_problems(story) -> list[str]:
     """Return which parts of the README's story a run breaks (an empty list: it holds)."""
     problems = []
     store = story.store_growth()
@@ -102,7 +103,7 @@ def story_problems(story, tolerance=SEEDS_TOLERANCE) -> list[str]:
         problems.append("segment order")
     category = story.growth(story.category_of)
     for name, target in {**TARGETS, "Toys & Games": store}.items():
-        if abs(category[name] - target) > tolerance:
+        if abs(category[name] - target) > SEEDS_TOLERANCE:
             problems.append(f"{name} {category[name]:+.1%}")
     daily = story.daily_orders()
     for year, holidays in HOLIDAYS.items():
@@ -310,7 +311,7 @@ def test_an_orders_status_does_not_depend_on_its_value(story_of, products, lab4_
     assert abs(statistics.mean(gaps)) <= 0.01, gaps
 
 
-def test_the_story_holds_within_7_points_for_at_least_15_of_20_seeds_from_seed(
+def test_the_story_holds_within_seeds_tolerance_for_seeds_required_of_seeds_checked(
     story_of, products, lab4_seed
 ):
     broken = {}
