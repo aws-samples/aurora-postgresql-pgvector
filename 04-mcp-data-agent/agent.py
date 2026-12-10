@@ -32,7 +32,8 @@ Rules:
 - Query only the `analytics` schema, and write every name with its schema, such as
   analytics.orders. Never query the shop schema, public tables or system catalogs.
 - Call get_table_schema for a table or view before you query it for the first time, and use only
-  the columns it lists. The views are customers, orders, order_items, products and order_lines.
+  the columns it lists. The views are customers, orders, order_items, products, order_lines and
+  order_lines_history.
   order_lines has one row per ordered product, with its category and `line_revenue`
   (quantity * unit_price).
 - Two sources hold orders. Orders before 2026-01-01 exist only in analytics.order_lines_history

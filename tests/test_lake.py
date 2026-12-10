@@ -201,7 +201,8 @@ def test_an_upload_error_names_the_bucket_and_the_fix(code, fragment):
 
 
 @pytest.mark.parametrize(
-    "name", ["", "a", "Bad_Bucket", "a..b", "x'; DROP SCHEMA shop; --", "-abc", "abc-", "a" * 64]
+    "name",
+    ["", "a", "Bad_Bucket", "a..b", "x'; DROP SCHEMA shop; --", "-abc", "abc-", "a" * 64, "abc\n"],
 )
 def test_a_bad_bucket_name_is_refused(name):
     with pytest.raises(ValueError, match="bucket"):
@@ -221,13 +222,13 @@ def test_the_foreign_table_sql_states_the_location_format_region_and_every_colum
     assert "format 'parquet'" in text
     assert "region 'us-west-2'" in text
     for column in (
-        "order_id integer",
-        "customer_id integer",
-        "ordered_at timestamptz",
-        "status text",
-        "product_id text",
-        "quantity integer",
-        "unit_price numeric(10,2)",
+        '"order_id" integer',
+        '"customer_id" integer',
+        '"ordered_at" timestamptz',
+        '"status" text',
+        '"product_id" text',
+        '"quantity" integer',
+        '"unit_price" numeric(10,2)',
     ):
         assert column in text
 

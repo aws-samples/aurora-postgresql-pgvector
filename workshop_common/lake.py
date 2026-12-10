@@ -18,7 +18,7 @@ from psycopg import sql
 HISTORY_CUTOFF = datetime(2026, 1, 1, tzinfo=timezone.utc)
 HISTORY_YEAR = 2025
 LAKE_PREFIX = "lake/order_lines/"
-BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 FOREIGN_SERVER = "aurora_analytics_server"
 
 # (column, Parquet type, the PostgreSQL type that aurora_analytics maps it to). The integer
@@ -139,7 +139,7 @@ def upload_history(client, bucket: str, files: dict[str, bytes]) -> str | None:
 
 def validate_bucket_name(name: str) -> str:
     """Return ``name`` when it is a plain S3 bucket name; raise ValueError otherwise."""
-    if not BUCKET_NAME.match(name) or ".." in name:
+    if not BUCKET_NAME.fullmatch(name) or ".." in name:
         raise ValueError(
             f"{name!r} is not a valid bucket name (3 to 63 lowercase letters, digits, dots and "
             "hyphens, starting and ending with a letter or digit, no '..'). Set LAKE_BUCKET to the "
@@ -156,8 +156,7 @@ def foreign_table_sql(bucket: str, region: str) -> sql.Composed:
     """
     location = f"s3://{validate_bucket_name(bucket)}/{LAKE_PREFIX}"
     columns = sql.SQL(", ").join(
-        sql.SQL(f"{name} {pg_type}")
-        for name, _, pg_type in COLUMNS
+        sql.SQL(" ").join([sql.Identifier(name), sql.SQL(pg_type)]) for name, _, pg_type in COLUMNS
     )
     return sql.SQL(
         "CREATE FOREIGN TABLE lake.order_lines ({columns}) SERVER {server} "

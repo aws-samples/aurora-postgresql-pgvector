@@ -5,7 +5,9 @@ import random
 from datetime import timezone
 from pathlib import Path
 
+import boto3
 import pytest
+from botocore.stub import ANY, Stubber
 
 from workshop_common import lake
 from workshop_common.db import connect
@@ -197,7 +199,6 @@ def test_the_report_says_the_data_is_synthetic_and_shows_both_counts(seed, capsy
     assert "SELECT count(*) FROM lake.order_lines" in printed
 
 
-
 def test_local_orders_start_at_the_cutoff_and_local_plus_lake_equal_the_totals(seed, catalog_db):
     counts, lake_lines = run_seed(seed)
 
@@ -256,7 +257,10 @@ def test_a_bad_bucket_name_exits_1_before_any_write(seed, catalog_db, monkeypatc
         seed.main()
 
     assert stop.value.code == 1
-    assert "not a valid bucket name" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    expected = "- LAKE_BUCKET: \"x'; DROP SCHEMA shop; --\" is not a valid bucket name (3 to 63"
+    assert expected in printed
+    assert "LAKE_BUCKET is" not in printed
     assert snapshot() == before
 
 
@@ -286,3 +290,125 @@ def test_the_lake_row_count_reads_the_foreign_table(seed):
 
     assert seed.lake_row_count(recorder) == 27000
     assert recorder.statements == ["SELECT count(*) FROM lake.order_lines"]
+
+
+KEYS = [f"lake/order_lines/order_lines_2025q{n}.parquet" for n in (1, 2, 3, 4)]
+
+
+def s3_client():
+    return boto3.client(
+        "s3", region_name="us-west-2", aws_access_key_id="test", aws_secret_access_key="test"
+    )
+
+
+@pytest.fixture
+def pipeline(seed, catalog_db, monkeypatch):
+    """Run ``main`` past the pre-flight with the aurora_analytics steps replaced by recorders.
+
+    Returns ``(calls, lake_count)``: ``calls`` lists the phases in the order they ran, and
+    ``lake_count`` is a one-item list holding what the stand-in count returns (None: the number
+    of lines written).
+    """
+    calls: list[str] = []
+    lake_count: list[int | None] = [None]
+    written: list[int] = []
+
+    def traced(name, real):
+        def wrapper(*args, **kwargs):
+            calls.append(name)
+            return real(*args, **kwargs)
+
+        return wrapper
+
+    real_seed = seed.seed
+
+    def seed_and_note(conn):
+        counts, lines = real_seed(conn)
+        written.append(len(lines))
+        return counts, lines
+
+    monkeypatch.setattr(seed, "check_prerequisites", lambda conn, bucket: [])
+    monkeypatch.setattr(seed, "seed", traced("seed", seed_and_note))
+    monkeypatch.setattr(lake, "upload_history", traced("upload", lake.upload_history))
+    monkeypatch.setattr(seed, "attach_lake", traced("attach", lambda *args: None))
+    monkeypatch.setattr(seed, "regrant_reader", traced("regrant", seed.regrant_reader))
+    monkeypatch.setattr(
+        seed,
+        "lake_row_count",
+        traced("count", lambda conn: written[0] if lake_count[0] is None else lake_count[0]),
+    )
+    return calls, lake_count
+
+
+def stub_uploads(stubber):
+    for key in KEYS:
+        stubber.add_response("put_object", {}, {"Bucket": BUCKET, "Key": key, "Body": ANY})
+
+
+def test_main_seeds_uploads_attaches_regrants_and_counts_in_that_order(
+    seed, pipeline, capsys
+):
+    calls, _ = pipeline
+    client = s3_client()
+    with Stubber(client) as stubber:
+        stub_uploads(stubber)
+
+        seed.main(s3_client=client)
+
+        stubber.assert_no_pending_responses()
+
+    assert calls == ["seed", "upload", "attach", "regrant", "count"]
+    assert snapshot()["shop.orders"][0] > 0
+    printed = capsys.readouterr().out
+    assert "proof: SELECT count(*) FROM lake.order_lines" in printed
+
+
+def test_main_stops_before_the_attach_and_says_to_run_again_when_the_upload_is_denied(
+    seed, pipeline, capsys
+):
+    calls, _ = pipeline
+    client = s3_client()
+    with Stubber(client) as stubber:
+        stubber.add_client_error(
+            "put_object",
+            service_error_code="AccessDenied",
+            http_status_code=403,
+            expected_params={"Bucket": BUCKET, "Key": KEYS[0], "Body": ANY},
+        )
+
+        with pytest.raises(SystemExit) as stop:
+            seed.main(s3_client=client)
+
+        stubber.assert_no_pending_responses()
+
+    assert stop.value.code == 1
+    printed = capsys.readouterr().out
+    assert "AccessDenied" in printed and "s3:PutObject" in printed
+    assert "run this script again" in printed
+    assert calls == ["seed", "upload"]
+    assert snapshot()["shop.orders"][0] > 0
+
+
+def test_main_exits_1_when_aurora_reads_a_different_number_of_lake_lines(
+    seed, pipeline, capsys
+):
+    _, lake_count = pipeline
+    lake_count[0] = 5
+    client = s3_client()
+    with Stubber(client) as stubber:
+        stub_uploads(stubber)
+
+        with pytest.raises(SystemExit) as stop:
+            seed.main(s3_client=client)
+
+    assert stop.value.code == 1
+    printed = capsys.readouterr().out
+    assert "expected" in printed and ", read 5" in printed
+    assert "lake/order_lines/" in printed and "partial read" in printed
+    assert "proof:" not in printed
+
+
+def test_a_matching_lake_count_raises_no_problem_and_a_mismatch_names_both_numbers(seed):
+    assert seed.lake_count_problem(27000, 27000) is None
+    message = seed.lake_count_problem(27000, 54000)
+    assert "expected 27,000" in message and "read 54,000" in message

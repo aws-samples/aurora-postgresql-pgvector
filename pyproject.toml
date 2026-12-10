@@ -17,13 +17,13 @@ dependencies = [
     "pgvector==0.5.0",
     "psycopg==3.3.4",
     "psycopg-binary==3.3.4",
+    "pyarrow==26.0.1",
     "pypdf==7.3.1",
     "python-dotenv==1.2.2",
     "streamlit==1.68.0",
     "strands-agents==1.48.0",
     "tqdm==4.70.1",
     "valkey==6.2.0",
-    "pyarrow==26.0.1",
 ]
 
 [dependency-groups]

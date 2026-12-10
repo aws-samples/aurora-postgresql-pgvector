@@ -20,7 +20,6 @@ The ``analytics`` views are the only tables the read-only agent can see. They le
 """
 
 import os
-
 import random
 import sys
 from datetime import datetime, timedelta, timezone
@@ -236,6 +235,17 @@ def lake_row_count(conn: psycopg.Connection) -> int:
     return conn.execute("SELECT count(*) FROM lake.order_lines").fetchone()[0]
 
 
+def lake_count_problem(expected: int, found: int) -> str | None:
+    """Return a message when Aurora reads a different number of lake lines than were written."""
+    if expected == found:
+        return None
+    return (
+        f"The lake holds the wrong number of order lines: expected {expected:,}, read {found:,}. "
+        f"Stale objects under s3://<LAKE_BUCKET>/{lake.LAKE_PREFIX} from an earlier run, or a "
+        "partial read, are the likely causes. Empty that prefix and run this script again."
+    )
+
+
 def check_prerequisites(conn: psycopg.Connection, bucket: str) -> list[str]:
     """Return what is missing, each with its fix, without writing anything."""
     problems = []
@@ -247,7 +257,7 @@ def check_prerequisites(conn: psycopg.Connection, bucket: str) -> list[str]:
         try:
             lake.validate_bucket_name(bucket)
         except ValueError as error:
-            problems.append(f"LAKE_BUCKET is {error}")
+            problems.append(f"LAKE_BUCKET: {error}")
     available = conn.execute(
         "SELECT 1 FROM pg_available_extensions WHERE name = 'aurora_analytics'"
     ).fetchone()
@@ -322,6 +332,10 @@ def main(s3_client=None) -> None:
         attach_lake(conn, bucket, REGION)
         grants = regrant_reader(conn)
         total = lake_row_count(conn)
+    mismatch = lake_count_problem(len(lake_lines), total)
+    if mismatch:
+        print(mismatch)
+        sys.exit(1)
     report(counts, len({line[0] for line in lake_lines}), total, grants)
 
 
