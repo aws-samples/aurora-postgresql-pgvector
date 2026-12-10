@@ -88,6 +88,15 @@ def test_the_readme_opens_with_the_cover_then_the_title():
     assert headings(README.read_text(encoding="utf-8"), 1) == [TITLE]
 
 
+def test_the_python_badge_follows_the_title():
+    lines = README.read_text(encoding="utf-8").splitlines()
+    after_title = lines[lines.index(f"# {TITLE}") + 1 :]
+    first = next(line for line in after_title if line.strip())
+
+    assert first.startswith("[![Python](https://img.shields.io/badge/Python-")
+    assert first.endswith("](#set-up-once)")
+
+
 def test_the_root_readme_has_its_sections_in_order():
     assert headings(README.read_text(encoding="utf-8"), 2) == ROOT_SECTIONS
 

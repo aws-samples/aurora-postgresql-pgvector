@@ -1085,6 +1085,65 @@ def test_every_readme_that_mentions_uv_python_states_the_same_escape_hatch():
             assert ESCAPE_HATCH in text, relative
 
 
+# --- python version: the root README's badge -------------------------------------------------
+
+PYTHON_BADGE = re.compile(r"\[!\[Python\]\(([^)]*)\)\]\(#([^)]+)\)")
+
+
+def root_readme():
+    return (REPO / "README.md").read_text(encoding="utf-8")
+
+
+def github_slug(heading):
+    kept = re.sub(r"[^\w\- ]", "", heading.strip().lower())
+    return kept.replace(" ", "-")
+
+
+def readme_badge_fragment(text):
+    badge = PYTHON_BADGE.search(text)
+    assert badge, "the Python badge must link to a section of the README"
+    return badge.group(2)
+
+
+def readme_heading_slugs(text):
+    return {github_slug(m.group(1)) for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", text, re.M)}
+
+
+def test_the_python_badge_links_to_a_heading_of_the_root_readme():
+    text = root_readme()
+
+    assert readme_badge_fragment(text) in readme_heading_slugs(text)
+
+
+def test_the_badge_anchor_check_fails_when_the_heading_is_renamed():
+    text = root_readme()
+    renamed = text.replace("## Set up once", "## Set up")
+
+    assert renamed != text
+    assert readme_badge_fragment(renamed) not in readme_heading_slugs(renamed)
+
+
+def test_the_python_badge_reads_the_exact_pin_and_links_to_the_laptop_option():
+    text = root_readme()
+    image, fragment = PYTHON_BADGE.search(text).groups()
+    section = text.split("\n## Set up once\n", 1)[1].split("\n## ", 1)[0]
+
+    assert f"img.shields.io/badge/Python-{python_pins()}_%28exact%29-" in image
+    assert fragment == "set-up-once"
+    assert ESCAPE_HATCH in " ".join(section.split())
+
+
+def test_check_pins_flags_the_root_readme_badge_when_its_version_drifts(checker, tmp_path):
+    text = root_readme()
+    drifted = text.replace(f"badge/Python-{python_pins()}_", "badge/Python-3.14.10_")
+    number = text.count("\n", 0, text.index("[![Python]")) + 1
+
+    assert drifted != text
+    assert readme_problems(checker, tmp_path, "README.md", drifted) == [
+        f"README.md:{number}: Python version must be {python_pins()}"
+    ]
+
+
 # --- workflow pip installs --------------------------------------------------------------------
 
 LOCK_FOR_PIP = lock_entry("pytest", "9.2.0") + lock_entry("nbformat", "5.11.1")

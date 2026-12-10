@@ -2,6 +2,8 @@
 
 # Build Agentic AI Applications with pgvector on Amazon Aurora PostgreSQL
 
+[![Python](https://img.shields.io/badge/Python-3.14.11_%28exact%29-3776AB?style=for-the-badge&logo=python&logoColor=white)](#set-up-once)
+
 This repository holds the code for a workshop of six labs that takes 4 hours. You build Python
 agents with [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-bedrock.html) that
