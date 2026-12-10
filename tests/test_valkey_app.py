@@ -1,6 +1,11 @@
-"""Tests for lab 5's Streamlit app: the cache in front of the agent, with Streamlit doubled."""
+"""Tests for lab 5's Streamlit app: the cache in front of the agent, with Streamlit doubled.
+
+The tests named "on a real cluster" run the app against ``VALKEY_HOST`` (CI starts a
+one-node cluster with the search module) and skip when it is unset.
+"""
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +15,7 @@ import pytest
 from botocore.exceptions import NoCredentialsError
 from strands.models import Model
 from strands.types.exceptions import SessionException
+from valkey import Valkey
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
 from valkey.exceptions import ResponseError, ValkeyClusterException
 
@@ -349,3 +355,159 @@ def test_the_expander_label_shows_the_cache_outcome(lab):
     lab.app.show_tool_calls([call])
 
     assert lab.app.st.expander.call_args.args[0] == f"semantic_cache: {QUESTION} (x)"
+
+
+# --- after Valkey stops answering, the next question works without a restart --------------------
+
+FOLLOW_UP = "And is there a ferry?"
+OTHER = "Which wines should I try in the Barossa Valley?"
+
+
+class AnsweringModel(StubModel):
+    """Answers every request with ``answer <n>``, counting from 1."""
+
+    def __init__(self):
+        self.answered = 0
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.answered += 1
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"start": {}}}
+        yield {"contentBlockDelta": {"delta": {"text": f"answer {self.answered}"}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+
+class ExactCache:
+    """Stands in for ``SemanticCache`` on the app's client: only the same question is a hit."""
+
+    threshold = 0.9
+
+    def __init__(self, client, result):
+        self.client, self.result = client, result
+
+    def lookup(self, question):
+        answer = self.client.hget(f"cache:{question}", "answer")
+        if answer is None:
+            return self.result(False, None, None, None)
+        return self.result(True, 1.0, question, answer.decode())
+
+    def store(self, question, answer):
+        self.client.hset(f"cache:{question}", mapping={"answer": answer})
+
+
+def answer_through_the_app(lab, question, transcript):
+    """Answer one question as a page rerun does: take the session's agent, then ask it."""
+    agent = lab.app.current_agent()
+    lab.app.ask(agent, question, transcript)
+    return agent
+
+
+def texts(messages):
+    return [message["content"][0]["text"] for message in messages]
+
+
+EXPECTED_TURNS = [QUESTION, "answer 1", QUESTION, "answer 1", OTHER, "answer 2"]
+
+
+def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
+    lab, monkeypatch, flaky_cluster_client
+):
+    client = flaky_cluster_client
+    monkeypatch.setattr(lab.app, "valkey_client", lambda: client)
+    monkeypatch.setattr(lab.app, "SemanticCache", lambda c: ExactCache(c, lab.cache.LookupResult))
+    monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: AnsweringModel())
+    transcript = []
+
+    first = answer_through_the_app(lab, QUESTION, transcript)
+    client.down = True
+    answer_through_the_app(lab, FOLLOW_UP, transcript)
+    failed = lab.app.st.error.call_args.args[0]
+    client.down = False
+    answer_through_the_app(lab, QUESTION, transcript)
+    last = answer_through_the_app(lab, OTHER, transcript)
+
+    assert client.LOST_NODE in failed and "Ask the question again" in failed
+    assert last is first
+    assert [turn["content"] for turn in transcript] == EXPECTED_TURNS
+    assert transcript[3]["calls"][0]["outcome"].startswith("hit, similarity 1.00")
+    restored = lab.app.build_agent(lab.app.st.session_state["session_id"], client=client)
+    assert texts(restored.messages) == EXPECTED_TURNS
+
+
+SHORT_READ_TIMEOUT_SECONDS = 0.5
+PAUSE_MILLISECONDS = 3000
+
+
+def unit_vector(axis):
+    vector = [0.0] * 1024
+    vector[axis] = 1.0
+    return vector
+
+
+VECTORS = {QUESTION: unit_vector(0), FOLLOW_UP: unit_vector(1), OTHER: unit_vector(2)}
+
+
+@pytest.fixture
+def real_app(lab, valkey_server, monkeypatch):
+    """Point the app at the test Valkey with a short read timeout, and yield an admin connection.
+
+    The app builds its own cluster client, so what happens to it cannot reach the fixture's
+    client, which wipes the server afterwards. Embeddings and the model are scripted.
+    """
+    agent_module = sys.modules["agent"]
+    monkeypatch.setattr(agent_module, "READ_TIMEOUT_SECONDS", SHORT_READ_TIMEOUT_SECONDS)
+    monkeypatch.setattr(lab.app, "valkey_client", lambda: agent_module.valkey_client(tls=False))
+    monkeypatch.setattr(agent_module, "agent_model", lambda model_id: AnsweringModel())
+    monkeypatch.setattr(lab.cache, "embed", VECTORS.__getitem__)
+    admin = Valkey(host=os.environ["VALKEY_HOST"], port=int(os.environ.get("VALKEY_PORT", 6379)))
+    try:
+        yield admin
+    finally:
+        admin.close()
+        cache = lab.app.st.session_state.get("cache")
+        if cache is not None:
+            cache.client.close()
+
+
+def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
+    lab, real_app, flaky_cluster_client
+):
+    transcript = []
+    first = answer_through_the_app(lab, QUESTION, transcript)
+
+    real_app.execute_command("CLIENT", "PAUSE", PAUSE_MILLISECONDS, "ALL")
+    answer_through_the_app(lab, FOLLOW_UP, transcript)
+    failed = lab.app.st.error.call_args.args[0]
+    cache_call = lab.app.st.expander.call_args.args[0]
+    assert real_app.ping()
+    answer_through_the_app(lab, QUESTION, transcript)
+    last = answer_through_the_app(lab, OTHER, transcript)
+
+    lost_node = flaky_cluster_client.LOST_NODE
+    fallback = f"error: {lost_node}; asked the agent instead"
+    assert cache_call == f"semantic_cache: {FOLLOW_UP} ({fallback})"
+    assert lost_node in failed and "Ask the question again" in failed
+    assert last is first
+    assert [turn["content"] for turn in transcript] == EXPECTED_TURNS
+    assert transcript[3]["calls"][0]["outcome"].startswith("hit, similarity 1.00")
+    fresh = sys.modules["agent"].valkey_client(tls=False)
+    try:
+        restored = lab.app.build_agent(lab.app.st.session_state["session_id"], client=fresh)
+        assert texts(restored.messages) == EXPECTED_TURNS
+    finally:
+        fresh.close()
+
+
+def test_on_a_real_cluster_a_connection_the_server_closed_is_reopened_without_an_error(
+    lab, real_app
+):
+    transcript = []
+    answer_through_the_app(lab, QUESTION, transcript)
+
+    killed = real_app.execute_command("CLIENT", "KILL", "TYPE", "normal")
+    answer_through_the_app(lab, QUESTION, transcript)
+
+    assert killed >= 1
+    lab.app.st.error.assert_not_called()
+    assert transcript[3]["calls"][0]["outcome"].startswith("hit, similarity 1.00")

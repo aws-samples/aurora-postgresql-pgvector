@@ -11,7 +11,7 @@ from pathlib import Path
 import fakeredis
 import psycopg
 import pytest
-from valkey.exceptions import ResponseError
+from valkey.exceptions import ResponseError, ValkeyClusterException
 
 from workshop_common.db import connect
 
@@ -41,10 +41,39 @@ class ClusterLikeClient(fakeredis.FakeValkey):
         return super().pipeline(transaction=False, shard_hint=shard_hint)
 
 
+class FlakyClusterClient(ClusterLikeClient):
+    """A cluster-like fake that, while ``down`` is True, fails every command as valkey-py does.
+
+    Against a one-node cluster (valkey-bundle 9.1.6), a lost connection makes ``ValkeyCluster``
+    drop its only startup node and raise ``ValkeyClusterException`` with ``LOST_NODE`` for each
+    command until the server answers again. The same client then works again, because its slot
+    map still names the node.
+    """
+
+    LOST_NODE = (
+        "Valkey Cluster cannot be connected. Please provide at least one reachable node: None"
+    )
+
+    def __init__(self):
+        super().__init__()
+        self.down = False
+
+    def execute_command(self, *args, **options):
+        if self.down:
+            raise ValkeyClusterException(self.LOST_NODE)
+        return super().execute_command(*args, **options)
+
+
 @pytest.fixture
 def cluster_like_client():
     """Return a fake Valkey that refuses multi-key commands and transactions."""
     return ClusterLikeClient()
+
+
+@pytest.fixture
+def flaky_cluster_client():
+    """Return a cluster-like fake that fails like a lost one-node cluster while ``down`` is set."""
+    return FlakyClusterClient()
 
 
 @pytest.fixture
