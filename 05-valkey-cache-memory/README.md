@@ -38,7 +38,11 @@ aws elasticache create-serverless-cache \
   --security-group-ids <security-group-id>
 ```
 
-The security group must allow inbound TCP 6379 from the host that runs the lab. The cache has no
+The security group must allow inbound TCP 6379 and 6380 from the host that runs the lab, the
+workshop's Code Editor instance. The cache serves reads and writes on 6379 and eventually
+consistent reads on 6380 under the same hostname, and
+[AWS asks for both ports](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/set-up.html)
+because many clients connect to both even when they do not read from replicas. The cache has no
 public endpoint, so run the lab from a host inside its VPC.
 
 When the status is `available`, print the engine version and the endpoint:
@@ -78,6 +82,16 @@ Run every command from the repository root, in a terminal where you have run
    The second run prints `2 earlier messages restored` or more, and answers "there" from the
    first question. Each run is a new process, so the memory comes from Valkey, not from Python.
 
+   When `agent.py` cannot answer, it prints the cause and the fix instead of a traceback, and
+   its exit code says which:
+
+   - 2: the command or its settings are wrong, for example no question (argparse's usage
+     error) or `VALKEY_HOST` not set.
+   - 3: Valkey cannot be reached or returned an error.
+   - 4: the saved conversation for `--session` cannot be loaded, for example because a message
+     expired. Run it with another `--session`.
+   - 1: any other error, with Python's traceback.
+
 3. Start the chat app:
 
    ```bash
@@ -100,12 +114,16 @@ Run every command from the repository root, in a terminal where you have run
 The agent saves every message to Valkey as it is added, so it cannot answer while Valkey is
 unreachable:
 
-- In the app, the cache check shows `error: <error>; asked the agent instead`, and then the
-  answer fails with `the agent could not save this turn to its memory in Valkey at <endpoint>`.
-  The question is taken out of the chat. When Valkey answers again, ask it again: the same
-  session continues and the app does not need a restart.
-- `agent.py` stops with `Could not reach Valkey at <endpoint>: <error>` and what to check. Run
-  it again with the same `--session` when Valkey answers.
+- In the app, the cache check shows `error: <reason>; asked the agent instead`, and then the
+  answer fails with `the app lost its connection to Valkey at <endpoint> (<reason>)` and what
+  to check. `<reason>` is the socket error, for example `Timeout reading from socket`. The
+  question is taken out of the chat. When Valkey answers again, ask it again: the same session
+  continues and the app does not need a restart.
+- `agent.py` stops with `Could not reach Valkey at <endpoint>: <reason>` and what to check, and
+  exits with 3. Run it again with the same `--session` when Valkey answers. If Valkey stopped
+  after your question was saved but before the answer was, that run restores the question
+  without an answer, so the conversation has two of your questions in a row; the agent still
+  answers the new one.
 
 A connection that Valkey closes, for example with `CLIENT KILL`, is opened again at the next
 command without an error.
