@@ -262,7 +262,10 @@ class _AnswerDeadline(ObjectReceiveStream[SessionMessage | Exception]):
     the pending request fails with "Connection closed", Strands reports a failed start, and
     ``stdio_client`` closes the server's stdin and then ends its process group. The first
     JSON-RPC response, the answer to ``initialize``, removes the deadline; a notification does
-    not.
+    not. One case outlives the start: under ``uv run``, a server that answers during the 2
+    seconds the MCP SDK waits after closing its stdin, and ignores that close, keeps running,
+    because ``uv`` then exits and the SDK ends nothing more; the real server exits when its
+    stdin closes.
     """
 
     def __init__(
