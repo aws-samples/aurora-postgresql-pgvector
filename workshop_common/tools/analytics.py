@@ -264,8 +264,8 @@ def server_start_problem() -> dict[str, str]:
         "- The server's AWS calls had not finished by then. Before it answers, it reads the "
         "reader secret from Secrets Manager, looks up the cluster and runs a query through the "
         "RDS Data API, so starting the agent again will not help. Run `workshop-refresh-env`: "
-        "it calls Amazon RDS and Secrets Manager from this terminal and prints AWS ERROR or "
-        "ACCESS DENIED with the reason. Fix what it reports, then start the agent again.",
+        "it calls Amazon RDS and Secrets Manager from this terminal and says which call failed "
+        "and why. Fix what it reports, then start the agent again.",
     )
 
 
