@@ -6,7 +6,7 @@ that scores well in either list reaches the top, and a row in both lists beats a
 """
 
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import psycopg
@@ -31,10 +31,16 @@ PRODUCTS_SQL = """
     SELECT to_regclass('products') IS NOT NULL,
            EXISTS (
                SELECT 1 FROM pg_attribute
+               WHERE attrelid = to_regclass('products') AND attname = 'embedding'
+                 AND NOT attisdropped
+           ),
+           EXISTS (
+               SELECT 1 FROM pg_attribute
                WHERE attrelid = to_regclass('products') AND attname = 'search_vector'
                  AND NOT attisdropped
            )
 """
+EMBEDDED_ROWS_SQL = "SELECT count(*), count(*) FILTER (WHERE embedding IS NULL) FROM products"
 
 VECTOR_LEG_SQL = """
     SELECT id, row_number() OVER (ORDER BY distance) AS rank
@@ -167,20 +173,54 @@ def _row_to_dict(row: tuple) -> dict[str, Any]:
     }
 
 
+class ProductsState(NamedTuple):
+    """What ``products`` holds: whether it exists, its two search columns and its rows."""
+
+    exists: bool
+    has_embedding: bool
+    has_search_vector: bool
+    rows: int
+    unembedded: int
+
+
+def products_state(conn: psycopg.Connection) -> ProductsState:
+    """Read the ``products`` table's columns, its row count and its rows without an embedding."""
+    exists, has_embedding, has_search_vector = conn.execute(PRODUCTS_SQL).fetchone()
+    rows = unembedded = 0
+    if has_embedding:
+        rows, unembedded = conn.execute(EMBEDDED_ROWS_SQL).fetchone()
+    return ProductsState(exists, has_embedding, has_search_vector, rows, unembedded)
+
+
+def embedding_problem(state: ProductsState) -> str | None:
+    """Return why ``products`` is not a loaded catalog, else None.
+
+    A loaded catalog has rows and an embedding in every row. The Lab 1 check and
+    ``load_products.py`` both decide with this function.
+    """
+    if not state.exists:
+        return "the products table does not exist"
+    if not state.has_embedding:
+        return "the products table has no embedding column"
+    if state.rows == 0:
+        return "the products table is empty"
+    if state.unembedded:
+        verb = "has" if state.unembedded == 1 else "have"
+        return f"{state.unembedded:,} of the {state.rows:,} rows in products {verb} no embedding"
+    return None
+
+
 def products_problem(conn: psycopg.Connection) -> dict[str, str] | None:
     """Return the ``{"error", "fix"}`` when ``products`` is not ready to search, else None.
 
-    Search needs the table, at least one row (every row has an embedding) and the full-text
-    column that the last section of the Lab 1 notebook adds.
+    Search needs a loaded catalog (see ``embedding_problem``) and the full-text column that the
+    last section of the Lab 1 notebook adds.
     """
-    exists, searchable = conn.execute(PRODUCTS_SQL).fetchone()
-    if not exists:
-        error = "the products table does not exist"
-    elif not searchable:
+    state = products_state(conn)
+    error = embedding_problem(state)
+    if error is None and not state.has_search_vector:
         error = "the products table has no search_vector column"
-    elif not conn.execute("SELECT EXISTS (SELECT 1 FROM products)").fetchone()[0]:
-        error = "the products table is empty"
-    else:
+    if error is None:
         return None
     return {"error": error, "fix": PRODUCTS_FIX}
 
@@ -213,8 +253,8 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
         ``id``, ``product_name``, ``category``, ``price``, ``description``, ``image_url`` and
         ``score``), plus a ``hint`` listing the valid categories when ``category`` matches no
         product, or ``error`` and ``fix`` when the query is blank, the database settings are
-        missing or unreachable, or the ``products`` table is missing, empty or has no full-text
-        column yet.
+        missing or unreachable, or the ``products`` table is missing, empty, has a row without
+        an embedding or has no full-text column yet.
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}

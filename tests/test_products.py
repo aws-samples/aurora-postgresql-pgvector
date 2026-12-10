@@ -162,6 +162,10 @@ def test_missing_products_table_returns_the_error_dict(conn, monkeypatch):
             "the products table has no search_vector column",
         ),
         ("TRUNCATE products", "the products table is empty"),
+        (
+            "ALTER TABLE products DROP COLUMN embedding",
+            "the products table has no embedding column",
+        ),
     ],
 )
 def test_a_products_table_search_cannot_use_returns_the_load_command(catalog, change, error):
@@ -171,6 +175,21 @@ def test_a_products_table_search_cannot_use_returns_the_load_command(catalog, ch
 
     assert result == {"error": error, "fix": products.PRODUCTS_FIX}
     assert "`uv run python 01-pgvector-fundamentals/load_products.py`" in result["fix"]
+
+
+def test_a_row_without_an_embedding_returns_the_load_command(catalog):
+    catalog.execute("ALTER TABLE products ALTER COLUMN embedding DROP NOT NULL")
+    catalog.execute(
+        "UPDATE products SET embedding = NULL WHERE id = (SELECT min(id) FROM products)"
+    )
+    rows = catalog.execute("SELECT count(*) FROM products").fetchone()[0]
+
+    result = search_products("anything")
+
+    assert result == {
+        "error": f"1 of the {rows} rows in products has no embedding",
+        "fix": products.PRODUCTS_FIX,
+    }
 
 
 def test_missing_pghost_returns_the_error_dict_without_calling_bedrock(monkeypatch):

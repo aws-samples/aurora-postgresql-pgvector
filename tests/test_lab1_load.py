@@ -352,6 +352,38 @@ def test_a_loaded_catalog_without_the_full_text_column_gets_only_that_column(
     ]
 
 
+NOT_LAB_1_TABLE = (
+    "products exists but has no embedding column, so it is not the table Lab 1 builds. "
+    "Nothing was embedded or changed. Rename or drop that table, then run this script again."
+)
+
+
+def any_products_table() -> tuple[list, list]:
+    """Return every row of ``products`` as text, and its index names, whatever its columns."""
+    with connect() as db:
+        rows = db.execute("SELECT p::text FROM products p ORDER BY 1").fetchall()
+        indexes = db.execute(
+            "SELECT indexname FROM pg_indexes WHERE tablename = 'products' ORDER BY 1"
+        ).fetchall()
+    return rows, indexes
+
+
+def test_a_products_table_without_embeddings_stops_the_script_before_it_embeds(
+    catalog_db, load_lab_module, monkeypatch, capsys
+):
+    with connect() as db:
+        db.execute("ALTER TABLE products DROP COLUMN embedding")
+    table = any_products_table()
+    no_embedding(monkeypatch)
+
+    with pytest.raises(SystemExit) as stop:
+        run_script(load_lab_module, capsys)
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out == f"{NOT_LAB_1_TABLE}\n"
+    assert any_products_table() == table
+
+
 def test_a_row_without_an_embedding_makes_the_script_load_again(
     catalog_db, fake_catalog, load_lab_module, capsys
 ):

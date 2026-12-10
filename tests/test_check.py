@@ -204,6 +204,20 @@ def test_a_missing_required_prerequisite_is_a_cross_with_its_fix_and_exits_1(
     [
         ("DROP TABLE products", "the products table does not exist"),
         ("TRUNCATE products", "the products table is empty"),
+        (
+            "ALTER TABLE products DROP COLUMN embedding",
+            "the products table has no embedding column",
+        ),
+        (
+            "ALTER TABLE products ALTER COLUMN embedding DROP NOT NULL; "
+            "UPDATE products SET embedding = NULL WHERE id = 'P003'",
+            "1 of the 24 rows in products has no embedding",
+        ),
+        (
+            "ALTER TABLE products ALTER COLUMN embedding DROP NOT NULL; "
+            "UPDATE products SET embedding = NULL",
+            "24 of the 24 rows in products have no embedding",
+        ),
     ],
 )
 def test_the_products_line_says_what_is_missing(catalog_db, workshop_env, capsys, setup, error):
@@ -214,6 +228,7 @@ def test_the_products_line_says_what_is_missing(catalog_db, workshop_env, capsys
 
     assert code == 1
     assert lines[2].startswith(f"{FAIL} Lab 1 products table: {error}. Fix: Run `uv run python")
+    assert "`uv run python 01-pgvector-fundamentals/load_products.py`" in lines[2]
 
 
 def test_lab_4_without_its_lake_bucket_names_the_command(

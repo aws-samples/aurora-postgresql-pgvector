@@ -10,6 +10,8 @@ is missing. Otherwise it embeds every product with Titan Text Embeddings V2 and 
 through the same functions the Lab 1 notebook calls (``workshop_common/catalog.py``), then adds
 the full-text column that the ``search_products`` tool reads. Embedding the 10,002 products takes
 a few minutes. A load removes the two HNSW indexes that Lab 1, tasks 2 and 3 build, and says so.
+A ``products`` table with no ``embedding`` column is not Lab 1's, so the script stops before
+it embeds anything and changes nothing.
 """
 
 import sys
@@ -20,12 +22,17 @@ import psycopg
 from workshop_common.bedrock import region
 from workshop_common.catalog import add_search_column, embed_all, load_products, read_catalog
 from workshop_common.db import checked_connect
+from workshop_common.tools.products import ProductsState, embedding_problem, products_state
 
 ALREADY_LOADED = (
     "products already holds all {rows:,} catalog rows with their embeddings. Nothing was "
     "embedded, loaded or dropped."
 )
 SEARCH_COLUMN_ADDED = "Added the full-text column that search_products reads."
+NOT_LAB_1_TABLE = (
+    "products exists but has no embedding column, so it is not the table Lab 1 builds. "
+    "Nothing was embedded or changed. Rename or drop that table, then run this script again."
+)
 INDEXES_NOT_BUILT = (
     "The Lab 1 vector indexes are not built: Lab 1, task 2 builds products_embedding_hnsw "
     "(notebook section 3), and Lab 1, task 3 builds products_embedding_halfvec (notebook section "
@@ -33,33 +40,10 @@ INDEXES_NOT_BUILT = (
 )
 
 
-def complete_rows(conn: psycopg.Connection, expected: int) -> int | None:
-    """Return the row count when ``products`` holds ``expected`` rows, each with an embedding.
-
-    Returns None when the table or its ``embedding`` column is missing, the count differs, or a
-    row has no embedding.
-    """
-    if not has_column(conn, "embedding"):
-        return None
-    rows, unembedded = conn.execute(
-        "SELECT count(*), count(*) FILTER (WHERE embedding IS NULL) FROM products"
-    ).fetchone()
-    return rows if rows == expected and unembedded == 0 else None
-
-
-def has_column(conn: psycopg.Connection, name: str) -> bool:
-    """Return True when the ``products`` table has the column ``name``."""
-    return conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('products') "
-        "AND attname = %s AND NOT attisdropped)",
-        (name,),
-    ).fetchone()[0]
-
-
-def keep_loaded(conn: psycopg.Connection, rows: int) -> str:
+def keep_loaded(conn: psycopg.Connection, state: ProductsState) -> str:
     """Add the full-text column if it is missing, and return what the script did."""
-    message = ALREADY_LOADED.format(rows=rows)
-    if has_column(conn, "search_vector"):
+    message = ALREADY_LOADED.format(rows=state.rows)
+    if state.has_search_vector:
         return message
     add_search_column(conn)
     return f"{message} {SEARCH_COLUMN_ADDED}"
@@ -78,10 +62,13 @@ def main() -> None:
         sys.exit(1)
     started = time.perf_counter()
     with conn:
+        state = products_state(conn)
+        if state.exists and not state.has_embedding:
+            print(NOT_LAB_1_TABLE)
+            sys.exit(1)
         catalog = read_catalog()
-        rows = complete_rows(conn, len(catalog))
-        if rows is not None:
-            print(keep_loaded(conn, rows))
+        if embedding_problem(state) is None and state.rows == len(catalog):
+            print(keep_loaded(conn, state))
             return
         embeddings = embed_all(catalog["text"].tolist())
         loaded = load_products(conn, catalog, embeddings)
@@ -92,7 +79,6 @@ def main() -> None:
         f"{loaded.rows - loaded.new:,} updated. products now holds {loaded.total:,} rows."
     )
     print(INDEXES_NOT_BUILT)
-
 
 if __name__ == "__main__":
     main()

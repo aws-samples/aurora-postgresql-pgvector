@@ -93,6 +93,13 @@ products already holds all 10,002 catalog rows with their embeddings. Nothing wa
 If the full-text column is missing, it adds only that column, and the line ends with
 `Added the full-text column that search_products reads.`
 
+A `products` table with no `embedding` column is not the one Lab 1 builds. The script stops
+before it embeds anything, changes nothing and exits with 1:
+
+```text
+products exists but has no embedding column, so it is not the table Lab 1 builds. Nothing was embedded or changed. Rename or drop that table, then run this script again.
+```
+
 ## How it works
 
 ### What each section builds
@@ -130,8 +137,9 @@ search_products(query: str, max_results: int = 5, category: str | None = None) -
 - It returns `{"query", "category", "count", "results"}`. If `category` matches no product,
   `count` is 0 and a `hint` lists the valid categories.
 - It returns `{"error", "fix"}` instead when the query is blank, the database settings are
-  missing or the database does not answer, or the `products` table is missing, empty or without
-  its full-text column. The fix names `load_products.py` and Lab 1, or the settings command.
+  missing or the database does not answer, or the `products` table is missing, empty, has a
+  row without an embedding or has no full-text column. The fix names `load_products.py` and
+  Lab 1, or the settings command.
 
 ### The dataset
 
