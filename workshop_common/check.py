@@ -212,18 +212,17 @@ def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role
 def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
     """Return the printed line for one prerequisite, shown with ``role`` (see ``shown_role``).
 
-    A waiting line reads "not created yet" and names the task, unless the database line's
-    problem kept it from being checked.
+    A waiting line reads "not created yet" and names the task, or says it was not checked when
+    the database line failed.
     """
     label = f"{prerequisite.label}{role.suffix}"
     if isinstance(outcome, str):
         return f"{PASS} {label}: {outcome}."
-    if isinstance(outcome, Unchecked):
-        problem = outcome.problem
-    elif role.task:
+    if role.task and isinstance(outcome, Unchecked):
+        return f"{role.mark} {label}: not checked, because the database line failed."
+    if role.task:
         return f"{role.mark} {label}: not created yet. You create this in {role.task}."
-    else:
-        problem = outcome
+    problem = outcome.problem if isinstance(outcome, Unchecked) else outcome
     return f"{role.mark} {label}: {sentence(problem['error'])} Fix: {problem['fix']}"
 
 

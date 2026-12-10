@@ -248,7 +248,7 @@ def test_each_lab_at_its_start_waits_for_what_its_own_tasks_create(
     assert run(str(lab), capsys) == (0, AT_START[lab])
 
 
-def test_a_waiting_line_without_the_database_gives_the_database_fix(
+def test_a_waiting_line_without_the_database_says_it_was_not_checked(
     workshop_env, no_outside_calls, monkeypatch, capsys
 ):
     monkeypatch.delenv("PGHOST", raising=False)
@@ -258,8 +258,7 @@ def test_a_waiting_line_without_the_database_gives_the_database_fix(
 
     assert code == 1
     assert lines[2] == (
-        f"{WAIT} Lab 2 documents in rag.documents: PGHOST is not set, so the database settings "
-        "are missing. Fix: Run `source ~/.workshop/pg-env.sh` in this terminal."
+        f"{WAIT} Lab 2 documents in rag.documents: not checked, because the database line failed."
     )
     assert lines[3] == waiting(2, "Lab 2 Knowledge Base", 3)
     assert lines[-1] == f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
