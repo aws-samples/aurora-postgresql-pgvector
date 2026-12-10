@@ -225,16 +225,19 @@ def test_scanned_paths_cover_python_project_files():
 
 # --- data directories -------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["data", "datasets"])
-@pytest.mark.parametrize("relative, text, reason", [
+DATA_DIRECTORY_CODE = [
     ("f.sql", "model_id := 'us.anthropic.claude-haiku-4-5-20251001-v1:0'",
      "model ID us.anthropic.claude-haiku-4-5-20251001-v1:0 is not allowed"),
     ("f.sql", "SELECT jsonb_build_object('temperature', 0.5);",
      "sampling parameter on a Claude call"),
     ("f.py", "temperature = 0.5", "sampling parameter on a Claude call"),
-])
-def test_code_files_under_data_directories_are_scanned(
-        checker, tmp_path, name, *, relative, text, reason):
+]
+
+
+@pytest.mark.parametrize("name", ["data", "datasets"])
+@pytest.mark.parametrize("case", DATA_DIRECTORY_CODE, ids="-".join)
+def test_code_files_under_data_directories_are_scanned(checker, tmp_path, name, case):
+    relative, text, reason = case
     found = problems_for(checker, tmp_path, f"{name}/{relative}", text + "\n")
     assert f"{LAB}/{name}/{relative}:1: {reason}" in found
 
