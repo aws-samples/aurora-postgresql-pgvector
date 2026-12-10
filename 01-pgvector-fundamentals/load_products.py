@@ -21,7 +21,7 @@ import psycopg
 
 from workshop_common.bedrock import region
 from workshop_common.catalog import add_search_column, embed_all, load_products, read_catalog
-from workshop_common.db import checked_connect
+from workshop_common.db import checked_connect, in_this_terminal
 from workshop_common.tools.products import ProductsState, embedding_problem, products_state
 
 ALREADY_LOADED = (
@@ -58,7 +58,7 @@ def main() -> None:
         sys.exit(1)
     conn, problem = checked_connect()
     if problem:
-        print(f"{problem['error']}. {problem['fix']}")
+        print(in_this_terminal(f"{problem['error']}. {problem['fix']}"))
         sys.exit(1)
     started = time.perf_counter()
     with conn:

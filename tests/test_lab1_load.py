@@ -407,7 +407,10 @@ def test_the_script_without_pghost_exits_1_with_the_fix_before_embedding(
         run_script(load_lab_module, capsys)
 
     assert stop.value.code == 1
-    assert "source ~/.workshop/pg-env.sh" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        "PGHOST is not set, so the database settings are missing. Run "
+        "`source ~/.workshop/pg-env.sh` in this terminal.\n"
+    )
 
 
 def test_the_script_without_a_region_exits_1_with_the_fix_before_connecting(
