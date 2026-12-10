@@ -64,18 +64,22 @@ MODEL_ID = re.compile(
     r"[a-z0-9.:-]*[a-z0-9]"
 )
 SAMPLING = re.compile(
-    r"""(?<!\w)(?:temperature|top_p|top_k|topP|topK)\s*=(?![=>])"""
+    r"""(?<!\w)(?:temperature|top_p|topP)\s*=(?![=>])"""
     r"""|['"]temperature['"]\s*:"""
     r"""|['"](?:topP|top_p|topK|top_k)['"]\s*:"""
     r"""|(?:inferenceConfig|model_kwargs)[^\n]*\b(?:topP|top_p|topK|top_k)\s*[=:]"""
     r"""|json[b]?_build_object\s*\(.*['"]temperature['"]\s*,""",
     re.IGNORECASE,
 )
+TOP_K_ASSIGNMENT = re.compile(r"(?<!\w)top_?k\s*=(?![=>])", re.IGNORECASE)
+MODEL_CALL_CONTEXT = re.compile(
+    r"BedrockModel\(|inferenceConfig|model_kwargs|additional_model_request_fields"
+    r"|additionalModelRequestFields|anthropic_version")
 LINE_RULES = (
     ("thinking parameter on a Claude call (Sonnet 5.5 returns 400)",
      re.compile(r"""['"]?\bthinking['"]?\s*[:=]""")),
     ("index-based Claude output parsing", re.compile(
-        r"""\bcontent['"]?\s*\]?\s*\[\s*0\s*\]|->\s*'content'\s*->\s*0""")),
+        r"""\bcontent['"]?\s*\]?\s*\[\s*0\s*\]|->\s*'content'\s*->\s*0""", re.IGNORECASE)),
     ("reference to a removed lab", re.compile(
         "|".join(re.escape(name) for name in REMOVED_LAB_DIRS) + r"|blaize|incident detection",
         re.IGNORECASE)),
@@ -146,10 +150,21 @@ def sdk_problems(where, relative, line):
     return [f"{where}: {SDK_REASON}"] if hit else []
 
 
+def sampling_hit(line):
+    """Return True when the line sets a sampling parameter on a Claude call.
+
+    ``top_k`` and ``topK`` also name retrieval limits, so a bare assignment counts only on a
+    line that is itself a model call.
+    """
+    if SAMPLING.search(line):
+        return True
+    return bool(TOP_K_ASSIGNMENT.search(line) and MODEL_CALL_CONTEXT.search(line))
+
+
 def check_line(where, relative, line):
     """Return the problems on one line of one file or notebook cell."""
     problems = model_problems(where, line)
-    if SAMPLING.search(line) and not is_non_claude(relative):
+    if sampling_hit(line) and not is_non_claude(relative):
         problems.append(f"{where}: sampling parameter on a Claude call")
     for reason, pattern in LINE_RULES:
         if pattern.search(line):

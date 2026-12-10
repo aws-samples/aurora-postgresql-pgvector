@@ -11,16 +11,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 LAB = "02-agentic-rag"
-OLD_LAB_DIRS = (
-    "01-semantic-search",
-    "02-product-recommendations",
-    "03-retrieval-augmented-generation",
-    "04-aurora-ml-movie-recommendations",
-    "07-aurora-ml-chatbot",
-    "08-valkey-chatbot",
-    "09-knowledge-base-agent",
-    "10-capstone-agent",
-)
 
 
 def load_checker():
@@ -28,6 +18,9 @@ def load_checker():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+OLD_LAB_DIRS = load_checker().REMOVED_LAB_DIRS
 
 
 @pytest.fixture
@@ -131,12 +124,44 @@ def test_sampling_rule_flags_assignments_and_keys(checker, tmp_path, text):
     "BedrockModel(model_id=M, top_p=0.9)",
     "BedrockModel(model_id=M, top_k=40)",
     "BedrockModel(model_id=M, temperature=0.3)",
-    "search(query, top_k=5)",
     "model = BedrockModel(\n    topP = 0.9,\n)",
+    "BedrockModel(model_id=m, top_k=5)",
+    "client.converse(inferenceConfig={'topK': 5})",
+    "client.converse(inferenceConfig=dict(topK=5))",
+    "temperature=0.2",
+    "top_p=0.9",
+    "topP=0.9",
 ])
 def test_bare_sampling_keyword_argument_is_flagged(checker, tmp_path, text):
     found = problems_for(checker, tmp_path, "a.py", text + "\n")
     assert any(p.endswith(": sampling parameter on a Claude call") for p in found), found
+
+
+@pytest.mark.parametrize("text", [
+    "TOP_K = 5",
+    "top_k = 5",
+    "def search(q, top_k=5):",
+    "retrieve(topK=3)",
+    "search(query, top_k=5)",
+    "docs = retriever.retrieve(q, topK = 3)",
+    'client.retrieve(knowledgeBaseId=kb, retrievalQuery={"text": q}, retrievalConfiguration='
+    '{"vectorSearchConfiguration": {"numberOfResults": 5}})',
+])
+def test_top_k_outside_a_model_call_is_not_sampling(checker, tmp_path, text):
+    assert problems_for(checker, tmp_path, "a.py", text + "\n") == []
+
+
+@pytest.mark.parametrize("text", [
+    "m = BedrockModel(model_id=M, top_k=5)",
+    "x = dict(inferenceConfig=dict(topK=5))",
+    "kw = additional_model_request_fields=dict(top_k=5)",
+    "additionalModelRequestFields = dict(topK=5)",
+    "body = dict(anthropic_version=V, top_k=5)",
+    "model_kwargs=dict(top_k=5)",
+])
+def test_top_k_in_a_model_call_line_is_sampling(checker, tmp_path, text):
+    found = problems_for(checker, tmp_path, "a.py", text + "\n")
+    assert f"{LAB}/a.py:1: sampling parameter on a Claude call" in found
 
 
 def test_bare_sampling_keyword_in_notebook_cell_is_flagged(checker, tmp_path):
@@ -162,6 +187,8 @@ def test_sampling_rule_ignores_comparisons_and_sql_named_arguments(checker, tmp_
     'text = body["content"][0]["text"]',
     "SELECT r -> 'content' -> 0 ->> 'text' FROM t;",
     "SELECT r->'content'->0 FROM t;",
+    "text = result['Content'][0]",
+    "text = result.CONTENT[0]",
 ])
 def test_index_parsing_is_flagged_in_py_and_sql(checker, tmp_path, text):
     found = problems_for(checker, tmp_path, "a.py", text + "\n")
@@ -301,11 +328,32 @@ def test_new_lab_names_are_not_removed_lab_references(checker, tmp_path):
     assert problems_for(checker, tmp_path, "a.md", text) == []
 
 
-def test_scan_roots_are_the_renumbered_labs():
+def test_scan_roots_exist_or_are_created_later():
     module = load_checker()
-    assert module.SCANNED_PATHS == (
-        "01-pgvector-fundamentals", "02-agentic-rag", "03-aurora-ml", "05-valkey-cache-memory",
-        "cloudformation", "workshop_common", "pyproject.toml", "uv.lock", "README.md")
+    created_later = {"pyproject.toml", "uv.lock"}
+    missing = [name for name in module.SCANNED_PATHS
+               if not (REPO / name).exists() and name not in created_later]
+    assert not missing, missing
+
+
+def test_no_scan_root_is_a_removed_lab_name():
+    module = load_checker()
+    assert not set(module.SCANNED_PATHS) & set(module.REMOVED_LAB_DIRS)
+
+
+def test_no_two_scan_roots_overlap():
+    roots = [Path(name) for name in load_checker().SCANNED_PATHS]
+    overlaps = [(a, b) for a in roots for b in roots
+                if a != b and (a == b or a in b.parents)]
+    assert len(set(roots)) == len(roots)
+    assert not overlaps, overlaps
+
+
+def test_a_surviving_03_aurora_ml_directory_is_not_a_removed_lab(checker, tmp_path):
+    (tmp_path / "03-aurora-ml").mkdir()
+    write(tmp_path, f"{LAB}/a.md", "See 03-aurora-ml/chatbot-legacy for the lab.\n")
+    found = checker.collect_problems()
+    assert not [p for p in found if "removed lab" in p], found
 
 
 def test_no_checker_path_names_an_old_lab_directory():
