@@ -3,9 +3,9 @@
 <div align="center">
 
 [![Python](https://img.shields.io/badge/Python-3.14.11_%28exact%29-3776AB?style=for-the-badge&logo=python&logoColor=white)](#development-environment)
-[![Aurora PostgreSQL](https://img.shields.io/badge/Aurora_PostgreSQL-18.3-527FFF?style=for-the-badge&logo=amazonrds&logoColor=white)](https://aws.amazon.com/rds/aurora/)
+[![Aurora PostgreSQL](https://img.shields.io/badge/Aurora_PostgreSQL-18.6-527FFF?style=for-the-badge&logo=amazonrds&logoColor=white)](https://aws.amazon.com/rds/aurora/)
 [![Amazon Bedrock](https://img.shields.io/badge/Amazon-Bedrock-FF9900?style=for-the-badge&logo=amazonwebservices&logoColor=white)](https://aws.amazon.com/bedrock/)
-[![Claude Sonnet 5](https://img.shields.io/badge/Claude-Sonnet_5-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://aws.amazon.com/bedrock/claude/)
+[![Claude Sonnet 5.5](https://img.shields.io/badge/Claude-Sonnet_5.5-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://aws.amazon.com/bedrock/claude/)
 [![pgvector](https://img.shields.io/badge/pgvector-HNSW-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
 [![Strands Agents](https://img.shields.io/badge/Strands-Agents-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)](https://strandsagents.com/)
 
@@ -30,11 +30,11 @@ Use the hosted Workshop Studio experience when you want the fastest path through
 
 | Lab | Focus | You build | Primary services |
 | --- | --- | --- | --- |
-| [02 - Product Recommendations](02-product-recommendations/) | Similarity search | Product discovery and recommendations with open-source and Bedrock embeddings | Aurora PostgreSQL, pgvector, Amazon Bedrock, SageMaker |
-| [03 - RAG](03-retrieval-augmented-generation/) | Retrieval augmented generation | Q&A apps that retrieve context from pgvector and generate grounded responses | Aurora PostgreSQL, Amazon Bedrock, Streamlit |
-| [04 - Movie Recommendations](04-aurora-ml-movie-recommendations/) | Aurora ML | Movie recommendations using in-database calls to Bedrock-backed ML functions | Aurora PostgreSQL, Aurora ML, Amazon Bedrock |
-| [07 - Aurora ML Chatbot](07-aurora-ml-chatbot/) | In-database chatbot | A chatbot that performs embedding search and generation from database-side functions | Aurora PostgreSQL, Aurora ML, Amazon Bedrock |
-| [08 - Valkey Chatbot](08-valkey-chatbot/) | Semantic caching | A travel chatbot with Aurora-backed retrieval and Valkey-backed response caching | Aurora PostgreSQL, ElastiCache for Valkey, Amazon Bedrock |
+| [01 - pgvector fundamentals](01-pgvector-fundamentals/) | Vector search | Load and embed a 10,002-product catalog, then measure what pgvector does with it | Aurora PostgreSQL, pgvector, Amazon Bedrock |
+| [02 - Agentic RAG](02-agentic-rag/) | Retrieval for agents | A Strands agent that chooses between two retrievers: PDF chunks in pgvector and a Bedrock Knowledge Base | Aurora PostgreSQL, Amazon Bedrock Knowledge Bases |
+| [03 - Aurora ML](03-aurora-ml/) | In-database AI | Bedrock embeddings and Claude review summaries from SQL with `aws_ml`, used as an agent's tools | Aurora PostgreSQL, Amazon Bedrock |
+| [04 - MCP data agent](04-mcp-data-agent/) | Read-only data access | An agent that queries live orders and a data lake through the PostgreSQL MCP server | Aurora PostgreSQL, Amazon S3, MCP |
+| [05 - Valkey cache and memory](05-valkey-cache-memory/) | Semantic caching and memory | A semantic cache and agent session memory in Valkey | Amazon ElastiCache for Valkey, Aurora PostgreSQL |
 
 ## Choose a Path
 
@@ -45,9 +45,7 @@ Use the hosted Workshop Studio experience when you want the fastest path through
 
 ### Recommended Lab Order
 
-- **Foundations:** `02 -> 03`
-- **In-database inference:** `04 -> 07`
-- **Application patterns:** `08`
+Start with lab 1: it creates the `products` table that the later labs read.
 
 Each lab is intentionally scoped so you can run it independently after the required AWS resources and environment variables are in place.
 
@@ -61,8 +59,8 @@ cd aurora-postgresql-pgvector
 You will need:
 
 - An AWS account with permissions for the services used by the selected lab.
-- Amazon Bedrock model access (Claude Sonnet 5, Claude Haiku 4.5, and Titan Text Embeddings V2) for labs that generate embeddings or text.
-- An Aurora PostgreSQL 18.3 cluster with the `vector` extension enabled.
+- Amazon Bedrock model access to Claude Sonnet 5.5 and Claude Haiku 5.5 (global cross-Region inference profiles) and Amazon Titan Text Embeddings V2.
+- An Aurora PostgreSQL 18.6 cluster with pgvector 0.8.2 (the `vector` extension).
 - Python 3.14.11 and PostgreSQL client tools.
 
 Dependencies are locked once at the repository root (`pyproject.toml` and `uv.lock`). Labs include their own `.env` example, notebook, or Streamlit app. Start with the README in the lab directory you want to run.
@@ -80,9 +78,9 @@ Dependencies are locked once at the repository root (`pyproject.toml` and `uv.lo
 
 | Component | Standard |
 | --- | --- |
-| Aurora PostgreSQL | 18.3 (`aurora-postgresql18` parameter group family) |
+| Aurora PostgreSQL | 18.6 (`aurora-postgresql18` parameter group family), pgvector 0.8.2 |
 | Python | 3.14.11 |
-| Generation model | Claude Sonnet 5 via the Bedrock global cross-region inference profile (`global.anthropic.claude-sonnet-5`); Claude Haiku 4.5 (`us.anthropic.claude-haiku-4-5-20251001-v1:0`) on latency-sensitive paths |
+| Generation model | Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`) and Claude Haiku 5.5 (`global.anthropic.claude-haiku-5-5`) through Bedrock global cross-Region inference |
 | Embeddings | Amazon Titan Text Embeddings V2 (`amazon.titan-embed-text-v2:0`, 1024 dimensions); vector columns are `vector(1024)` |
 | Vector indexing | pgvector HNSW with cosine distance (`vector_cosine_ops`, `<=>`) |
 | Bedrock API | Converse / ConverseStream for generation; `invoke_model` only for embeddings and Aurora ML in-database calls |
