@@ -15,7 +15,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import psycopg
-from pgvector.psycopg import register_vector
 from tqdm import tqdm
 
 from workshop_common.bedrock import embed
@@ -75,7 +74,10 @@ def load_rows(
     embedder: Callable[[str], list[float]] = embed,
     truncate: bool = False,
 ) -> int:
-    """Embed and upsert ``rows`` and return how many were stored.
+    """Embed ``rows``, then upsert them in one transaction, and return how many were stored.
+
+    Every sentence is embedded before the first row is written, and the optional truncate and
+    all inserts commit together, so a Bedrock throttle or a database error leaves the old rows.
 
     Args:
         conn: An autocommit connection.
@@ -84,12 +86,15 @@ def load_rows(
         truncate: Delete the existing rows first.
     """
     ensure_table(conn)
-    register_vector(conn)
-    if truncate:
-        conn.execute("TRUNCATE TABLE travel_knowledge_base")
-    with conn.cursor() as cursor:
-        for row_id, content, category in tqdm(rows, desc="Embedding", unit="row"):
-            cursor.execute(
+    embedded = [
+        (row_id, content, embedder(content), category)
+        for row_id, content, category in tqdm(rows, desc="Embedding", unit="row")
+    ]
+    with conn.transaction():
+        if truncate:
+            conn.execute("TRUNCATE TABLE travel_knowledge_base")
+        with conn.cursor() as cursor:
+            cursor.executemany(
                 """
                 INSERT INTO travel_knowledge_base (id, content, embedding, category)
                 VALUES (%s, %s, %s, %s)
@@ -98,7 +103,7 @@ def load_rows(
                     embedding = EXCLUDED.embedding,
                     category = EXCLUDED.category
                 """,
-                (row_id, content, embedder(content), category),
+                embedded,
             )
     return len(rows)
 

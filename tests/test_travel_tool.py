@@ -155,3 +155,57 @@ def test_a_malformed_csv_row_names_the_file_and_line(loader, tmp_path):
 
     with pytest.raises(ValueError, match=r"bad\.csv line 1"):
         loader.read_rows(bad)
+
+
+def stored_ids(db):
+    return [row[0] for row in db.execute("SELECT id FROM travel_knowledge_base ORDER BY id")]
+
+
+def throttled_after(calls):
+    """Return an embedder that fails with a throttle on call number ``calls`` + 1."""
+    seen = []
+
+    def embedder(text):
+        if len(seen) == calls:
+            raise RuntimeError("ThrottlingException")
+        seen.append(text)
+        return _hashed_embedding(text)
+
+    return embedder
+
+
+def test_a_failure_while_embedding_leaves_the_old_rows_when_truncating(travel_db, loader):
+    rows = loader.read_rows(CSV_PATH)[:5]
+    with connect() as db:
+        loader.load_rows(db, rows[:2], embedder=_hashed_embedding)
+
+        with pytest.raises(RuntimeError, match="ThrottlingException"):
+            loader.load_rows(db, rows, embedder=throttled_after(3), truncate=True)
+
+        assert stored_ids(db) == [1, 2]
+
+
+def test_a_failure_while_embedding_stores_nothing_new(travel_db, loader):
+    rows = loader.read_rows(CSV_PATH)[:5]
+    with connect() as db:
+        loader.load_rows(db, rows[:2], embedder=_hashed_embedding)
+
+        with pytest.raises(RuntimeError, match="ThrottlingException"):
+            loader.load_rows(db, rows, embedder=throttled_after(3))
+
+        assert stored_ids(db) == [1, 2]
+
+
+def test_a_failure_while_inserting_rolls_back_the_truncate(travel_db, loader):
+    rows = loader.read_rows(CSV_PATH)[:5]
+
+    def wrong_size_for_the_fourth_row(text):
+        return [0.1] * 3 if text == rows[3][1] else _hashed_embedding(text)
+
+    with connect() as db:
+        loader.load_rows(db, rows[:2], embedder=_hashed_embedding)
+
+        with pytest.raises(Exception, match="dimensions"):
+            loader.load_rows(db, rows, embedder=wrong_size_for_the_fourth_row, truncate=True)
+
+        assert stored_ids(db) == [1, 2]
