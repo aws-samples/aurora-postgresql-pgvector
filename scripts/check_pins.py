@@ -35,6 +35,7 @@ SCANNED_PATHS = (
     "03-aurora-ml",
     "04-mcp-data-agent",
     "05-valkey-cache-memory",
+    "06-capstone-multi-agent",
     "cloudformation",
     "workshop_common",
     "pyproject.toml",
@@ -60,7 +61,7 @@ REMOVED_LAB_DIRS = (
 )
 SDK_BANNED_PREFIXES = (
     "02-agentic-rag/", "03-aurora-ml/", "04-mcp-data-agent/", "05-valkey-cache-memory/",
-    "workshop_common/")
+    "06-capstone-multi-agent/", "workshop_common/")
 SDK_BANNED_FILES = frozenset({"pyproject.toml"})
 REQUIREMENT_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml)$")
 STRANDS_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml|uv\.lock)$")

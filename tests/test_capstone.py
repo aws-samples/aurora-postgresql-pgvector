@@ -1,0 +1,637 @@
+"""Tests for lab 6: the orchestrator, its three specialists, its memory and its app.
+
+Bedrock is replaced by scripted models, the products and documents by stub tools, and the MCP
+server by a stub tool provider, so the tests run offline.
+"""
+
+import asyncio
+import importlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from strands import tool
+from strands.models import Model
+from strands.tools.tool_provider import ToolProvider
+from strands.types.exceptions import SessionException, ToolProviderException
+
+from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
+
+LAB = "06-capstone-multi-agent"
+LAB_DIR = Path(__file__).resolve().parent.parent / LAB
+MODULES = (
+    "orchestrator", "specialists", "app", "lab_modules", "lab4_agent", "lab5_agent", "memory"
+)
+USAGE = {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
+UNREADABLE_PORT = "1"
+
+
+class ScriptedModel(Model):
+    """A model that plays a script: each request takes the next step.
+
+    A step is ``("tool", name, input)``, ``("tools", [(name, input), ...])`` or
+    ``("text", words)``. The model records the tool names and the messages of every request.
+    """
+
+    def __init__(self, *steps, on_request=None):
+        self.steps = list(steps)
+        self.requests = []
+        self.on_request = on_request
+
+    def update_config(self, **model_config):
+        return None
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+        raise AssertionError("structured output is not used")
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.requests.append(
+            SimpleNamespace(
+                tools=[spec["name"] for spec in tool_specs or []],
+                messages=json.dumps(messages, default=str),
+            )
+        )
+        if self.on_request:
+            self.on_request()
+        kind, *rest = self.steps.pop(0)
+        yield {"messageStart": {"role": "assistant"}}
+        if kind == "text":
+            yield {"contentBlockStart": {"start": {}}}
+            yield {"contentBlockDelta": {"delta": {"text": rest[0]}}}
+            yield {"contentBlockStop": {}}
+            stop = "end_turn"
+        else:
+            calls = rest[0] if kind == "tools" else [tuple(rest)]
+            for number, (name, arguments) in enumerate(calls):
+                start = {"toolUseId": f"use-{len(self.requests)}-{number}", "name": name}
+                yield {"contentBlockStart": {"start": {"toolUse": start}}}
+                delta = {"toolUse": {"input": json.dumps(arguments)}}
+                yield {"contentBlockDelta": {"delta": delta}}
+                yield {"contentBlockStop": {}}
+            stop = "tool_use"
+        yield {"messageStop": {"stopReason": stop}}
+        yield {"metadata": {"usage": USAGE, "metrics": {"latencyMs": 10}}}
+
+
+class Providers(ToolProvider):
+    """A stand-in for the MCP client: two tools, and a record of when it started and stopped."""
+
+    def __init__(self, fail=False):
+        self.fail, self.loads, self.stops, self.consumers = fail, 0, 0, set()
+        self.tools = None
+
+    async def load_tools(self, **kwargs):
+        if self.fail:
+            raise ToolProviderException("Failed to start MCP client: boom")
+        if self.tools is None:
+            self.loads += 1
+            self.tools = [run_query, get_table_schema]
+        return self.tools
+
+    def add_consumer(self, consumer_id, **kwargs):
+        self.consumers.add(consumer_id)
+
+    def remove_consumer(self, consumer_id, **kwargs):
+        self.consumers.discard(consumer_id)
+
+    def stop(self, exc_type, exc_val, exc_tb):
+        self.stops += 1
+
+
+@tool
+def run_query(sql: str) -> list:
+    """Run SQL (a stand-in for the MCP tool of the same name)."""
+    return [{"revenue": 7}]
+
+
+@tool
+def get_table_schema(table_name: str) -> list:
+    """Describe a table (a stand-in for the MCP tool of the same name)."""
+    return [{"column": "id"}]
+
+
+@tool
+def search_products(query: str) -> dict:
+    """Find products (a stand-in for lab 1's tool of the same name)."""
+    return {"count": 1, "results": [{"id": 42, "product_name": "Quiet Keyboard"}]}
+
+
+@tool
+def search_documents(query: str) -> dict:
+    """Find passages (a stand-in for lab 2's tool of the same name)."""
+    return {"results": [{"source": "Aurora.pdf", "chunk_no": 3, "content": "text"}]}
+
+
+@pytest.fixture
+def lab(monkeypatch):
+    """Import lab 6 the way ``streamlit run`` does, from its own directory, with a clean slate."""
+    for name in ("PGHOST", "KB_ID", "DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN", "VALKEY_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("VALKEY_PORT", raising=False)
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    for name in MODULES:
+        sys.modules.pop(name, None)
+    try:
+        modules = SimpleNamespace(
+            orchestrator=importlib.import_module("orchestrator"),
+            specialists=importlib.import_module("specialists"),
+            app=importlib.import_module("app"),
+        )
+        fake = MagicMock()
+        fake.session_state = {}
+        monkeypatch.setattr(modules.app, "st", fake)
+        yield modules
+    finally:
+        modules.specialists.stop_analytics()
+        for name in MODULES:
+            sys.modules.pop(name, None)
+
+
+def use_models(lab, monkeypatch, *, orchestrator=None, specialist=None):
+    """Make the orchestrator and the specialists use scripted models; return the ids asked for."""
+    asked = []
+
+    def pick(model, model_id):
+        asked.append(model_id)
+        return model
+
+    monkeypatch.setattr(
+        lab.orchestrator, "agent_model", lambda model_id=CLAUDE_SONNET: pick(orchestrator, model_id)
+    )
+    monkeypatch.setattr(
+        lab.specialists, "agent_model", lambda model_id=CLAUDE_SONNET: pick(specialist, model_id)
+    )
+    return asked
+
+
+def use_analytics(lab, monkeypatch, provider):
+    monkeypatch.setattr(lab.specialists, "mcp_client", lambda: provider)
+    monkeypatch.setattr(lab.specialists, "connection_details", lambda: CONNECTION)
+
+
+CONNECTION = {
+    "connection_method": "rdsapi",
+    "cluster_identifier": "apgpg-cluster",
+    "db_endpoint": "apgpg-cluster.cluster-x.us-east-2.rds.amazonaws.com",
+    "database": "postgres",
+}
+
+
+# --- the orchestrator -------------------------------------------------------------------------
+
+
+def test_the_orchestrator_has_exactly_the_three_specialists_as_tools(lab):
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    assert agent.tool_names == ["ask_catalog", "ask_knowledge", "ask_analytics"]
+    assert agent.conversation_manager.window_size == 20
+
+
+def test_the_orchestrator_uses_sonnet_and_the_specialists_use_haiku(lab, monkeypatch):
+    ask = ("tool", "ask_catalog", {"question": "keyboards?"})
+    orchestrator = ScriptedModel(ask, ("text", "ok"))
+    specialist = ScriptedModel(("text", "none"))
+    asked = use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+
+    lab.orchestrator.build_orchestrator("s1")("keyboards?")
+
+    assert asked == [CLAUDE_SONNET, CLAUDE_HAIKU]
+
+
+def test_the_prompt_tells_the_orchestrator_to_cite_and_to_relay_errors(lab):
+    prompt = lab.orchestrator.build_orchestrator("s1").system_prompt
+
+    for name in ("ask_catalog", "ask_knowledge", "ask_analytics"):
+        assert name in prompt
+    assert "sources" in prompt and "`error` and `fix`" in prompt
+
+
+def test_a_question_calls_the_specialists_it_needs_and_the_trace_lists_them(lab, monkeypatch):
+    question = {"question": "Which keyboards are quiet?"}
+    orchestrator = ScriptedModel(("tool", "ask_catalog", question), ("text", "The Quiet Keyboard."))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "quiet"}), ("text", "id 42"))
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", search_products)
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    agent("Which keyboards are quiet?")
+
+    [call] = lab.orchestrator.specialist_calls(agent.messages)
+    assert call["name"] == "ask_catalog" and call["input"] == question
+    assert call["result"]["answer"] == "id 42"
+    assert call["result"]["tool_calls"] == [
+        {"name": "search_products", "input": {"query": "quiet"}, "outcome": "1 results"}
+    ]
+    assert call["result"]["sources"] == ["product 42: Quiet Keyboard"]
+    assert call["outcome"] == "1 tool call, 1 source"
+
+
+def test_a_specialist_error_reaches_the_orchestrator_model_whole(lab, monkeypatch):
+    orchestrator = ScriptedModel(
+        ("tool", "ask_catalog", {"question": "keyboards?"}), ("text", "Set up Lab 1.")
+    )
+    specialist = ScriptedModel(("tool", "search_products", {"query": "keyboards"}), ("text", "-"))
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+
+    agent = lab.orchestrator.build_orchestrator("s1")
+    agent("keyboards?")
+
+    second_request = orchestrator.requests[1].messages
+    assert "PGHOST is not set" in second_request and "Lab 1" in second_request
+    [call] = lab.orchestrator.specialist_calls(agent.messages)
+    assert call["outcome"].startswith("error: PGHOST is not set")
+
+
+# --- the specialists --------------------------------------------------------------------------
+
+
+def run_tool(tool_function, question="a question"):
+    return tool_function(question)
+
+
+def test_the_catalog_specialist_returns_the_error_dict_when_the_catalog_is_missing(
+    lab, monkeypatch
+):
+    specialist = ScriptedModel(("tool", "search_products", {"query": "keyboards"}), ("text", "-"))
+    use_models(lab, monkeypatch, specialist=specialist)
+
+    result = lab.specialists.ask_catalog("keyboards?")
+
+    assert set(result) == {"error", "fix"}
+    assert "PGHOST is not set" in result["error"]
+    assert "Lab 1" in result["fix"] and "pg-env.sh" in result["fix"]
+
+
+def test_the_knowledge_specialist_returns_the_error_dict_when_the_documents_are_missing(
+    lab, monkeypatch
+):
+    specialist = ScriptedModel(("tool", "search_documents", {"query": "vacuum"}), ("text", "-"))
+    use_models(lab, monkeypatch, specialist=specialist)
+
+    result = lab.specialists.ask_knowledge("What is autovacuum?")
+
+    assert set(result) == {"error", "fix"}
+    assert "PGHOST is not set" in result["error"]
+    assert "Lab 2" in result["fix"] and "ingest.py" in result["fix"]
+
+
+def test_the_analytics_specialist_names_lab_4_when_the_cluster_is_not_set(lab, monkeypatch):
+    use_models(lab, monkeypatch)
+
+    result = lab.specialists.ask_analytics("Revenue in 2026?")
+
+    assert set(result) == {"error", "fix"}
+    assert "DB_CLUSTER_ARN" in result["error"] and "Lab 4" in result["fix"]
+
+
+def test_the_analytics_specialist_names_lab_4_when_the_server_does_not_start(lab, monkeypatch):
+    provider = Providers(fail=True)
+    use_analytics(lab, monkeypatch, provider)
+    use_models(lab, monkeypatch)
+
+    result = lab.specialists.ask_analytics("Revenue in 2026?")
+
+    assert set(result) == {"error", "fix"}
+    assert "did not start" in result["error"] and "Lab 4" in result["fix"]
+    assert provider.stops == 1
+
+
+def test_a_missing_knowledge_base_id_leaves_the_knowledge_base_tool_out(lab, monkeypatch):
+    specialist = ScriptedModel(("text", "-"), ("text", "-"))
+    use_models(lab, monkeypatch, specialist=specialist)
+
+    lab.specialists.ask_knowledge("What is Aurora?")
+    monkeypatch.setenv("KB_ID", "KB123")
+    lab.specialists.ask_knowledge("What is Aurora?")
+
+    assert specialist.requests[0].tools == ["search_documents"]
+    assert specialist.requests[1].tools == ["search_documents", "retrieve_from_knowledge_base"]
+
+
+def test_a_specialist_returns_its_answer_tool_calls_and_sources(lab, monkeypatch):
+    specialist = ScriptedModel(
+        ("tool", "search_documents", {"query": "failover"}),
+        ("text", "Aurora fails over [Aurora.pdf]"),
+    )
+    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_documents", search_documents)
+
+    result = lab.specialists.ask_knowledge("How does failover work?")
+
+    assert result == {
+        "answer": "Aurora fails over [Aurora.pdf]",
+        "tool_calls": [
+            {"name": "search_documents", "input": {"query": "failover"}, "outcome": "1 results"}
+        ],
+        "sources": ["Aurora.pdf, chunk 3"],
+    }
+
+
+def test_sources_come_from_each_tool_without_repeats(lab):
+    specialists = lab.specialists
+
+    def call(name, **result_and_input):
+        return {"name": name, "input": {}, "result": {}, "outcome": "", **result_and_input}
+
+    calls = [
+        call("search_products", result={"results": [{"id": 1, "product_name": "A"}]}),
+        call("search_products", result={"results": [{"id": 1, "product_name": "A"}]}),
+        call("retrieve_from_knowledge_base", result={"results": [{"source_uri": "s3://b/x.pdf"}]}),
+        call("run_query", input={"sql": "SELECT 1 FROM analytics.orders"}, result={"rows": []}),
+        call("run_query", input={"sql": "SELECT 1 FROM analytics.order_lines_history"}),
+        call("run_query", input={"sql": "SELECT 1 FROM analytics.orders"}, result={"error": "x"}),
+    ]
+
+    assert specialists.sources_from(calls) == [
+        "product 1: A",
+        "s3://b/x.pdf",
+        "analytics: live",
+        "analytics: lake",
+    ]
+
+
+def test_a_failed_sql_statement_is_not_a_missing_prerequisite(lab):
+    calls = [{"name": "run_query", "input": {}, "result": {"error": "syntax error"}, "outcome": ""}]
+
+    assert lab.specialists.prerequisite_problem(calls) is None
+
+
+def test_one_working_tool_call_keeps_the_answer_when_another_reports_a_problem(lab):
+    failed = {"name": "a", "input": {}, "result": {"error": "e", "fix": "f"}, "outcome": ""}
+    worked = {"name": "b", "input": {}, "result": {"results": []}, "outcome": ""}
+
+    assert lab.specialists.prerequisite_problem([failed, worked]) is None
+    assert lab.specialists.prerequisite_problem([failed]) == {"error": "e", "fix": "f"}
+
+
+# --- the analytics specialist's MCP server ----------------------------------------------------
+
+
+def test_the_analytics_server_starts_once_and_stops_when_asked(lab, monkeypatch):
+    provider = Providers()
+    use_analytics(lab, monkeypatch, provider)
+    specialist = ScriptedModel(
+        ("tool", "run_query", {"sql": "SELECT 1 FROM analytics.orders"}),
+        ("text", "7"),
+        ("tool", "run_query", {"sql": "SELECT 1 FROM analytics.orders"}),
+        ("text", "8"),
+    )
+    use_models(lab, monkeypatch, specialist=specialist)
+
+    first = lab.specialists.ask_analytics("Revenue in 2026?")
+    second = lab.specialists.ask_analytics("And in 2025?")
+
+    assert first["answer"] == "7" and second["answer"] == "8"
+    assert first["sources"] == ["analytics: live"]
+    assert specialist.requests[0].tools == ["run_query", "get_table_schema"]
+    assert provider.loads == 1 and provider.stops == 0
+    lab.specialists.stop_analytics()
+    lab.specialists.stop_analytics()
+    assert provider.stops == 1
+
+
+def test_a_failed_start_is_retried_with_a_new_client_on_the_next_question(lab, monkeypatch):
+    clients = [Providers(fail=True), Providers()]
+    monkeypatch.setattr(lab.specialists, "mcp_client", lambda: clients.pop(0))
+    monkeypatch.setattr(lab.specialists, "connection_details", lambda: CONNECTION)
+    use_models(lab, monkeypatch, specialist=ScriptedModel(("text", "7")))
+
+    failed = lab.specialists.ask_analytics("Revenue?")
+    answered = lab.specialists.ask_analytics("Revenue?")
+
+    assert "error" in failed and answered["answer"] == "7"
+
+
+# --- the memory -------------------------------------------------------------------------------
+
+
+def test_without_a_valkey_host_the_conversation_stays_in_the_process(lab):
+    memory = lab.orchestrator.open_memory("s1")
+
+    assert memory.kind == lab.orchestrator.PROCESS_MEMORY and memory.session_manager is None
+    assert memory.description.startswith("Memory: this process only")
+    assert "VALKEY_HOST is not set" in memory.description
+
+
+def test_an_unreachable_valkey_falls_back_and_says_where_it_looked(lab, monkeypatch):
+    monkeypatch.setenv("VALKEY_HOST", "127.0.0.1")
+    monkeypatch.setenv("VALKEY_PORT", UNREADABLE_PORT)
+
+    memory = lab.orchestrator.open_memory("s1")
+
+    assert memory.kind == lab.orchestrator.PROCESS_MEMORY
+    assert "Could not reach Valkey at 127.0.0.1:1" in memory.description
+
+
+def test_a_wrong_valkey_port_falls_back_and_says_what_to_set(lab, monkeypatch):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setenv("VALKEY_PORT", "http")
+
+    memory = lab.orchestrator.open_memory("s1")
+
+    assert memory.kind == lab.orchestrator.PROCESS_MEMORY
+    assert "VALKEY_PORT is 'http'" in memory.description
+
+
+def test_a_valkey_that_stops_answering_falls_back(lab, flaky_cluster_client, monkeypatch):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    flaky_cluster_client.down = True
+
+    memory = lab.orchestrator.open_memory("s1", client=flaky_cluster_client)
+
+    assert memory.kind == lab.orchestrator.PROCESS_MEMORY
+    assert "Could not reach Valkey at cache.example:6379" in memory.description
+
+
+def test_a_conversation_in_the_process_keeps_its_turns(lab, monkeypatch):
+    model = ScriptedModel(("text", "one"), ("text", "two"))
+    use_models(lab, monkeypatch, orchestrator=model)
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    agent("first")
+    agent("second")
+
+    assert len(agent.messages) == 4
+    assert "first" in model.requests[1].messages
+
+
+def test_a_reachable_valkey_keeps_the_conversation_for_the_next_agent(
+    lab, monkeypatch, cluster_like_client
+):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    use_models(lab, monkeypatch, orchestrator=ScriptedModel(("text", "one")))
+    memory = lab.orchestrator.open_memory("s1", client=cluster_like_client)
+    lab.orchestrator.build_orchestrator("s1", memory=memory)("first")
+
+    again = lab.orchestrator.open_memory("s1", client=cluster_like_client)
+    restored = lab.orchestrator.build_orchestrator("s1", memory=again)
+
+    assert memory.kind == again.kind == lab.orchestrator.VALKEY_MEMORY
+    assert "Valkey at cache.example:6379" in memory.description
+    assert [m["content"][0]["text"] for m in restored.messages] == ["first", "one"]
+
+
+def test_a_saved_conversation_that_cannot_load_is_an_error_not_a_fallback(
+    lab, monkeypatch, cluster_like_client
+):
+    use_models(lab, monkeypatch, orchestrator=ScriptedModel(("text", "one")))
+    memory = lab.orchestrator.open_memory("s1", client=cluster_like_client)
+    lab.orchestrator.build_orchestrator("s1", memory=memory)("first")
+    cluster_like_client.delete("session:s1:agent:capstone-orchestrator:message:1")
+    again = lab.orchestrator.open_memory("s1", client=cluster_like_client)
+
+    assert again.kind == lab.orchestrator.VALKEY_MEMORY
+    with pytest.raises(SessionException, match="Message 1"):
+        lab.orchestrator.build_orchestrator("s1", memory=again)
+
+
+# --- the turn's metrics -----------------------------------------------------------------------
+
+
+def test_the_metrics_are_for_the_last_turn_not_the_conversation(lab, monkeypatch):
+    model = ScriptedModel(
+        ("tool", "ask_catalog", {"question": "q"}), ("text", "one"), ("text", "two")
+    )
+    use_models(lab, monkeypatch, orchestrator=model, specialist=ScriptedModel(("text", "-")))
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    result = agent("first")
+    first = lab.orchestrator.turn_metrics(result.metrics)
+    result = agent("second")
+    second = lab.orchestrator.turn_metrics(result.metrics)
+
+    assert result.metrics is agent.event_loop_metrics
+    assert (first.cycles, first.input_tokens, first.total_tokens) == (2, 200, 240)
+    assert (second.cycles, second.input_tokens, second.total_tokens) == (1, 100, 120)
+    assert result.metrics.accumulated_usage["totalTokens"] == 360
+    assert 0 < second.seconds < first.seconds + 5
+    assert second.describe().endswith("1 orchestrator model call, 100 input and 20 output tokens")
+
+
+# --- the command line -------------------------------------------------------------------------
+
+
+def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkeypatch, capsys):
+    orchestrator = ScriptedModel(
+        ("tool", "ask_catalog", {"question": "quiet keyboards?"}), ("text", "The Quiet Keyboard.")
+    )
+    specialist = ScriptedModel(("tool", "search_products", {"query": "quiet"}), ("text", "id 42"))
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", search_products)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "demo", "quiet keyboards?"])
+
+    lab.orchestrator.main()
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("Memory: this process only")
+    assert lines[1] == "session demo: 0 earlier messages restored"
+    asked = 'specialist: ask_catalog({"question": "quiet keyboards?"})'
+    assert f"{asked} -> 1 tool call, 1 source" in lines
+    assert '  tool: search_products({"query": "quiet"}) -> 1 results' in lines
+    assert "  source: product 42: Quiet Keyboard" in lines
+    assert next(line for line in lines if line.startswith("turn: ")).endswith("output tokens")
+    assert lines[-1] == "The Quiet Keyboard."
+
+
+def test_valkey_failing_during_a_question_exits_with_3(
+    lab, monkeypatch, flaky_cluster_client, capsys
+):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    lab5 = sys.modules["lab5_agent"] if "lab5_agent" in sys.modules else None
+    lab5 = lab5 or importlib.import_module("lab_modules").lab5_agent()
+    monkeypatch.setattr(lab5, "valkey_client", lambda: flaky_cluster_client)
+
+    def lose_valkey():
+        flaky_cluster_client.down = True
+
+    use_models(lab, monkeypatch, orchestrator=ScriptedModel(("text", "-"), on_request=lose_valkey))
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "a question"])
+
+    with pytest.raises(SystemExit) as stopped:
+        lab.orchestrator.main()
+
+    assert stopped.value.code == 3
+    assert "Could not reach Valkey at cache.example:6379" in capsys.readouterr().err
+
+
+# --- the app ----------------------------------------------------------------------------------
+
+
+class Box:
+    """A Streamlit container that records what it shows."""
+
+    def __init__(self):
+        self.markdowns = []
+
+    def markdown(self, text):
+        self.markdowns.append(text)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_the_app_says_which_memory_it_uses(lab):
+    lab.app.st.button.return_value = False
+    agent = lab.app.current_agent()
+    lab.app.sidebar()
+
+    assert agent is lab.app.st.session_state["agent"]
+    written = [call.args[0] for call in lab.app.st.write.call_args_list]
+    assert any(text.startswith("Memory: this process only") for text in written)
+
+
+def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(lab, monkeypatch):
+    orchestrator = ScriptedModel(("tool", "ask_catalog", {"question": "q"}), ("text", "done"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "q"}), ("text", "id 42"))
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", search_products)
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    text, calls = asyncio.run(lab.app.stream_answer(agent, "q", Box(), Box()))
+
+    assert text == "done"
+    assert [call["name"] for call in calls] == ["ask_catalog", "turn"]
+    assert calls[0]["outcome"] == "1 tool call, 1 source"
+    assert calls[1]["result"]["input_tokens"] == 200
+    assert calls[1]["outcome"].startswith("0.") or calls[1]["outcome"][0].isdigit()
+
+
+def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
+    call = {
+        "name": "ask_analytics",
+        "input": {"question": "Revenue?"},
+        "result": {"error": "DB_CLUSTER_ARN is not set.", "fix": "Finish Lab 4."},
+        "outcome": "error: DB_CLUSTER_ARN is not set.",
+    }
+
+    lab.app.show_tool_calls([call])
+
+    lab.app.st.expander.assert_called_once_with(
+        "ask_analytics: Revenue? (error: DB_CLUSTER_ARN is not set.)"
+    )
+    lab.app.st.error.assert_called_once_with("DB_CLUSTER_ARN is not set.\n\nFinish Lab 4.")
+
+
+def test_cached_tokens_are_counted_apart_from_input_tokens(lab):
+    metrics = lab.orchestrator.TurnMetrics(2.0, 2, 6, 1500, 600, 606)
+
+    assert metrics.describe() == (
+        "2.0 s, 2 orchestrator model calls, 6 input, 1,500 cached and 600 output tokens"
+    )
+
+
+def test_a_search_contributes_only_its_best_results_as_sources(lab):
+    results = [{"id": n, "product_name": f"P{n}"} for n in range(12)]
+    call = {"name": "search_products", "input": {}, "result": {"results": results}, "outcome": ""}
+
+    assert lab.specialists.sources_from([call]) == [f"product {n}: P{n}" for n in range(5)]

@@ -217,8 +217,10 @@ def test_missing_scan_root_is_a_problem(checker, tmp_path):
 
 def test_scanned_paths_cover_python_project_files():
     module = load_checker()
-    for name in ("pyproject.toml", "uv.lock", "workshop_common", "04-mcp-data-agent"):
+    for name in ("pyproject.toml", "uv.lock", "workshop_common", "04-mcp-data-agent",
+                 "06-capstone-multi-agent"):
         assert name in module.SCANNED_PATHS
+    assert "06-capstone-multi-agent/" in module.SDK_BANNED_PREFIXES
     for name in ("tests", "scripts"):
         assert name not in module.SCANNED_PATHS
 
