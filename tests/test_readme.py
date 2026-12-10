@@ -128,6 +128,14 @@ def test_the_root_readme_has_its_sections_in_order():
     assert headings(README.read_text(encoding="utf-8"), 2) == ROOT_SECTIONS
 
 
+def test_set_up_once_clones_the_repository_before_it_installs_the_packages():
+    section = README.read_text(encoding="utf-8").split("\n## Set up once\n", 1)[1]
+    section = section.split("\n## ", 1)[0]
+
+    assert "git clone https://github.com/aws-samples/aurora-postgresql-pgvector.git" in section
+    assert section.index("git clone") < section.index("uv sync --locked")
+
+
 def test_the_lab_table_uses_the_cover_names():
     text = README.read_text(encoding="utf-8")
     rows = re.findall(r"^\| (\d) \| \[([^\]]+)\]\(([^)]+)\) \|", text, re.MULTILINE)

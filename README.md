@@ -120,7 +120,14 @@ On your own machine:
    when you are done.
 
 2. Install uv 0.11.21, for example with `python3 -m pip install uv==0.11.21`.
-3. Install the locked packages for the labs and for the Lab 4 MCP server, from the repository
+3. Clone the repository and change into it:
+
+   ```bash
+   git clone https://github.com/aws-samples/aurora-postgresql-pgvector.git
+   cd aurora-postgresql-pgvector
+   ```
+
+4. Install the locked packages for the labs and for the Lab 4 MCP server, from the repository
    root. The server has its own lock file, because it needs a newer `mcp` package than Strands
    Agents does:
 
@@ -129,22 +136,18 @@ On your own machine:
    uv sync --locked --project 04-mcp-data-agent/mcp-server
    ```
 
-4. Choose the Region where your Bedrock access is, `us-west-2` or `us-east-1`. Set it as `region`
+5. Choose the Region where your Bedrock access is, `us-west-2` or `us-east-1`. Set it as `region`
    in `~/.aws/config`, or run `export AWS_REGION=<region>`. The labs read `AWS_REGION` first,
    then the Region in your AWS configuration. With neither, they stop and say how to set one.
-5. Give the labs your database settings: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
+6. Give the labs your database settings: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
    `PGDATABASE`. The [Quick start](#quick-start) does this with a `.env` file. Set
    `PGSSLMODE=disable` only for a local database without TLS. The default is `require`.
 
 ## Quick start
 
-On your own machine, after [Set up once](#set-up-once):
+On your own machine, after [Set up once](#set-up-once), from the repository root:
 
 ```bash
-git clone https://github.com/aws-samples/aurora-postgresql-pgvector.git
-cd aurora-postgresql-pgvector
-uv sync --locked
-source .venv/bin/activate
 cp 06-capstone-multi-agent/env.example .env
 ```
 
