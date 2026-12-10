@@ -5,7 +5,6 @@ full-text rank, then fuses the two rankings with reciprocal rank fusion (RRF, k 
 that scores well in either list reaches the top, and a row in both lists beats a row in one.
 """
 
-import os
 import re
 from typing import Any
 
@@ -14,7 +13,7 @@ import psycopg
 from strands import tool
 
 from workshop_common.bedrock import embed
-from workshop_common.db import connect
+from workshop_common.db import checked_connect, settings_problem
 
 MIN_RESULTS = 1
 MAX_RESULTS = 20
@@ -188,20 +187,14 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
-    if not os.environ.get("PGHOST"):
-        return {
-            "error": "PGHOST is not set, so the database settings are missing",
-            "fix": "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent.",
-        }
+    problem = settings_problem()
+    if problem:
+        return problem
     limit = max(MIN_RESULTS, min(MAX_RESULTS, int(max_results)))
     embedding = embed(query)
-    try:
-        conn = connect()
-    except psycopg.OperationalError as error:
-        return {
-            "error": f"could not connect to the database: {error}",
-            "fix": "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running.",
-        }
+    conn, problem = checked_connect()
+    if problem:
+        return problem
     with conn:
         if not conn.execute("SELECT to_regclass('products') IS NOT NULL").fetchone()[0]:
             return {

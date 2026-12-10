@@ -5,14 +5,12 @@ Embeddings V2 vector each. This tool embeds the question the same way and return
 closest to it by cosine distance.
 """
 
-import os
 
 import numpy as np
-import psycopg
 from strands import tool
 
 from workshop_common.bedrock import embed
-from workshop_common.db import connect, table_exists
+from workshop_common.db import checked_connect, settings_problem, table_exists
 
 MIN_RESULTS = 1
 MAX_RESULTS = 10
@@ -45,20 +43,14 @@ def search_travel_knowledge(query: str, k: int = 5) -> dict:
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
-    if not os.environ.get("PGHOST"):
-        return {
-            "error": "PGHOST is not set, so the database settings are missing",
-            "fix": "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent.",
-        }
+    problem = settings_problem()
+    if problem:
+        return problem
     limit = max(MIN_RESULTS, min(MAX_RESULTS, int(k)))
     embedding = embed(query)
-    try:
-        conn = connect()
-    except psycopg.OperationalError as error:
-        return {
-            "error": f"could not connect to the database: {error}",
-            "fix": "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running.",
-        }
+    conn, problem = checked_connect()
+    if problem:
+        return problem
     with conn:
         if not table_exists(conn, "public.travel_knowledge_base"):
             return {

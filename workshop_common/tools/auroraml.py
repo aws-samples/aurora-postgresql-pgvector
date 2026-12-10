@@ -9,14 +9,13 @@ are produced by the database through ``aws_bedrock.invoke_model_get_embeddings``
 """
 
 import json
-import os
 from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 from strands import tool
 
-from workshop_common.db import connect
+from workshop_common.db import checked_connect
 from workshop_common.pins import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
 EMBEDDING_MODEL_ID = EMBEDDING_MODEL
@@ -108,18 +107,9 @@ def _checked_connection(
         ``(connection, None)`` when everything exists, or ``(None, {"error", "fix"})`` when the
         database settings are missing, the database is unreachable, or an object is missing.
     """
-    if not os.environ.get("PGHOST"):
-        return None, {
-            "error": "PGHOST is not set, so the database settings are missing",
-            "fix": "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent.",
-        }
-    try:
-        conn = connect()
-    except psycopg.OperationalError as error:
-        return None, {
-            "error": f"could not connect to the database: {error}",
-            "fix": "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running.",
-        }
+    conn, problem = checked_connect()
+    if problem:
+        return None, problem
     try:
         found = conn.cursor(row_factory=dict_row).execute(FACTS_SQL).fetchone()
         missing = [MISSING_TEXT[need] for need in needs if not found[need]]

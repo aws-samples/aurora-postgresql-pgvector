@@ -3,6 +3,7 @@
 import psycopg
 import pytest
 
+from workshop_common import db
 from workshop_common.db import connect, table_exists
 
 
@@ -63,3 +64,44 @@ def test_connect_closes_the_connection_when_setup_fails(monkeypatch):
     with pytest.raises(psycopg.OperationalError, match="extension lookup failed"):
         connect()
     assert failing.closed
+
+
+def test_settings_problem_names_pg_env_when_pghost_is_unset(monkeypatch):
+    monkeypatch.delenv("PGHOST", raising=False)
+
+    assert db.settings_problem() == {
+        "error": "PGHOST is not set, so the database settings are missing",
+        "fix": "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent.",
+    }
+
+
+def test_settings_problem_is_none_when_pghost_is_set(monkeypatch):
+    monkeypatch.setenv("PGHOST", "db.example")
+
+    assert db.settings_problem() is None
+
+
+def test_checked_connect_reports_missing_settings_without_connecting(monkeypatch):
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.setattr(db.psycopg, "connect", lambda **_: pytest.fail("connected"))
+
+    conn, problem = db.checked_connect()
+
+    assert conn is None and problem == db.settings_problem()
+
+
+def test_checked_connect_turns_a_refused_connection_into_a_fix(monkeypatch):
+    monkeypatch.setenv("PGHOST", "db.example")
+
+    def refuse(**_):
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(db.psycopg, "connect", refuse)
+
+    conn, problem = db.checked_connect()
+
+    assert conn is None
+    assert problem == {
+        "error": "could not connect to the database: connection refused",
+        "fix": "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running.",
+    }

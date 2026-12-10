@@ -179,7 +179,7 @@ def test_unreachable_database_returns_the_error_dict(monkeypatch):
 
 def test_connection_opens_after_the_embedding_call(catalog, monkeypatch):
     events = []
-    real_connect = products.connect
+    real_connect = products.checked_connect
 
     def embed_spy(text):
         events.append("embed")
@@ -190,7 +190,7 @@ def test_connection_opens_after_the_embedding_call(catalog, monkeypatch):
         return real_connect()
 
     monkeypatch.setattr(products, "embed", embed_spy)
-    monkeypatch.setattr(products, "connect", connect_spy)
+    monkeypatch.setattr(products, "checked_connect", connect_spy)
     search_products(KEYWORD)
 
     assert events == ["embed", "connect"]

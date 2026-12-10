@@ -5,6 +5,9 @@ import os
 import psycopg
 from pgvector.psycopg import register_vector
 
+SETTINGS_FIX = "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
+CONNECT_FIX = "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running."
+
 
 def connect(*, autocommit: bool = True) -> psycopg.Connection:
     """Open a connection from ``PGHOST``, ``PGPORT``, ``PGUSER``, ``PGPASSWORD``, ``PGDATABASE``.
@@ -36,6 +39,29 @@ def connect(*, autocommit: bool = True) -> psycopg.Connection:
         conn.close()
         raise
     return conn
+
+
+def settings_problem() -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` a tool reports when ``PGHOST`` is not set, else None."""
+    if os.environ.get("PGHOST"):
+        return None
+    return {"error": "PGHOST is not set, so the database settings are missing", "fix": SETTINGS_FIX}
+
+
+def checked_connect() -> tuple[psycopg.Connection | None, dict[str, str] | None]:
+    """Open a connection, or say what a participant must fix first.
+
+    Returns:
+        ``(connection, None)``, or ``(None, {"error", "fix"})`` when ``PGHOST`` is not set or
+        the database cannot be reached.
+    """
+    problem = settings_problem()
+    if problem:
+        return None, problem
+    try:
+        return connect(), None
+    except psycopg.OperationalError as error:
+        return None, {"error": f"could not connect to the database: {error}", "fix": CONNECT_FIX}
 
 
 def table_exists(conn: psycopg.Connection, qualified_name: str) -> bool:
