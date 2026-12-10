@@ -9,6 +9,7 @@ separates this retriever from the Amazon Bedrock Knowledge Base one.
 from typing import Any
 
 import numpy as np
+import psycopg
 from strands import tool
 
 from workshop_common.bedrock import embed
@@ -23,6 +24,19 @@ SEARCH_SQL = """
     ORDER BY embedding <=> %(embedding)s, id
     LIMIT %(limit)s
 """
+
+
+DOCUMENTS_FIX = (
+    "Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` from the "
+    "repository root."
+)
+
+
+def documents_problem(conn: psycopg.Connection) -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when ``rag.documents`` does not exist, else None."""
+    if conn.execute("SELECT to_regclass('rag.documents') IS NOT NULL").fetchone()[0]:
+        return None
+    return {"error": "the rag.documents table does not exist", "fix": DOCUMENTS_FIX}
 
 
 @tool
@@ -55,14 +69,9 @@ def search_documents(query: str, k: int = 5) -> dict:
     if problem:
         return problem
     with conn:
-        if not conn.execute("SELECT to_regclass('rag.documents') IS NOT NULL").fetchone()[0]:
-            return {
-                "error": "the rag.documents table does not exist",
-                "fix": (
-                    "Load the documents in Lab 2, task 1: run "
-                    "`uv run python 02-agentic-rag/ingest.py` from the repository root."
-                ),
-            }
+        problem = documents_problem(conn)
+        if problem:
+            return problem
         params = {"embedding": np.asarray(embedding, dtype=np.float32), "limit": limit}
         rows = conn.execute(SEARCH_SQL, params).fetchall()
     return {"results": [_row_to_dict(row) for row in rows]}

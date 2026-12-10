@@ -1,0 +1,263 @@
+"""Tests for ``python -m workshop_common.check <lab>``: one line per prerequisite, exit 0 or 1.
+
+The workshop pages quote the all-pass output, so these tests pin it line by line.
+"""
+
+import re
+import subprocess
+import sys
+
+import psycopg
+import pytest
+
+from workshop_common import check
+from workshop_common.db import connect
+
+PASS, FAIL, WARN = "\u2705", "\u274c", "\u26a0\ufe0f"
+DATABASE = f"{PASS} Database: the settings are loaded and the database answers."
+REGION = f"{PASS} AWS Region: us-west-2."
+PRODUCTS = f"{PASS} Lab 1 products table: loaded, with embeddings and the full-text column."
+KNOWLEDGE_BASE = f"{PASS} Lab 2 Knowledge Base: KB_ID is set."
+MCP = f"{PASS} Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set."
+LAKE = f"{PASS} Lab 4 lake bucket: LAKE_BUCKET is set."
+VALKEY = f"{PASS} Lab 5 Valkey cache: VALKEY_HOST is set."
+ALL_PASS = {
+    1: [DATABASE, REGION, "Ready for Lab 1."],
+    2: [DATABASE, REGION, KNOWLEDGE_BASE, "Ready for Lab 2."],
+    3: [DATABASE, REGION, "Ready for Lab 3."],
+    4: [DATABASE, REGION, PRODUCTS, MCP, LAKE, "Ready for Lab 4."],
+    5: [DATABASE, REGION, VALKEY, "Ready for Lab 5."],
+    6: [
+        DATABASE,
+        REGION,
+        PRODUCTS,
+        f"{PASS} Lab 2 documents in rag.documents (optional): loaded.",
+        f"{PASS} Lab 2 Knowledge Base (optional): KB_ID is set.",
+        f"{PASS} Lab 4 MCP server settings (optional): DB_CLUSTER_ARN and MCP_READER_SECRET_ARN "
+        "are set.",
+        f"{PASS} Lab 4 orders and reader role (optional): the orders are seeded and mcp_reader "
+        "exists.",
+        f"{PASS} Lab 5 Valkey cache (optional): VALKEY_HOST is set.",
+        "Ready for Lab 6.",
+    ],
+}
+NAMES_A_FIX = re.compile(r"Fix: .*(Lab \d, task \d|`[^`]+`)")
+WORKSHOP_ENV = {
+    "AWS_REGION": "us-west-2",
+    "KB_ID": "KBTEST1234",
+    "DB_CLUSTER_ARN": "arn:aws:rds:us-west-2:123456789012:cluster:apg-pgvector",
+    "MCP_READER_SECRET_ARN": "arn:aws:secretsmanager:us-west-2:123456789012:secret:mcp-AbCdEf",
+    "LAKE_BUCKET": "pgvector-lake-123456789012",
+    "VALKEY_HOST": "cache.example",
+}
+
+
+@pytest.fixture
+def workshop_env(monkeypatch):
+    """Set every value ``pg-env.sh`` and the labs' tasks export."""
+    for name, value in WORKSHOP_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("VALKEY_PORT", raising=False)
+
+
+@pytest.fixture
+def no_outside_calls(monkeypatch):
+    """Fail the test if the check calls Bedrock or starts the MCP server."""
+    from workshop_common import bedrock
+    from workshop_common.tools import analytics
+
+    monkeypatch.setattr(bedrock, "embed", lambda *_: pytest.fail("called Bedrock"))
+    monkeypatch.setattr(analytics, "launch_client", lambda *_: pytest.fail("started MCP"))
+
+
+@pytest.fixture
+def every_lab_done(catalog_db, workshop_env, no_outside_calls):
+    """Give the scratch database what Labs 1, 2 and 4 leave behind."""
+    with connect() as db:
+        db.execute("CREATE SCHEMA rag")
+        db.execute("CREATE TABLE rag.documents (id bigint)")
+        db.execute("CREATE SCHEMA analytics")
+        db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
+        if not db.execute("SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'").fetchone():
+            db.execute("CREATE ROLE mcp_reader")
+    yield
+    with connect() as db:
+        db.execute("DROP ROLE IF EXISTS mcp_reader")
+
+
+def run(lab: str, capsys) -> tuple[int, list[str]]:
+    code = check.main([lab])
+    return code, capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("lab", sorted(ALL_PASS))
+def test_every_lab_prints_one_check_mark_per_prerequisite_and_exits_0(
+    every_lab_done, capsys, lab
+):
+    assert run(str(lab), capsys) == (0, ALL_PASS[lab])
+
+
+def test_lab_6_runs_without_its_optional_parts_and_says_so(
+    catalog_db, workshop_env, monkeypatch, capsys
+):
+    for name in ("KB_ID", "DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN", "VALKEY_HOST"):
+        monkeypatch.delenv(name)
+
+    code, lines = run("6", capsys)
+
+    assert code == 0
+    assert lines[:3] == ALL_PASS[6][:3]
+    assert [line.split(":")[0] for line in lines[3:8]] == [
+        f"{WARN} Lab 2 documents in rag.documents (optional)",
+        f"{WARN} Lab 2 Knowledge Base (optional)",
+        f"{WARN} Lab 4 MCP server settings (optional)",
+        f"{WARN} Lab 4 orders and reader role (optional)",
+        f"{WARN} Lab 5 Valkey cache (optional)",
+    ]
+    assert all(NAMES_A_FIX.search(line) for line in lines[3:8]), lines
+    assert lines[8] == (
+        f"Ready for Lab 6. What a {WARN} line names is optional: Lab 6 runs without it."
+    )
+
+
+def test_a_missing_required_prerequisite_is_a_cross_with_its_fix_and_exits_1(
+    catalog_db, workshop_env, capsys
+):
+    with connect() as db:
+        db.execute("ALTER TABLE products DROP COLUMN search_vector")
+
+    code, lines = run("6", capsys)
+
+    assert code == 1
+    assert lines[2] == (
+        f"{FAIL} Lab 1 products table: the products table has no search_vector column. Fix: "
+        "Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository "
+        "root, or run the Lab 1 notebook to the end (Lab 1, task 3)."
+    )
+    assert lines[-1] == f"Not ready for Lab 6. Fix each {FAIL} line, then run this check again."
+
+
+@pytest.mark.parametrize(
+    ("setup", "error"),
+    [
+        ("DROP TABLE products", "the products table does not exist"),
+        ("TRUNCATE products", "the products table is empty"),
+    ],
+)
+def test_the_products_line_says_what_is_missing(catalog_db, workshop_env, capsys, setup, error):
+    with connect() as db:
+        db.execute(setup)
+
+    code, lines = run("4", capsys)
+
+    assert code == 1
+    assert lines[2].startswith(f"{FAIL} Lab 1 products table: {error}. Fix: Run `uv run python")
+
+
+def test_lab_4_without_its_lake_bucket_names_the_command(
+    catalog_db, workshop_env, monkeypatch, capsys
+):
+    monkeypatch.delenv("LAKE_BUCKET")
+
+    code, lines = run("4", capsys)
+
+    assert code == 1
+    assert lines[4] == (
+        f"{FAIL} Lab 4 lake bucket: LAKE_BUCKET is not set. Fix: Run "
+        "`source ~/.workshop/pg-env.sh` in this terminal. `workshop-refresh-env` writes "
+        "LAKE_BUCKET, the name of the workshop's lake bucket, to that file."
+    )
+
+
+def test_lab_2_and_lab_5_need_what_their_own_tasks_create(
+    catalog_db, workshop_env, monkeypatch, capsys
+):
+    monkeypatch.delenv("KB_ID")
+    monkeypatch.delenv("VALKEY_HOST")
+
+    lab_2 = run("2", capsys)
+    lab_5 = run("5", capsys)
+
+    assert lab_2[0] == lab_5[0] == 1
+    assert lab_2[1][2] == (
+        f"{FAIL} Lab 2 Knowledge Base: KB_ID is not set, so no Knowledge Base is selected. Fix: "
+        "Create the Knowledge Base in Lab 2, task 3, then run "
+        "`export KB_ID=<knowledge base id>` in the terminal that starts this agent."
+    )
+    assert lab_5[1][2] == (
+        f"{FAIL} Lab 5 Valkey cache: VALKEY_HOST is not set. Fix: Set it to the cache endpoint "
+        "from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>."
+    )
+
+
+def test_an_unreachable_database_keeps_every_line_and_gives_the_connection_fix(
+    workshop_env, no_outside_calls, monkeypatch, capsys
+):
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", "1")
+    monkeypatch.setenv("PGSSLMODE", "disable")
+
+    code, lines = run("6", capsys)
+
+    assert code == 1
+    labels = [line.split(":")[0].split(" ", 1)[1] for line in ALL_PASS[6][:-1]]
+    assert [line.split(":")[0].split(" ", 1)[1] for line in lines[:-1]] == labels
+    for index in (0, 2, 3, 6):
+        assert "could not connect to the database" in lines[index]
+        assert "`workshop-refresh-env`" in lines[index]
+    assert lines[0].startswith(FAIL) and lines[2].startswith(FAIL) and lines[3].startswith(WARN)
+
+
+def test_no_pghost_and_no_region_are_crosses_with_commands(
+    workshop_env, no_outside_calls, monkeypatch, tmp_path, capsys
+):
+    monkeypatch.delenv("PGHOST", raising=False)
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
+
+    code, lines = run("1", capsys)
+
+    assert code == 1
+    assert lines[0] == (
+        f"{FAIL} Database: PGHOST is not set, so the database settings are missing. Fix: Run "
+        "`source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
+    )
+    assert lines[1].startswith(f"{FAIL} AWS Region: No AWS Region is set")
+    assert all(NAMES_A_FIX.search(line) for line in lines[:2])
+
+
+@pytest.mark.parametrize("argv", [[], ["7"], ["one"]])
+def test_an_unknown_lab_is_a_usage_error(argv, capsys):
+    with pytest.raises(SystemExit) as stop:
+        check.main(argv)
+
+    assert stop.value.code == 2
+    assert "1, 2, 3, 4, 5, 6" in capsys.readouterr().err
+
+
+def test_the_module_runs_as_a_command():
+    done = subprocess.run(
+        [sys.executable, "-m", "workshop_common.check", "9"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 2
+    assert "1, 2, 3, 4, 5, 6" in done.stderr
+
+
+def test_the_checks_open_one_connection(every_lab_done, monkeypatch, capsys):
+    opened = []
+    real = psycopg.connect
+
+    def counting(*args, **kwargs):
+        opened.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(psycopg, "connect", counting)
+
+    run("6", capsys)
+
+    assert len(opened) == 1

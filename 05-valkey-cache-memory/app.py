@@ -59,7 +59,7 @@ def startup_error(error: Exception) -> str:
         return (
             f"This Valkey does not support vector search ({error}). Create the cache with "
             f"`--engine valkey --major-engine-version {VALKEY_MAJOR_VERSION}` (Lab 5, "
-            "'Create the cache'): vector search needs Valkey 9.0 or later."
+            "task 1): vector search needs Valkey 9.0 or later."
         )
     if isinstance(error, VALKEY_ERRORS):
         return valkey_problem(error)

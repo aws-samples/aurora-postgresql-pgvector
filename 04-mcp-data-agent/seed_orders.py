@@ -131,9 +131,7 @@ ROSTER_ATTEMPTS = 200
 ITEM_ATTEMPTS = 20
 DAYS_PER_YEAR = 365
 MISSING_BUCKET_FIX = (
-    "LAKE_BUCKET is not set. It names the workshop's lake bucket and `workshop-refresh-env` "
-    "writes it to ~/.workshop/pg-env.sh: run `source ~/.workshop/pg-env.sh` in this terminal, "
-    "then run this script again."
+    f"{lake.MISSING_BUCKET_ERROR}. {lake.BUCKET_FIX} Then run this script again."
 )
 ANALYTICS_FIX = (
     "The lake needs Aurora PostgreSQL 18.6 or later with `aurora_analytics.enabled = true` in "

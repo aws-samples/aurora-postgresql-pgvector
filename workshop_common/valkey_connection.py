@@ -31,30 +31,38 @@ NETWORK_HINT = (
     "has no public endpoint and requires TLS), and check that the cache's security group allows "
     "TCP 6379 and 6380 from that host."
 )
-
+HOST_FIX = (
+    "Set it to the cache endpoint from Lab 5, task 1, for example: "
+    "export VALKEY_HOST=<endpoint>."
+)
+PORT_FIX = f"Set it to the cache's port: export VALKEY_PORT={DEFAULT_PORT}."
 
 
 class ValkeySettingError(RuntimeError):
     """``VALKEY_HOST`` is not set or ``VALKEY_PORT`` is not a port number."""
 
 
-def valkey_port() -> int:
-    """Return ``VALKEY_PORT`` as a port number, or ``DEFAULT_PORT`` when it is not set.
-
-    Raises:
-        ValkeySettingError: If ``VALKEY_PORT`` is not a number from 1 to 65535.
-    """
-    text = os.environ.get("VALKEY_PORT", str(DEFAULT_PORT))
+def port_number(text: str) -> int | None:
+    """Return ``text`` as a port number from 1 to 65535, or None when it is not one."""
     try:
         port = int(text)
     except ValueError:
-        port = None
-    if port is None or not 1 <= port <= 65535:
-        raise ValkeySettingError(
-            f"VALKEY_PORT is '{text}', which is not a port number. Set it to the cache's port: "
-            f"export VALKEY_PORT={DEFAULT_PORT}."
-        )
-    return port
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def settings_problem() -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when ``VALKEY_HOST`` or ``VALKEY_PORT`` is wrong, else None.
+
+    ``VALKEY_HOST`` must be set. ``VALKEY_PORT`` may be unset (``DEFAULT_PORT``) but not a value
+    that is not a port number.
+    """
+    if not os.environ.get("VALKEY_HOST"):
+        return {"error": "VALKEY_HOST is not set", "fix": HOST_FIX}
+    text = os.environ.get("VALKEY_PORT", str(DEFAULT_PORT))
+    if port_number(text) is None:
+        return {"error": f"VALKEY_PORT is '{text}', which is not a port number", "fix": PORT_FIX}
+    return None
 
 
 def valkey_client(*, tls: bool = True) -> ValkeyCluster:
@@ -70,15 +78,12 @@ def valkey_client(*, tls: bool = True) -> ValkeyCluster:
     Raises:
         ValkeySettingError: If ``VALKEY_HOST`` is not set or ``VALKEY_PORT`` is not a port number.
     """
-    host = os.environ.get("VALKEY_HOST")
-    if not host:
-        raise ValkeySettingError(
-            "VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, "
-            "step 'Create the cache', for example: export VALKEY_HOST=<endpoint>."
-        )
+    problem = settings_problem()
+    if problem:
+        raise ValkeySettingError(f"{problem['error']}. {problem['fix']}")
     return ValkeyCluster(
-        host=host,
-        port=valkey_port(),
+        host=os.environ["VALKEY_HOST"],
+        port=port_number(os.environ.get("VALKEY_PORT", str(DEFAULT_PORT))),
         ssl=tls,
         socket_connect_timeout=CONNECT_TIMEOUT_SECONDS,
         socket_timeout=READ_TIMEOUT_SECONDS,

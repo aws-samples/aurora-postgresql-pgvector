@@ -5,6 +5,7 @@ Parquet files, the upload through a boto3 client, the foreign table SQL and the 
 shows for the views a statement reads.
 """
 
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -135,6 +136,20 @@ def upload_history(client, bucket: str, files: dict[str, bytes]) -> str | None:
         except BotoCoreError as error:
             return f"Could not reach Amazon S3 to write s3://{bucket}/{key}: {error}."
     return None
+
+
+MISSING_BUCKET_ERROR = "LAKE_BUCKET is not set"
+BUCKET_FIX = (
+    "Run `source ~/.workshop/pg-env.sh` in this terminal. `workshop-refresh-env` writes "
+    "LAKE_BUCKET, the name of the workshop's lake bucket, to that file."
+)
+
+
+def bucket_problem() -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when ``LAKE_BUCKET`` is not set, else None."""
+    if os.environ.get("LAKE_BUCKET"):
+        return None
+    return {"error": MISSING_BUCKET_ERROR, "fix": BUCKET_FIX}
 
 
 def validate_bucket_name(name: str) -> str:

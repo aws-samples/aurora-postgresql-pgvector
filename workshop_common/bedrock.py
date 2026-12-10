@@ -13,11 +13,12 @@ from strands.types.exceptions import ModelThrottledException
 
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
-NO_REGION = (
-    "No AWS Region is set, so the labs do not know where to call Amazon Bedrock. Run "
-    "`aws configure set region us-west-2` (or us-east-1), or `export AWS_REGION=us-west-2` in "
-    "this terminal, with the Region your workshop resources are in. Then run this again."
+NO_REGION_ERROR = "No AWS Region is set, so the labs do not know where to call Amazon Bedrock"
+NO_REGION_FIX = (
+    "Run `aws configure set region us-west-2` (or us-east-1), or `export AWS_REGION=us-west-2` "
+    "in this terminal, with the Region your workshop resources are in. Then run this again."
 )
+NO_REGION = f"{NO_REGION_ERROR}. {NO_REGION_FIX}"
 MAX_ATTEMPTS = 5
 CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 60

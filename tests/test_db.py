@@ -103,5 +103,8 @@ def test_checked_connect_turns_a_refused_connection_into_a_fix(monkeypatch):
     assert conn is None
     assert problem == {
         "error": "could not connect to the database: connection refused",
-        "fix": "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running.",
+        "fix": (
+            "Run `workshop-refresh-env` to reload PGHOST, PGPORT, PGUSER and PGPASSWORD, then "
+            "check that the Aurora cluster is available."
+        ),
     }

@@ -154,6 +154,25 @@ def test_missing_products_table_returns_the_error_dict(conn, monkeypatch):
     assert "Lab 1" in result["fix"]
 
 
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (
+            "ALTER TABLE products DROP COLUMN search_vector",
+            "the products table has no search_vector column",
+        ),
+        ("TRUNCATE products", "the products table is empty"),
+    ],
+)
+def test_a_products_table_search_cannot_use_returns_the_load_command(catalog, change, error):
+    catalog.execute(change)
+
+    result = search_products("anything")
+
+    assert result == {"error": error, "fix": products.PRODUCTS_FIX}
+    assert "`uv run python 01-pgvector-fundamentals/load_products.py`" in result["fix"]
+
+
 def test_missing_pghost_returns_the_error_dict_without_calling_bedrock(monkeypatch):
     monkeypatch.delenv("PGHOST", raising=False)
 

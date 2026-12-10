@@ -6,7 +6,10 @@ import psycopg
 from pgvector.psycopg import register_vector
 
 SETTINGS_FIX = "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
-CONNECT_FIX = "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running."
+CONNECT_FIX = (
+    "Run `workshop-refresh-env` to reload PGHOST, PGPORT, PGUSER and PGPASSWORD, then check that "
+    "the Aurora cluster is available."
+)
 
 
 def connect(*, autocommit: bool = True) -> psycopg.Connection:

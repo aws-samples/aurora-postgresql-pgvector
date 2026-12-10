@@ -18,9 +18,16 @@ from workshop_common.bedrock import client_config, region
 MIN_RESULTS = 1
 MAX_RESULTS = 10
 UNSET_KB_FIX = (
-    "Create the Knowledge Base in Lab 2 (the Knowledge Base task), then run "
-    "`export KB_ID=<knowledge base id>` in the terminal that starts this agent."
+    "Create the Knowledge Base in Lab 2, task 3, then run `export KB_ID=<knowledge base id>` in "
+    "the terminal that starts this agent."
 )
+
+
+def kb_problem() -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when ``KB_ID`` is not set, else None."""
+    if os.environ.get("KB_ID"):
+        return None
+    return {"error": "KB_ID is not set, so no Knowledge Base is selected", "fix": UNSET_KB_FIX}
 
 
 @functools.cache
@@ -60,9 +67,10 @@ def retrieve_from_knowledge_base(query: str, k: int = 5) -> dict:
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
-    knowledge_base_id = os.environ.get("KB_ID")
-    if not knowledge_base_id:
-        return {"error": "KB_ID is not set, so no Knowledge Base is selected", "fix": UNSET_KB_FIX}
+    problem = kb_problem()
+    if problem:
+        return problem
+    knowledge_base_id = os.environ["KB_ID"]
     limit = max(MIN_RESULTS, min(MAX_RESULTS, int(k)))
     try:
         response = agent_runtime_client().retrieve(

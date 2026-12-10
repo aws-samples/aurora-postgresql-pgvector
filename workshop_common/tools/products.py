@@ -23,6 +23,18 @@ RRF_K = 60
 DESCRIPTION_CHARS = 300
 
 CATEGORY_FILTER = "AND category = %(category)s"
+PRODUCTS_FIX = (
+    "Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or "
+    "run the Lab 1 notebook to the end (Lab 1, task 3)."
+)
+PRODUCTS_SQL = """
+    SELECT to_regclass('products') IS NOT NULL,
+           EXISTS (
+               SELECT 1 FROM pg_attribute
+               WHERE attrelid = to_regclass('products') AND attname = 'search_vector'
+                 AND NOT attisdropped
+           )
+"""
 
 VECTOR_LEG_SQL = """
     SELECT id, row_number() OVER (ORDER BY distance) AS rank
@@ -155,6 +167,24 @@ def _row_to_dict(row: tuple) -> dict[str, Any]:
     }
 
 
+def products_problem(conn: psycopg.Connection) -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when ``products`` is not ready to search, else None.
+
+    Search needs the table, at least one row (every row has an embedding) and the full-text
+    column that the last section of the Lab 1 notebook adds.
+    """
+    exists, searchable = conn.execute(PRODUCTS_SQL).fetchone()
+    if not exists:
+        error = "the products table does not exist"
+    elif not searchable:
+        error = "the products table has no search_vector column"
+    elif not conn.execute("SELECT EXISTS (SELECT 1 FROM products)").fetchone()[0]:
+        error = "the products table is empty"
+    else:
+        return None
+    return {"error": error, "fix": PRODUCTS_FIX}
+
+
 def _category_hint(conn: psycopg.Connection, category: str | None) -> str | None:
     """Return a hint listing the valid categories when ``category`` matches no product."""
     if category is None:
@@ -183,7 +213,8 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
         ``id``, ``product_name``, ``category``, ``price``, ``description``, ``image_url`` and
         ``score``), plus a ``hint`` listing the valid categories when ``category`` matches no
         product, or ``error`` and ``fix`` when the query is blank, the database settings are
-        missing or unreachable, or the ``products`` table does not exist yet.
+        missing or unreachable, or the ``products`` table is missing, empty or has no full-text
+        column yet.
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
@@ -196,11 +227,9 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
     if problem:
         return problem
     with conn:
-        if not conn.execute("SELECT to_regclass('products') IS NOT NULL").fetchone()[0]:
-            return {
-                "error": "the products table does not exist",
-                "fix": "Run Lab 1 (pgvector fundamentals) to load and embed the catalog.",
-            }
+        problem = products_problem(conn)
+        if problem:
+            return problem
         rows = run_hybrid(conn, embedding, query, limit, category)
         hint = None if rows else _category_hint(conn, category)
     response = {

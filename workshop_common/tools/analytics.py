@@ -26,6 +26,7 @@ from typing import Any
 
 import anyio
 import boto3
+import psycopg
 from anyio.abc import ObjectReceiveStream, ObjectSendStream
 from botocore.exceptions import BotoCoreError, ClientError
 from mcp import StdioServerParameters, stdio_client
@@ -58,6 +59,16 @@ SETUP_FIX = (
     "Finish Lab 4, task 1. The workshop stack creates the read-only reader secret; run "
     "`workshop-refresh-env` if DB_CLUSTER_ARN or MCP_READER_SECRET_ARN is missing, then run "
     "`source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
+)
+
+READER_ROLE = "mcp_reader"
+SEED_FIX = (
+    "Finish Lab 4, task 1: run `uv run python 04-mcp-data-agent/seed_orders.py`, then "
+    "`uv run python 04-mcp-data-agent/setup_reader.py`."
+)
+SEEDED_SQL = (
+    "SELECT to_regclass('analytics.orders') IS NOT NULL, "
+    "EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s)"
 )
 
 
@@ -452,6 +463,38 @@ def _problem(error: str, fix: str = SETUP_FIX) -> dict[str, str]:
     return {"error": error if error.endswith(".") else f"{error}.", "fix": fix}
 
 
+def settings_problem() -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when the MCP server's settings are missing, else None.
+
+    The settings are ``DB_CLUSTER_ARN``, which must be an Aurora cluster ARN, and
+    ``MCP_READER_SECRET_ARN``.
+    """
+    missing = _missing_variables()
+    if missing:
+        return _problem(f"{' and '.join(missing)} not set, so the MCP server has no cluster to use")
+    cluster_arn = os.environ["DB_CLUSTER_ARN"]
+    if cluster_region(cluster_arn) is None:
+        return _problem(
+            f"DB_CLUSTER_ARN is not an Aurora cluster ARN: {cluster_arn!r}",
+            "Check DB_CLUSTER_ARN in ~/.workshop/pg-env.sh. " + SETUP_FIX,
+        )
+    return None
+
+
+def seeded_problem(conn: psycopg.Connection) -> dict[str, str] | None:
+    """Return the ``{"error", "fix"}`` when Lab 4, task 1 has not run on this database, else None.
+
+    That task seeds the orders, which creates the ``analytics`` views, and creates the
+    read-only ``mcp_reader`` role.
+    """
+    seeded, reader = conn.execute(SEEDED_SQL, (READER_ROLE,)).fetchone()
+    if not seeded:
+        return _problem("the analytics views do not exist, so the orders are not seeded", SEED_FIX)
+    if not reader:
+        return _problem(f"the {READER_ROLE} role does not exist", SEED_FIX)
+    return None
+
+
 def mcp_client() -> MCPClient | dict[str, str]:
     """Return the MCP client for the workshop cluster, built from the environment.
 
@@ -462,16 +505,11 @@ def mcp_client() -> MCPClient | dict[str, str]:
         An ``MCPClient``, or ``{"error", "fix"}`` when ``DB_CLUSTER_ARN`` or
         ``MCP_READER_SECRET_ARN`` is unset or ``DB_CLUSTER_ARN`` is not an Aurora cluster ARN.
     """
-    missing = _missing_variables()
-    if missing:
-        return _problem(f"{' and '.join(missing)} not set, so the MCP server has no cluster to use")
+    problem = settings_problem()
+    if problem:
+        return problem
     cluster_arn = os.environ["DB_CLUSTER_ARN"]
     region = cluster_region(cluster_arn)
-    if region is None:
-        return _problem(
-            f"DB_CLUSTER_ARN is not an Aurora cluster ARN: {cluster_arn!r}",
-            "Check DB_CLUSTER_ARN in ~/.workshop/pg-env.sh. " + SETUP_FIX,
-        )
     arguments = server_arguments(cluster_arn, os.environ["MCP_READER_SECRET_ARN"], region)
     return launch_client(arguments)
 
