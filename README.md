@@ -225,7 +225,7 @@ file states another one.
   embed text. In Lab 3 the database calls Bedrock itself, through the `aws_bedrock` functions of
   the `aws_ml` extension.
 - Python takes its model IDs from `workshop_common/pins.py`, and Lab 3's SQL names the same IDs.
-  No environment variable overrides them, and `scripts/check_pins.py` fails on any other ID.
+  `scripts/check_pins.py` fails on any other ID.
 
 ## Cost and cleanup
 
