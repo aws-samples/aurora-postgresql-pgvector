@@ -36,6 +36,8 @@ READ_TIMEOUT_SECONDS = 10
 # ValkeyCluster raises ValkeyClusterException, which is not a ValkeyError, when a lost connection
 # leaves it no startup node to rediscover the cluster from.
 VALKEY_ERRORS = (ValkeyError, ValkeyClusterException)
+# ValkeyCluster says this, then the last socket error or "None", when no node answers.
+LOST_NODE = "Please provide at least one reachable node"
 NETWORK_HINT = (
     "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
     "the cache has no public endpoint and requires TLS."
@@ -94,6 +96,21 @@ def valkey_problem(error: Exception) -> str:
     if isinstance(error, ResponseError):
         return f"Valkey at {endpoint()} returned an error: {detail}. {NETWORK_HINT}"
     return f"Could not reach Valkey at {endpoint()}: {detail}. {NETWORK_HINT}"
+
+
+def valkey_reason(error: Exception) -> str:
+    """Return what went wrong with Valkey, in the words of the socket error when there is one.
+
+    When no node answers, ``ValkeyCluster`` raises ``ValkeyClusterException`` with ``LOST_NODE``,
+    which ends in "None" after a lost connection. The socket error is that exception's cause
+    (when the client is created) or its context (after a lost connection).
+    """
+    if not (isinstance(error, ValkeyClusterException) and LOST_NODE in str(error)):
+        return str(error).rstrip(".")
+    socket_error = error.__cause__ or error.__context__
+    if socket_error is None:
+        return "no node answered"
+    return str(socket_error).rstrip(".")
 
 
 def valkey_cause(error: BaseException | None) -> Exception | None:

@@ -11,6 +11,7 @@ Every turn lists the cache check with its outcome, similarity and latency. The a
 conversation in Valkey under the session ID shown in the sidebar.
 """
 
+import logging
 import time
 import uuid
 from collections.abc import Iterator
@@ -23,18 +24,22 @@ from strands.types.exceptions import EventLoopException, SessionException
 from valkey.exceptions import ResponseError
 
 from agent import (
+    NETWORK_HINT,
     VALKEY_ERRORS,
     build_agent,
     endpoint,
     valkey_cause,
     valkey_client,
     valkey_problem,
+    valkey_reason,
 )
 from cache import LookupResult, SemanticCache
 from workshop_common import streamlit_chat
 from workshop_common.pins import VALKEY_MAJOR_VERSION
 
 CACHE_CALL = "semantic_cache"
+
+logger = logging.getLogger(__name__)
 
 
 def lacks_vector_search(error: ResponseError) -> bool:
@@ -155,15 +160,27 @@ def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
     return "stored in the cache"
 
 
+def memory_problem(error: Exception) -> str:
+    """Return why the agent could not save a turn to its memory, from the Valkey error."""
+    unsaved = "so the agent could not save this turn to its memory"
+    if isinstance(error, ResponseError):
+        return f"Valkey at {endpoint()} returned an error ({valkey_reason(error)}), {unsaved}"
+    return (
+        f"the app lost its connection to Valkey at {endpoint()} ({valkey_reason(error)}), "
+        f"{unsaved}. {NETWORK_HINT.rstrip('.')}"
+    )
+
+
 @contextmanager
 def memory_errors() -> Iterator[None]:
     """Report a Valkey failure of the agent's memory as such, with the endpoint.
 
     The agent saves every message to Valkey as it is added, so a lost connection fails the turn.
-    Other errors pass through unchanged.
+    The Valkey error is logged with its traceback and chained to the error raised here. Other
+    errors pass through unchanged.
 
     Raises:
-        RuntimeError: Naming the memory and the endpoint, from the Valkey error.
+        RuntimeError: Saying why the turn was not saved and what to check.
     """
     try:
         yield
@@ -171,9 +188,9 @@ def memory_errors() -> Iterator[None]:
         cause = valkey_cause(error)
         if cause is None:
             raise
-        raise RuntimeError(
-            f"the agent could not save this turn to its memory in Valkey at {endpoint()} ({cause})"
-        ) from error
+        problem = memory_problem(cause)
+        logger.warning("The answer failed: %s", problem, exc_info=error)
+        raise RuntimeError(problem) from error
 
 
 async def remember_turn(agent, question: str, answer: str) -> None:

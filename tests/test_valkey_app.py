@@ -225,24 +225,90 @@ def test_a_failed_store_is_reported_and_the_answer_still_shows(lab, error):
     assert outcome.calls[-1]["outcome"].endswith(f"not stored: {error}")
 
 
-def test_a_memory_failure_during_a_turn_shows_an_error_instead_of_a_traceback(lab, monkeypatch):
+HINT = (
+    "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
+    "the cache has no public endpoint and requires TLS"
+)
+REFUSED = "Error 111 connecting to cache.example:6379. Connection refused."
+LOST_NODE = "Valkey Cluster cannot be connected. Please provide at least one reachable node: None"
+
+
+def lost_cluster(reason=REFUSED):
+    """Return what ValkeyCluster raises after losing its only node: the socket error as context."""
+    try:
+        try:
+            raise ValkeyConnectionError(reason)
+        except ValkeyConnectionError:
+            raise ValkeyClusterException(LOST_NODE) from None
+    except ValkeyClusterException as error:
+        return error
+
+
+@pytest.fixture
+def endpoint(monkeypatch):
     monkeypatch.setenv("VALKEY_HOST", "cache.example")
     monkeypatch.delenv("VALKEY_PORT", raising=False)
+    return "cache.example:6379"
+
+
+def fail_memory_write(lab, error):
+    """Ask through the app with a memory that raises ``error`` and return what is shown."""
+    async def refuse(event):
+        raise error
+
     agent = FakeAgent()
-    agent.hooks = SimpleNamespace(invoke_callbacks_async=refuse_memory_write)
+    agent.hooks = SimpleNamespace(invoke_callbacks_async=refuse)
     lab.app.st.session_state["cache"] = FakeCache(lab.hit)
     transcript = []
 
     lab.app.ask(agent, QUESTION, transcript)
 
-    shown = lab.app.st.error.call_args.args[0]
-    assert "could not save this turn to its memory in Valkey at cache.example:6379" in shown
-    assert "no reachable node" in shown and "Ask the question again" in shown
     assert transcript == [] and agent.messages == []
+    return lab.app.st.error.call_args.args[0]
 
 
-async def refuse_memory_write(event):
-    raise ValkeyClusterException("no reachable node")
+def test_a_memory_failure_during_a_turn_names_the_lost_connection_and_what_to_check(
+    lab, endpoint, caplog
+):
+    error = lost_cluster()
+
+    shown = fail_memory_write(lab, error)
+
+    assert shown == (
+        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        "(Error 111 connecting to cache.example:6379. Connection refused), so the agent could "
+        f"not save this turn to its memory. {HINT}. Ask the question again in a moment."
+    )
+    [logged] = caplog.records
+    assert logged.levelname == "WARNING" and logged.exc_info[1] is error
+    assert "Connection refused" in logged.getMessage()
+
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (ValkeyClusterException(LOST_NODE), "no node answered"),
+    (
+        ValkeyClusterException("No targets were found to execute SCAN command on"),
+        "No targets were found to execute SCAN command on",
+    ),
+], ids=["lost node without its socket error", "another cluster error"])
+def test_a_memory_failure_never_shows_the_lost_node_wording(lab, endpoint, error, reason):
+    shown = fail_memory_write(lab, error)
+
+    assert shown.startswith(
+        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"({reason}), so the agent could not save this turn to its memory. Check VALKEY_HOST"
+    )
+    assert "reachable node" not in shown and "None" not in shown
+
+
+def test_a_memory_write_that_valkey_refuses_is_not_called_a_lost_connection(lab, endpoint):
+    shown = fail_memory_write(lab, ResponseError("OOM command not allowed."))
+
+    assert shown == (
+        "The answer failed: Valkey at cache.example:6379 returned an error (OOM command not "
+        "allowed), so the agent could not save this turn to its memory. Ask the question "
+        "again in a moment."
+    )
 
 
 def test_a_missing_valkey_host_is_shown_with_its_fix_and_builds_no_agent(lab, monkeypatch):
@@ -434,8 +500,9 @@ def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
     last = answer_through_the_app(lab, OTHER, transcript)
 
     assert failed == (
-        "The answer failed: the agent could not save this turn to its memory in Valkey at "
-        f"cache.example:6379 ({client.LOST_NODE}). Ask the question again in a moment."
+        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"({client.REASON}), so the agent could not save this turn to its memory. {HINT}. "
+        "Ask the question again in a moment."
     )
     assert last is first
     assert [turn["content"] for turn in transcript] == EXPECTED_TURNS
@@ -462,8 +529,10 @@ def test_memory_failing_after_the_model_answered_is_named_and_rolled_back(
     lab.app.ask(agent, QUESTION, transcript)
 
     shown = lab.app.st.error.call_args.args[0]
-    assert "could not save this turn to its memory in Valkey at cache.example:" in shown
-    assert flaky_cluster_client.LOST_NODE in shown
+    assert shown.startswith(
+        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"({flaky_cluster_client.REASON}), so the agent could not save this turn to its memory."
+    )
     assert transcript == [] and agent.messages == []
 
 
@@ -541,8 +610,12 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     lost_node = flaky_cluster_client.LOST_NODE
     fallback = f"error: {lost_node}; asked the agent instead"
     assert cache_call == f"semantic_cache: {FOLLOW_UP} ({fallback})"
-    assert f"its memory in Valkey at {os.environ['VALKEY_HOST']}:" in failed
-    assert lost_node in failed and "Ask the question again" in failed
+    at = f"Valkey at {os.environ['VALKEY_HOST']}:{os.environ.get('VALKEY_PORT', 6379)}"
+    assert failed == (
+        f"The answer failed: the app lost its connection to {at} "
+        f"({flaky_cluster_client.REASON}), so the agent could not save this turn to its "
+        f"memory. {HINT}. Ask the question again in a moment."
+    )
     assert last is first
     assert [turn["content"] for turn in transcript] == EXPECTED_TURNS
     assert transcript[3]["calls"][0]["outcome"].startswith("hit, similarity 1.00")

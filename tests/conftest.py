@@ -12,6 +12,7 @@ import fakeredis
 import psycopg
 import pytest
 from valkey.exceptions import ResponseError, ValkeyClusterException
+from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
 from workshop_common.db import connect
 
@@ -46,13 +47,15 @@ class FlakyClusterClient(ClusterLikeClient):
 
     Against a one-node cluster (valkey-bundle 9.1.6), a lost connection makes ``ValkeyCluster``
     drop its only startup node and raise ``ValkeyClusterException`` with ``LOST_NODE`` for each
-    command until the server answers again. The same client then works again, because its slot
-    map still names the node.
+    command until the server answers again, raised ``from None`` while it handles the socket
+    error, which stays its context (here ``REASON``, a read timeout). The same client then works
+    again, because its slot map still names the node.
     """
 
     LOST_NODE = (
         "Valkey Cluster cannot be connected. Please provide at least one reachable node: None"
     )
+    REASON = "Timeout reading from socket"
 
     def __init__(self):
         super().__init__()
@@ -60,7 +63,10 @@ class FlakyClusterClient(ClusterLikeClient):
 
     def execute_command(self, *args, **options):
         if self.down:
-            raise ValkeyClusterException(self.LOST_NODE)
+            try:
+                raise ValkeyTimeoutError(self.REASON)
+            except ValkeyTimeoutError:
+                raise ValkeyClusterException(self.LOST_NODE) from None
         return super().execute_command(*args, **options)
 
 
