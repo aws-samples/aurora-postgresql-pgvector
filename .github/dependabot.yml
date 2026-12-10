@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    directory: /02-product-recommendations
+    directory: /01-pgvector-fundamentals
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
@@ -11,7 +11,7 @@ updates:
           - "*"
 
   - package-ecosystem: pip
-    directory: /03-retrieval-augmented-generation/question-answering-bedrock
+    directory: /02-agentic-rag/question-answering-bedrock
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
@@ -21,7 +21,7 @@ updates:
           - "*"
 
   - package-ecosystem: pip
-    directory: /03-retrieval-augmented-generation/question-answering-opensource
+    directory: /02-agentic-rag/question-answering-opensource
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
@@ -31,7 +31,7 @@ updates:
           - "*"
 
   - package-ecosystem: pip
-    directory: /03-retrieval-augmented-generation/response-streaming
+    directory: /02-agentic-rag/response-streaming
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
@@ -41,7 +41,7 @@ updates:
           - "*"
 
   - package-ecosystem: pip
-    directory: /04-aurora-ml-movie-recommendations
+    directory: /03-aurora-ml
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
@@ -51,7 +51,7 @@ updates:
           - "*"
 
   - package-ecosystem: pip
-    directory: /07-aurora-ml-chatbot
+    directory: /03-aurora-ml/chatbot-legacy
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
@@ -61,7 +61,7 @@ updates:
           - "*"
 
   - package-ecosystem: pip
-    directory: /08-valkey-chatbot
+    directory: /05-valkey-cache-memory
     open-pull-requests-limit: 0
     schedule:
       interval: weekly

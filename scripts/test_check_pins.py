@@ -10,7 +10,17 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-LAB = "03-retrieval-augmented-generation"
+LAB = "02-agentic-rag"
+OLD_LAB_DIRS = (
+    "01-semantic-search",
+    "02-product-recommendations",
+    "03-retrieval-augmented-generation",
+    "04-aurora-ml-movie-recommendations",
+    "07-aurora-ml-chatbot",
+    "08-valkey-chatbot",
+    "09-knowledge-base-agent",
+    "10-capstone-agent",
+)
 
 
 def load_checker():
@@ -117,8 +127,31 @@ def test_sampling_rule_flags_assignments_and_keys(checker, tmp_path, text):
     assert f"{LAB}/a.py:1: sampling parameter on a Claude call" in found
 
 
-def test_retrieval_top_k_argument_is_not_sampling(checker, tmp_path):
-    assert problems_for(checker, tmp_path, "a.py", "search(query, top_k=5)\n") == []
+@pytest.mark.parametrize("text", [
+    "BedrockModel(model_id=M, top_p=0.9)",
+    "BedrockModel(model_id=M, top_k=40)",
+    "BedrockModel(model_id=M, temperature=0.3)",
+    "search(query, top_k=5)",
+    "model = BedrockModel(\n    topP = 0.9,\n)",
+])
+def test_bare_sampling_keyword_argument_is_flagged(checker, tmp_path, text):
+    found = problems_for(checker, tmp_path, "a.py", text + "\n")
+    assert any(p.endswith(": sampling parameter on a Claude call") for p in found), found
+
+
+def test_bare_sampling_keyword_in_notebook_cell_is_flagged(checker, tmp_path):
+    found = problems_for(checker, tmp_path, "n.ipynb", notebook("x = 1", "m = Model(top_p=0.9)"))
+    assert f"{LAB}/n.ipynb:cell 1:line 1: sampling parameter on a Claude call" in found
+
+
+@pytest.mark.parametrize("text", [
+    "SELECT * FROM top_k(q, 5);",
+    "SELECT hybrid(query, top_k => 5);",
+    "if top_k == 5:",
+    "WHERE temperature == 1",
+])
+def test_sampling_rule_ignores_comparisons_and_sql_named_arguments(checker, tmp_path, text):
+    assert problems_for(checker, tmp_path, "a.sql", text + "\n") == []
 
 
 # --- index parsing ----------------------------------------------------------------------------
@@ -133,6 +166,15 @@ def test_retrieval_top_k_argument_is_not_sampling(checker, tmp_path):
 def test_index_parsing_is_flagged_in_py_and_sql(checker, tmp_path, text):
     found = problems_for(checker, tmp_path, "a.py", text + "\n")
     assert f"{LAB}/a.py:1: index-based Claude output parsing" in found
+
+
+@pytest.mark.parametrize("text", [
+    "first = page_content[0]",
+    "first = document_content[0]",
+    "first = doc.page_content[0]",
+])
+def test_content_suffix_names_are_not_index_parsing(checker, tmp_path, text):
+    assert problems_for(checker, tmp_path, "a.py", text + "\n") == []
 
 
 def test_content_without_index_zero_passes(checker, tmp_path):
@@ -222,8 +264,9 @@ def test_anthropic_payload_fields_and_model_ids_pass(checker, tmp_path, text):
 
 
 def test_langchain_is_allowed_outside_the_scoped_labs(checker, tmp_path, monkeypatch):
-    monkeypatch.setattr(checker, "SCANNED_PATHS", ("01-semantic-search",))
-    write(tmp_path, "01-semantic-search/a.py", "from langchain_aws import BedrockEmbeddings\n")
+    monkeypatch.setattr(checker, "SCANNED_PATHS", ("01-pgvector-fundamentals",))
+    code = "from langchain_aws import BedrockEmbeddings\n"
+    write(tmp_path, "01-pgvector-fundamentals/a.py", code)
     assert checker.collect_problems() == []
 
 
@@ -238,6 +281,39 @@ def test_removed_lab_directory_is_flagged(checker, tmp_path):
     (tmp_path / "05-blaize-bazaar").mkdir()
     write(tmp_path, f"{LAB}/a.py", "x = 1\n")
     assert "05-blaize-bazaar: removed lab directory still present" in checker.collect_problems()
+
+
+@pytest.mark.parametrize("name", OLD_LAB_DIRS)
+def test_each_old_lab_directory_name_is_flagged(checker, tmp_path, name):
+    (tmp_path / name).mkdir()
+    write(tmp_path, f"{LAB}/a.py", "x = 1\n")
+    assert f"{name}: removed lab directory still present" in checker.collect_problems()
+
+
+@pytest.mark.parametrize("name", OLD_LAB_DIRS)
+def test_text_naming_an_old_lab_directory_is_a_removed_lab_reference(checker, tmp_path, name):
+    found = problems_for(checker, tmp_path, "a.md", f"See {name}/README.md for details.\n")
+    assert f"{LAB}/a.md:1: reference to a removed lab" in found
+
+
+def test_new_lab_names_are_not_removed_lab_references(checker, tmp_path):
+    text = "See 03-aurora-ml/chatbot-legacy and 02-agentic-rag and 05-valkey-cache-memory.\n"
+    assert problems_for(checker, tmp_path, "a.md", text) == []
+
+
+def test_scan_roots_are_the_renumbered_labs():
+    module = load_checker()
+    assert module.SCANNED_PATHS == (
+        "01-pgvector-fundamentals", "02-agentic-rag", "03-aurora-ml", "05-valkey-cache-memory",
+        "cloudformation", "workshop_common", "pyproject.toml", "uv.lock", "README.md")
+
+
+def test_no_checker_path_names_an_old_lab_directory():
+    module = load_checker()
+    paths = (*module.SDK_BANNED_PREFIXES, *module.NON_CLAUDE_DIRS)
+    stale = [p for p in paths
+             if any(old.startswith(p) or p.startswith(old) for old in OLD_LAB_DIRS)]
+    assert not stale, stale
 
 
 def test_tests_directories_are_not_scanned(checker, tmp_path):

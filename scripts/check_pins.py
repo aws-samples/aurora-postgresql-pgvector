@@ -24,12 +24,10 @@ from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off s
 )
 
 SCANNED_PATHS = (
-    "01-semantic-search",
-    "02-product-recommendations",
-    "03-retrieval-augmented-generation",
-    "04-aurora-ml-movie-recommendations",
-    "07-aurora-ml-chatbot",
-    "08-valkey-chatbot",
+    "01-pgvector-fundamentals",
+    "02-agentic-rag",
+    "03-aurora-ml",
+    "05-valkey-cache-memory",
     "cloudformation",
     "workshop_common",
     "pyproject.toml",
@@ -40,8 +38,22 @@ SCANNED_SUFFIXES = frozenset(
     {".py", ".sql", ".md", ".yml", ".yaml", ".ipynb", ".txt", ".sh", ".toml", ".lock"})
 SKIPPED_DIR_NAMES = frozenset(
     {"data", "datasets", ".venv", "venv", "__pycache__", "tests", "scripts"})
-NON_CLAUDE_DIRS = ("03-retrieval-augmented-generation/question-answering-opensource",)
-SDK_BANNED_PREFIXES = ("03-", "07-", "08-", "09-", "10-", "workshop_common/")
+REMOVED_LAB_DIRS = (
+    "01-semantic-search",
+    "02-product-recommendations",
+    "03-retrieval-augmented-generation",
+    "04-aurora-ml-movie-recommendations",
+    "05-blaize-bazaar",
+    "06-incident-detection",
+    "07-aurora-ml-chatbot",
+    "08-valkey-chatbot",
+    "09-knowledge-base-agent",
+    "10-capstone-agent",
+)
+NON_CLAUDE_DIRS = ("02-agentic-rag/question-answering-opensource",)
+SDK_BANNED_PREFIXES = (
+    "02-agentic-rag/", "03-aurora-ml/chatbot-legacy/", "05-valkey-cache-memory/",
+    "workshop_common/")
 SDK_BANNED_FILES = frozenset({"pyproject.toml"})
 REQUIREMENT_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml)$")
 STRANDS_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml|uv\.lock)$")
@@ -52,7 +64,7 @@ MODEL_ID = re.compile(
     r"[a-z0-9.:-]*[a-z0-9]"
 )
 SAMPLING = re.compile(
-    r"""(?<!\w)temperature\s*=(?!=)"""
+    r"""(?<!\w)(?:temperature|top_p|top_k|topP|topK)\s*=(?![=>])"""
     r"""|['"]temperature['"]\s*:"""
     r"""|['"](?:topP|top_p|topK|top_k)['"]\s*:"""
     r"""|(?:inferenceConfig|model_kwargs)[^\n]*\b(?:topP|top_p|topK|top_k)\s*[=:]"""
@@ -63,9 +75,10 @@ LINE_RULES = (
     ("thinking parameter on a Claude call (Sonnet 5.5 returns 400)",
      re.compile(r"""['"]?\bthinking['"]?\s*[:=]""")),
     ("index-based Claude output parsing", re.compile(
-        r"""content['"]?\s*\]?\s*\[\s*0\s*\]|->\s*'content'\s*->\s*0""")),
+        r"""\bcontent['"]?\s*\]?\s*\[\s*0\s*\]|->\s*'content'\s*->\s*0""")),
     ("reference to a removed lab", re.compile(
-        r"05-blaize-bazaar|06-incident-detection|blaize|incident detection", re.IGNORECASE)),
+        "|".join(re.escape(name) for name in REMOVED_LAB_DIRS) + r"|blaize|incident detection",
+        re.IGNORECASE)),
     ("retired Claude or Nova name", re.compile(
         r"Claude (?:2|3|Instant|Sonnet 4|Haiku 4|Opus 4|Sonnet 5(?!\.5)|Haiku 3)\b"
         r"|\bNova (?:Micro|Lite|Pro)\b")),
@@ -203,7 +216,7 @@ def check_file(file):
 def check_removed_dirs():
     """Return a problem for each cut lab directory that still exists."""
     return [f"{name}: removed lab directory still present"
-            for name in ("05-blaize-bazaar", "06-incident-detection") if (ROOT / name).exists()]
+            for name in REMOVED_LAB_DIRS if (ROOT / name).exists()]
 
 
 def collect_problems():

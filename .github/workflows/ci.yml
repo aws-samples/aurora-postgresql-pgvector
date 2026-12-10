@@ -129,13 +129,13 @@ jobs:
       fail-fast: false
       matrix:
         requirements:
-          - 02-product-recommendations/requirements.txt
-          - 03-retrieval-augmented-generation/question-answering-bedrock/requirements.txt
-          - 03-retrieval-augmented-generation/response-streaming/requirements.txt
-          - 03-retrieval-augmented-generation/question-answering-opensource/requirements.txt
-          - 04-aurora-ml-movie-recommendations/requirements.txt
-          - 07-aurora-ml-chatbot/requirements.txt
-          - 08-valkey-chatbot/requirements.txt
+          - 01-pgvector-fundamentals/requirements.txt
+          - 02-agentic-rag/question-answering-bedrock/requirements.txt
+          - 02-agentic-rag/response-streaming/requirements.txt
+          - 02-agentic-rag/question-answering-opensource/requirements.txt
+          - 03-aurora-ml/requirements.txt
+          - 03-aurora-ml/chatbot-legacy/requirements.txt
+          - 05-valkey-cache-memory/requirements.txt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
