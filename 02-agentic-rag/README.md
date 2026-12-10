@@ -96,9 +96,15 @@ You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 
 pgvector 0.8 or later, and AWS credentials that can call `amazon.titan-embed-text-v2:0` and the
 Claude model the agent uses in your Region.
 
-uv 0.11.21 cannot download Python 3.14.11 (`uv python install 3.14.11` fails with "No
-download found"), so install that interpreter first, from python.org or your package
-manager. `uv sync --locked` then finds it through the `.python-version` file.
+Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.
+A package manager's older 3.14.x, such as Homebrew's, does not satisfy the exact pin, and
+uv 0.11.21 cannot download this patch release (`uv python install 3.14.11` fails with "No
+download found"). `uv sync --locked` then finds the interpreter through the `.python-version`
+file.
+
+Option for a laptop only: if you cannot install 3.14.11, `export UV_PYTHON=3.14` makes uv use
+any 3.14.x interpreter. The lock accepts it (checked with 3.14.6), but the workshop tests and
+the hosted environment run 3.14.11, so that remains the supported version.
 
 ```bash
 uv sync --locked

@@ -99,7 +99,7 @@ The hosted workshop environment is pre-configured with:
 - AWS CLI and AWS SDKs.
 - Jupyter notebook and Streamlit support.
 
-For local or self-managed environments, run `uv sync --locked` from the repository root with Python 3.14.11 installed. uv 0.11.21 cannot download that version itself, so install it first; uv then finds it through the `.python-version` file.
+For local or self-managed environments, run `uv sync --locked` from the repository root with Python 3.14.11 installed, from the python.org installer or `pyenv install 3.14.11`. A package manager's older 3.14.x, such as Homebrew's, does not satisfy the exact pin, and uv 0.11.21 cannot download this patch release. uv finds the interpreter through the `.python-version` file. Option for a laptop only: `export UV_PYTHON=3.14` makes uv use any 3.14.x interpreter (the lock accepts it, checked with 3.14.6), but 3.14.11 remains the supported version.
 
 ## Security and Cost Notes
 
