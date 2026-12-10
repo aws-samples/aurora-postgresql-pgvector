@@ -118,7 +118,7 @@ v_payload := jsonb_build_object(
 )::text;
 EXECUTE $q$
 SELECT aws_bedrock.invoke_model(
-                model_id := 'global.anthropic.claude-sonnet-5',
+                model_id := 'global.anthropic.claude-sonnet-5-5',
                 content_type := 'application/json',
                 accept_type := 'application/json',
                 model_input := $1

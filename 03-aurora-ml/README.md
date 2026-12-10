@@ -36,7 +36,7 @@ Our system processes and recommends movies through these key steps:
 
 **Amazon Bedrock model access** — enable the following models in the Bedrock console (us-west-2 or your target region):
 - **Amazon Titan Embeddings V2** (`amazon.titan-embed-text-v2:0`) — used for all vector embeddings
-- **Anthropic Claude Sonnet 5** (`global.anthropic.claude-sonnet-5`) — used for review summaries; `global.anthropic.claude-sonnet-5` is also available as an override
+- **Anthropic Claude Sonnet 5.5** (`global.anthropic.claude-sonnet-5-5`) — used for review summaries; `global.anthropic.claude-sonnet-5-5` is also available as an override
 
 **Aurora ML — IAM role for Bedrock** — your Aurora cluster must have an IAM role with `bedrock:InvokeModel` attached via the Bedrock feature:
 
@@ -53,7 +53,7 @@ aws rds add-role-to-db-cluster \
 See the [Aurora ML setup guide](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br) for full details.
 
 **Other requirements:**
-- Aurora PostgreSQL cluster (Aurora PostgreSQL 18.3 recommended)
+- Aurora PostgreSQL cluster (Aurora PostgreSQL 18.6 recommended)
 - Python 3.13+
 
 ### Installation Steps

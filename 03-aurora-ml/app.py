@@ -73,19 +73,17 @@ def main():
                 st.write(result[0].get('overview'))
 
             with st.expander("AI Review Summary", expanded=True):
-                with st.spinner("Generating review summary with Claude Sonnet 5..."):
+                with st.spinner("Generating review summary with Claude Sonnet 5.5..."):
                     dbcur.execute(
                         "SELECT movie.get_reviews_summary(%s)",
                         (result[0].get('id'),),
                     )
                     res = dbcur.fetchall()
                     if res:
-                        summary = (
-                            res[0]
-                            .get('get_reviews_summary', {})
-                            .get('content', [{}])[0]
-                            .get('text', 'No summary available.')
-                        )
+                        blocks = res[0].get('get_reviews_summary', {}).get('content', [])
+                        summary = ''.join(
+                            block.get('text', '') for block in blocks if block.get('type') == 'text'
+                        ) or 'No summary available.'
                         st.markdown(summary)
                     else:
                         st.write("No reviews available for this movie.")
