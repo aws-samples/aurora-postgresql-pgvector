@@ -11,11 +11,11 @@ produced inside the database by Aurora machine learning.
 
 import argparse
 import json
-from typing import Any
 
 from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 
+from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
 from workshop_common.bedrock import agent_model
 from workshop_common.tools.auroraml import recommend_movies, search_movies, summarize_reviews
 
@@ -47,35 +47,6 @@ def build_agent() -> Agent:
         conversation_manager=SlidingWindowConversationManager(window_size=WINDOW_SIZE),
         callback_handler=None,
     )
-
-
-def tool_uses(message: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the ``toolUse`` blocks (``toolUseId``, ``name``, ``input``) of a message."""
-    return [block["toolUse"] for block in message.get("content", []) if "toolUse" in block]
-
-
-def tool_results(message: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the ``toolResult`` blocks (``toolUseId``, ``content``) of a message."""
-    return [block["toolResult"] for block in message.get("content", []) if "toolResult" in block]
-
-
-def parse_result(tool_result: dict[str, Any]) -> dict[str, Any]:
-    """Return the dict a tool returned, parsed from the text of its ``toolResult`` block."""
-    text = "".join(part.get("text", "") for part in tool_result.get("content", []))
-    try:
-        parsed = json.loads(text)
-    except ValueError:
-        return {"error": text}
-    return parsed if isinstance(parsed, dict) else {"error": text}
-
-
-def describe_result(payload: dict[str, Any]) -> str:
-    """Return ``"error: ..."``, ``"N results"`` or ``"summary"`` for a tool result."""
-    if "error" in payload:
-        return f"error: {payload['error']}"
-    if "summary" in payload:
-        return "summary"
-    return f"{len(payload.get('results', []))} results"
 
 
 def main() -> None:
