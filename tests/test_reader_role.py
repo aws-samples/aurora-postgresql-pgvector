@@ -185,6 +185,37 @@ def test_without_the_analytics_views_it_says_to_seed_first_and_exits_1(modules, 
     assert "seed_orders.py" in capsys.readouterr().out
 
 
+NOT_SECRET_ARNS = {
+    "the secret itself": "{sentinel}",
+    "the secret's JSON": '{{"username": "mcp_reader", "password": "{sentinel}"}}',
+    "a secret name": "apgpg-mcp-reader-{sentinel}",
+    "a stray =": "=arn:aws:secretsmanager:us-west-2:123456789012:secret:{sentinel}",
+}
+
+
+@pytest.mark.parametrize("value", NOT_SECRET_ARNS.values(), ids=NOT_SECRET_ARNS)
+def test_a_variable_that_is_not_a_secret_arn_exits_1_and_is_never_printed(
+    modules, monkeypatch, capsys, value
+):
+    _, setup_reader = modules
+    sentinel = "do-not-print-9f3a"
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", value.format(sentinel=sentinel))
+
+    with pytest.raises(SystemExit) as stop:
+        setup_reader.main()
+
+    captured = capsys.readouterr()
+    assert stop.value.code == 1
+    assert sentinel not in captured.out + captured.err
+    for hint in (
+        "MCP_READER_SECRET_ARN does not look like a Secrets Manager secret ARN",
+        "(arn:aws:secretsmanager:<region>:<account>:secret:<name>)",
+        "a secret name instead of its ARN",
+        "a stray `=`",
+    ):
+        assert hint in captured.out
+
+
 UNUSABLE_SECRETS = {
     "access denied": {"error": "AccessDeniedException"},
     "not found": {"error": "ResourceNotFoundException"},

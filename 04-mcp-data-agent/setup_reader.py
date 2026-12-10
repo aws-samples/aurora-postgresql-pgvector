@@ -34,6 +34,11 @@ SECRET_FIX = (
     "Finish module 5, task 1, which creates the secret and sets MCP_READER_SECRET_ARN, then run "
     "`source ~/.workshop/pg-env.sh`. Your role needs secretsmanager:GetSecretValue on the secret."
 )
+NOT_A_SECRET_ARN = (
+    "MCP_READER_SECRET_ARN does not look like a Secrets Manager secret ARN "
+    "(arn:aws:secretsmanager:<region>:<account>:secret:<name>). The usual mistakes are a secret "
+    "name instead of its ARN, or a stray `=` before `arn:`."
+)
 VIEWS_SQL = """
     SELECT c.relname
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -134,10 +139,13 @@ def apply_grants(conn: psycopg.Connection, views: list[str]) -> list[str]:
 
 
 def secrets_client_for(secret_arn: str):
-    """Return a Secrets Manager client for the Region in the secret's ARN."""
+    """Return a Secrets Manager client for the Region in the secret's ARN.
+
+    A value that is not an ARN is never printed: it may be the secret itself, pasted by mistake.
+    """
     match = SECRET_ARN.match(secret_arn)
     if not match:
-        fail(f"MCP_READER_SECRET_ARN is not a Secrets Manager ARN: {secret_arn!r}\n{SECRET_FIX}")
+        fail(f"{NOT_A_SECRET_ARN}\n{SECRET_FIX}")
     return boto3.client("secretsmanager", region_name=match["region"])
 
 
