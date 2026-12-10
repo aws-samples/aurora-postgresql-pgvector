@@ -10,6 +10,7 @@ from strands import tool
 from strands.models import Model
 from strands.types.exceptions import EventLoopException, SessionException
 from strands.types.session import Session, SessionAgent, SessionMessage, SessionType
+from valkey.exceptions import ValkeyClusterException
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -501,17 +502,18 @@ def test_while_valkey_is_down_the_command_stops_with_the_endpoint_and_the_next_r
     flaky_valkey.down = False
     run_command_line(lab_agent, monkeypatch, "And how do I get around?")
 
-    message = stopped.value.code
+    assert stopped.value.code == 3
+    printed = capsys.readouterr()
     reason = flaky_valkey.REASON
-    assert message.startswith(f"Could not reach Valkey at cache.example:6379: {reason}. ")
-    assert "reachable node" not in message and "VALKEY_HOST" in message
-    printed = capsys.readouterr().out
-    assert "session trip: 2 earlier messages restored" in printed
-    assert printed.rstrip().endswith("By ferry.")
+    assert printed.err.startswith(f"Could not reach Valkey at cache.example:6379: {reason}. ")
+    assert "reachable node" not in printed.err and "VALKEY_HOST" in printed.err
+    assert "Traceback" not in printed.err
+    assert "session trip: 2 earlier messages restored" in printed.out
+    assert printed.out.rstrip().endswith("By ferry.")
 
 
 def test_valkey_failing_during_the_turn_stops_the_command_with_the_endpoint(
-    lab_agent, flaky_valkey, monkeypatch
+    lab_agent, flaky_valkey, monkeypatch, capsys
 ):
     class LosesValkey(ScriptedModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
@@ -525,7 +527,8 @@ def test_valkey_failing_during_the_turn_stops_the_command_with_the_endpoint(
     with pytest.raises(SystemExit) as stopped:
         run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
 
-    assert stopped.value.code.startswith("Could not reach Valkey at cache.example:6379: ")
+    assert stopped.value.code == 3
+    assert capsys.readouterr().err.startswith("Could not reach Valkey at cache.example:6379: ")
 
 
 def test_a_failure_that_is_not_from_valkey_is_raised_as_it_is(lab_agent, flaky_valkey, monkeypatch):
@@ -545,3 +548,74 @@ def test_a_failure_that_is_not_from_valkey_is_raised_as_it_is(lab_agent, flaky_v
         run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
 
     assert isinstance(raised.value.__cause__, ValueError)
+
+
+def test_a_missing_valkey_host_stops_the_command_with_its_fix_and_code_2(
+    lab_agent, monkeypatch, capsys
+):
+    monkeypatch.delenv("VALKEY_HOST", raising=False)
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    assert stopped.value.code == 2
+    assert capsys.readouterr().err == (
+        "VALKEY_HOST is not set. Set it to the cache endpoint from module 6, step 'Create the "
+        "cache', for example: export VALKEY_HOST=<endpoint>.\n"
+    )
+
+
+def test_a_missing_question_is_a_usage_error_with_code_2(lab_agent, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["agent.py", "--session", "trip"])
+
+    with pytest.raises(SystemExit) as stopped:
+        lab_agent.main()
+
+    assert stopped.value.code == 2
+    assert "the following arguments are required: question" in capsys.readouterr().err
+
+
+def test_a_saved_conversation_that_cannot_be_loaded_stops_the_command_with_code_4(
+    lab_agent, flaky_valkey, monkeypatch, capsys
+):
+    use_model(lab_agent, monkeypatch, text_turn("Sydney has thermal spas."))
+    run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+    flaky_valkey.delete("session:trip:agent:travel-agent:message:1")
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "And how do I get around?")
+
+    assert stopped.value.code == 4
+    assert capsys.readouterr().err == (
+        "The saved conversation cannot be loaded: Message 1 of agent travel-agent in session "
+        "trip is missing (expired or deleted); start a new conversation. Run the command with "
+        "another --session to start a new conversation.\n"
+    )
+
+
+def test_a_session_error_caused_by_valkey_is_reported_as_a_valkey_failure(
+    lab_agent, monkeypatch, capsys
+):
+    def build_agent(session_id):
+        raise SessionException("cannot read the session") from ValkeyClusterException(
+            "No targets were found to execute GET command on"
+        )
+
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setattr(lab_agent, "build_agent", build_agent)
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    assert stopped.value.code == 3
+    assert capsys.readouterr().err.startswith("Could not reach Valkey at cache.example:")
+
+
+def test_a_runtime_error_that_is_not_a_missing_setting_is_raised_as_it_is(lab_agent, monkeypatch):
+    def build_agent(session_id):
+        raise RuntimeError("not a setting")
+
+    monkeypatch.setattr(lab_agent, "build_agent", build_agent)
+
+    with pytest.raises(RuntimeError, match="not a setting"):
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")

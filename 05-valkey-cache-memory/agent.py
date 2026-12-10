@@ -9,16 +9,21 @@ loading the knowledge base:
 The second run uses the same session ID, so the agent sees the first question and answer.
 When Valkey does not answer, the command stops with a message that names the endpoint; the
 conversation stays in Valkey, so a later run with the same session ID continues it.
+
+Exit codes: 0 when the agent answered; 2 when the command or its settings are wrong (argparse's
+usage error, or VALKEY_HOST not set); 3 when Valkey cannot be reached or returns an error; 4 when
+the saved conversation cannot be loaded; 1 for any other error, with Python's traceback.
 """
 
 import argparse
 import json
 import os
+import sys
 
 from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 from strands.session import RepositorySessionManager
-from strands.types.exceptions import EventLoopException
+from strands.types.exceptions import EventLoopException, SessionException
 from valkey.cluster import ValkeyCluster
 from valkey.exceptions import ResponseError, ValkeyClusterException, ValkeyError
 
@@ -38,6 +43,10 @@ READ_TIMEOUT_SECONDS = 10
 VALKEY_ERRORS = (ValkeyError, ValkeyClusterException)
 # ValkeyCluster says this, then the last socket error or "None", when no node answers.
 LOST_NODE = "Please provide at least one reachable node"
+# argparse already exits with 2 on a usage error, so a missing setting shares its code.
+EXIT_SETTINGS = 2
+EXIT_VALKEY = 3
+EXIT_SESSION = 4
 NETWORK_HINT = (
     "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
     "the cache has no public endpoint and requires TLS."
@@ -56,6 +65,10 @@ destinations, food, history, transportation and travel tips.
 - When a tool returns an `error` and a `fix`, tell the user both."""
 
 
+class ValkeyHostNotSet(RuntimeError):
+    """``VALKEY_HOST`` is not set, so the lab does not know which cache to use."""
+
+
 def valkey_client(*, tls: bool = True) -> ValkeyCluster:
     """Connect to Valkey with ``VALKEY_HOST`` and ``VALKEY_PORT`` through the cluster client.
 
@@ -67,11 +80,11 @@ def valkey_client(*, tls: bool = True) -> ValkeyCluster:
         tls: Connect over TLS.
 
     Raises:
-        RuntimeError: If ``VALKEY_HOST`` is not set.
+        ValkeyHostNotSet: If ``VALKEY_HOST`` is not set.
     """
     host = os.environ.get("VALKEY_HOST")
     if not host:
-        raise RuntimeError(
+        raise ValkeyHostNotSet(
             "VALKEY_HOST is not set. Set it to the cache endpoint from module 6, "
             "step 'Create the cache', for example: export VALKEY_HOST=<endpoint>."
         )
@@ -169,19 +182,46 @@ def ask_once(session_id: str, question: str) -> None:
     print(result)
 
 
+def command_line_failure(error: Exception) -> tuple[str, int] | None:
+    """Return the message and exit code for an error the participant can fix, else None.
+
+    A Valkey error behind a session error is reported as a Valkey failure, because a new session
+    would fail the same way.
+    """
+    if isinstance(error, ValkeyHostNotSet):
+        return str(error), EXIT_SETTINGS
+    cause = valkey_cause(error)
+    if cause is not None:
+        return valkey_problem(cause), EXIT_VALKEY
+    if isinstance(error, SessionException):
+        detail = str(error).rstrip(".")
+        return (
+            f"The saved conversation cannot be loaded: {detail}. Run the command with another "
+            "--session to start a new conversation.",
+            EXIT_SESSION,
+        )
+    return None
+
+
 def main() -> None:
-    """Run ``ask_once`` from the command line; a Valkey failure ends it with a plain message."""
+    """Run ``ask_once`` from the command line.
+
+    An error the participant can fix ends the command with a plain message on standard error and
+    its own exit code (see the module docstring); any other error keeps its traceback.
+    """
     parser = argparse.ArgumentParser(description="Ask the lab 5 travel agent one question.")
     parser.add_argument("question")
     parser.add_argument("--session", default="travel-demo", help="the conversation to continue")
     arguments = parser.parse_args()
     try:
         ask_once(arguments.session, arguments.question)
-    except (*VALKEY_ERRORS, EventLoopException) as error:
-        cause = valkey_cause(error)
-        if cause is None:
+    except (ValkeyHostNotSet, SessionException, *VALKEY_ERRORS, EventLoopException) as error:
+        failure = command_line_failure(error)
+        if failure is None:
             raise
-        raise SystemExit(valkey_problem(cause)) from error
+        message, code = failure
+        print(message, file=sys.stderr)
+        raise SystemExit(code) from error
 
 
 if __name__ == "__main__":
