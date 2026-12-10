@@ -26,24 +26,23 @@ Region for the stack, Amazon Bedrock model access and every lab.
 
 ## Deploy
 
-In the CloudFormation console, choose **Create stack**, then **With new resources (standard)**,
-and give this Amazon S3 URL:
+CloudFormation reads a template from a file you upload or from Amazon S3, not from a GitHub
+address. Clone this repository, or download `genai-pgvector-labs.yml` from this folder.
 
-```text
-https://raw.githubusercontent.com/aws-samples/aurora-postgresql-pgvector/main/cloudformation/genai-pgvector-labs.yml
-```
+In the CloudFormation console, choose **Create stack**, then **With new resources (standard)**.
+Under **Specify template**, choose **Upload a template file** and choose
+`cloudformation/genai-pgvector-labs.yml`. On the review page, select both acknowledgements. The
+stack creates IAM roles with custom names, and one nested template uses the CloudFormation
+language extensions transform.
 
-On the review page, select both acknowledgements. The stack creates IAM roles with custom names,
-and one nested template uses the CloudFormation language extensions transform.
-
-With the AWS CLI, set the Region first, then create the stack:
+With the AWS CLI, run these commands from the repository root. Set the Region first:
 
 ```bash
 export AWS_REGION=us-west-2   # or us-east-1
 aws cloudformation create-stack \
   --region "$AWS_REGION" \
   --stack-name genai-pgvector-workshop \
-  --template-url https://raw.githubusercontent.com/aws-samples/aurora-postgresql-pgvector/main/cloudformation/genai-pgvector-labs.yml \
+  --template-body file://cloudformation/genai-pgvector-labs.yml \
   --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --parameters \
     ParameterKey=ParticipantRoleArn,ParameterValue=arn:aws:iam::ACCOUNT_ID:role/YOUR_ROLE

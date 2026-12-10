@@ -68,3 +68,13 @@ def test_the_readme_names_both_regions():
 @pytest.mark.parametrize("gone", ["CreateIDC", "Q Business", "Blaize", "incident", "SageMaker"])
 def test_the_readme_drops_what_the_template_no_longer_deploys(gone):
     assert gone.lower() not in README.read_text(encoding="utf-8").lower()
+
+
+def test_the_readme_deploys_the_template_from_the_file():
+    """CloudFormation reads a template URL only from Amazon S3 or Systems Manager, not GitHub."""
+    text = README.read_text(encoding="utf-8")
+
+    assert "raw.githubusercontent.com" not in text
+    assert "--template-body file://cloudformation/genai-pgvector-labs.yml" in text
+    assert "**Upload a template file**" in text
+    assert TEMPLATE.stat().st_size <= 51_200
