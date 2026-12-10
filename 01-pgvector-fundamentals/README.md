@@ -1,100 +1,81 @@
-# Product Recommendations with pgvector
+# Lab 1: pgvector fundamentals
 
-This lab demonstrates two approaches for product similarity search and recommendations with Aurora PostgreSQL and pgvector.
+This lab is one notebook, `pgvector-fundamentals.ipynb`. It loads a 10,002-product Amazon
+catalog into Amazon Aurora PostgreSQL, embeds it with Amazon Titan Text Embeddings V2, and
+measures what pgvector does with it. Each section ends with a printed measurement.
 
-## Architecture
+The notebook creates the `products` table that the later labs and the `search_products` agent
+tool read.
 
-![Architecture Diagram](./static/architecture.png)
+## Sections
 
-## Notebooks
+| Section | What you build | Measurement printed at the end |
+|---------|----------------|--------------------------------|
+| 1 | Load `data/amazon.csv` and embed every product with Titan V2 (1024 dimensions, normalized) | Rows, seconds and embeddings per second |
+| 2 | `products` table with `embedding vector(1024)` and exact nearest-neighbor search | Exact search latency over 50 queries |
+| 3 | HNSW index (`m = 16`, `ef_construction = 64`) and `hnsw.ef_search` of 10, 40 and 100 | recall@10 and p50 and p95 latency for each setting |
+| 4 | Search filtered by top-level category, with and without `hnsw.iterative_scan = relaxed_order` | Rows returned out of 10 asked, per category |
+| 5 | `halfvec` expression index on `(embedding::halfvec(1024))` | Index sizes from `pg_relation_size` and recall against the `vector` index |
+| 6 | Generated `tsvector` column, GIN index and reciprocal rank fusion (k = 60) | Top-1 rate, top-10 rate and MRR on 40 exact-attribute queries |
 
-1. `opensource-similarity-search.ipynb`
-   - Deploys Hugging Face `sentence-transformers/all-MiniLM-L6-v2` on SageMaker.
-   - Generates 384-dimensional embeddings for the FEIDEGGER product image-description dataset.
-   - Stores vectors in Aurora PostgreSQL and searches with pgvector (IVFFlat + L2).
+The recall and latency numbers come from the run itself and shift a little between runs,
+because HNSW graph construction is not deterministic. If a run reaches a recall of 1.0 at every
+`ef_search`, the notebook says so.
 
-2. `bedrock-similarity-search.ipynb`
-   - Uses Amazon Bedrock Titan Embeddings V2 (`amazon.titan-embed-text-v2:0`).
-   - Generates 1024-dimensional product-description embeddings.
-   - Loads the Amazon product catalog from `data/amazon.csv`.
-   - Creates an HNSW index and runs semantic product discovery queries.
+## Run it in the workshop
 
-## Prerequisites
+1. Open the notebook in Code Editor and choose the kernel named `workshop`. The first cell
+   checks that the kernel runs the repository's `.venv` and tells you how to pick it if not.
+2. Run `source ~/.workshop/pg-env.sh` in a terminal before you start the kernel, so the notebook
+   sees `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Run the cells from the top. Embedding
+   the catalog is the longest step.
 
-### AWS Account Access
+The notebook installs nothing. The packages come from the locked environment.
 
-- An AWS account with SageMaker execution role for the open-source notebook.
-- Amazon Bedrock model access for the Bedrock notebook (see below).
+## Run it locally
 
-### Enable Bedrock Model Access
-
-Before running `bedrock-similarity-search.ipynb`, enable **Titan Text Embeddings V2** in the
-Amazon Bedrock console:
-
-1. Open the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/).
-2. In the left navigation pane, choose **Model access**.
-3. Find **Amazon Titan Text Embeddings V2** and choose **Manage model access**.
-4. Select the checkbox next to the model and choose **Save changes**.
-
-Model ID used by the notebook: `amazon.titan-embed-text-v2:0`
-Override with env var: `export BEDROCK_MODEL_ID=amazon.titan-embed-text-v2:0`
-
-### Create the Database Secret
-
-Both notebooks retrieve Aurora PostgreSQL credentials from AWS Secrets Manager using the secret
-name `apgpg-pgvector-secret`. The secret must contain the keys `username`, `password`, `host`,
-and `port`.
-
-Create it with the AWS CLI (replace placeholder values):
+You need Python 3.13, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
+pgvector 0.8 or later, and AWS credentials that can call `amazon.titan-embed-text-v2:0` in your
+Region.
 
 ```bash
-aws secretsmanager create-secret \
-  --name apgpg-pgvector-secret \
-  --description "Aurora PostgreSQL credentials for pgvector workshop" \
-  --secret-string '{
-    "username": "postgres",
-    "password": "YOUR_PASSWORD",
-    "host": "YOUR_CLUSTER_ENDPOINT",
-    "port": "5432"
-  }' \
-  --region "${AWS_REGION:-us-west-2}"
-```
-
-### Aurora PostgreSQL with pgvector
-
-You need an Aurora PostgreSQL cluster with the pgvector extension enabled:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
-## Setup
-
-Install the notebook dependencies:
-
-```bash
-# From the repository root, install the locked environment:
+# From the repository root
 uv sync --locked
-source .venv/bin/activate
+export AWS_REGION=us-west-2
+export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
 ```
 
-## Why Two Different Indexes?
+Open the notebook and choose the interpreter at `.venv/bin/python` as the kernel. Set
+`PGSSLMODE=disable` only for a local database without TLS; the default is `require`.
 
-The two notebooks intentionally demonstrate different pgvector index strategies to highlight the
-trade-offs:
+Titan V2 is enabled by default in Amazon Bedrock. If a call fails with an access error, confirm
+that your credentials allow `bedrock:InvokeModel` on that model in your Region.
 
-| Notebook | Index Type | Distance Metric | Use Case |
-|----------|-----------|-----------------|----------|
-| `bedrock-similarity-search.ipynb` | HNSW | Cosine (`<=>`) | General-purpose semantic text search; normalized embeddings from Titan V2 make cosine the natural metric. HNSW gives high recall with low query latency and does not require a training step. |
-| `opensource-similarity-search.ipynb` | IVFFlat | L2 (`<->`) | Demonstrates the classic pgvector workflow; MiniLM embeddings are not normalized by default, so Euclidean distance is a reasonable choice. IVFFlat is simpler to reason about but requires the `lists` parameter to be tuned to the dataset size. |
+## The `search_products` tool
 
-For new workloads, prefer HNSW + cosine when using normalized embeddings (such as those from
-Bedrock Titan or Cohere). Use IVFFlat when memory is constrained or when migrating from an
-existing cosine-or-L2 workflow.
+`workshop_common/tools/products.py` exposes the section 6 query as a Strands `@tool`:
 
-## Notes
+```python
+search_products(query: str, max_results: int = 5, category: str | None = None) -> dict
+```
 
-- Embeddings: `amazon.titan-embed-text-v2:0` produces 1024-dimensional vectors. All vector
-  columns in the Bedrock notebook use `vector(1024)`.
-- The open-source notebook uses MiniLM 384-dimensional embeddings (`vector(384)`).
-- Keep the table schema aligned with the notebook you run.
+- It embeds the query, ranks the catalog by cosine distance and by full-text rank, and fuses the
+  two rankings with reciprocal rank fusion (k = 60). Exact words such as a model number and
+  descriptions by meaning both work.
+- `max_results` is clamped to 1 through 20.
+- With `category` set, it runs `SET LOCAL hnsw.iterative_scan = relaxed_order` in the same
+  transaction, so a narrow category still returns the number of rows you asked for.
+- It returns `{"query", "category", "count", "results"}`. If the query is blank or the
+  `products` table does not exist, it returns `{"error", "fix"}` and the fix names this module.
+
+The tests in `tests/test_products.py` run it against a real PostgreSQL with pgvector. Set
+`PGHOST` (and `PGSSLMODE=disable` for a local database without TLS) to run them.
+
+## Dataset
+
+`data/amazon.csv` is a sample of the
+[Amazon Product Dataset 2020](https://www.kaggle.com/datasets/promptcloud/amazon-product-dataset-2020)
+with 10,002 products. The notebook uses the name, category path, selling price, description,
+specification, image and product URL. The top-level category is the first part of the
+` | `-separated category path; 830 products have no category and are stored as
+`Uncategorized`.

@@ -1,0 +1,151 @@
+"""Tests for the search_products tool against a real PostgreSQL with pgvector."""
+
+import json
+
+import numpy as np
+import pytest
+
+from workshop_common.tools import products
+from workshop_common.tools.products import search_products
+
+DIMENSIONS = 1024
+SCHEMA = "products_test"
+NEAR_ROWS = 300
+FAR_ROWS = 8
+KEYWORD = "zorblax"
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    return (vector / np.linalg.norm(vector)).astype(np.float32)
+
+
+def _query_vector() -> np.ndarray:
+    vector = np.zeros(DIMENSIONS, dtype=np.float32)
+    vector[0] = 1.0
+    return vector
+
+
+def _fixture_rows() -> list[tuple]:
+    """Rows as (id, name, category, description, vector).
+
+    The 300 Toys rows sit closer to the query than the 8 Pet Supplies rows, so a filtered
+    search for pets finds nothing among the first ``ef_search`` HNSW candidates.
+    """
+    rng = np.random.default_rng(22)
+    query = _query_vector()
+    rows = [("semantic", "Trail runner", "Toys & Games", "comfortable running shoes", query)]
+    keyword_vector = _unit(query + 0.01 * rng.standard_normal(DIMENSIONS))
+    rows.append(("keyword", "Gadget", "Toys & Games", f"the {KEYWORD} adapter", keyword_vector))
+    for i in range(NEAR_ROWS):
+        vector = _unit(query + 0.05 * rng.standard_normal(DIMENSIONS))
+        rows.append((f"near-{i}", f"Toy {i}", "Toys & Games", f"plastic toy number {i}", vector))
+    for i in range(FAR_ROWS):
+        vector = _unit(0.3 * query + rng.standard_normal(DIMENSIONS))
+        rows.append((f"far-{i}", f"Bowl {i}", "Pet Supplies", f"steel pet bowl {i}", vector))
+    return rows
+
+
+@pytest.fixture
+def catalog(conn, monkeypatch):
+    """Create a products table in its own schema and point the tool's connection at it.
+
+    Sequential scans are disabled so the planner uses the HNSW index, as it does on the full
+    catalog; on 310 rows it would otherwise scan exactly and hide the filtering problem.
+    """
+    conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
+    conn.execute(f"CREATE SCHEMA {SCHEMA}")
+    conn.execute(f"SET search_path = {SCHEMA}, public")
+    conn.execute(
+        """
+        CREATE TABLE products (
+            id text PRIMARY KEY, product_name text NOT NULL, category text NOT NULL,
+            price numeric(10, 2), description text, image_url text,
+            embedding vector(1024) NOT NULL,
+            search_vector tsvector GENERATED ALWAYS AS (
+                to_tsvector('english', coalesce(product_name, '') || ' '
+                            || coalesce(description, ''))) STORED)
+        """
+    )
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO products (id, product_name, category, description, embedding) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            _fixture_rows(),
+        )
+    conn.execute(
+        "CREATE INDEX ON products USING hnsw (embedding vector_cosine_ops) "
+        "WITH (m = 16, ef_construction = 64)"
+    )
+    conn.execute("CREATE INDEX ON products USING gin (search_vector)")
+    conn.execute("ANALYZE products")
+    conn.execute("SET enable_seqscan = off")
+    monkeypatch.setenv("PGOPTIONS", f"-c search_path={SCHEMA},public -c enable_seqscan=off")
+    monkeypatch.setattr(products, "embed", lambda text: _query_vector().tolist())
+    yield conn
+    conn.execute("RESET search_path")
+    conn.execute("RESET enable_seqscan")
+    conn.execute(f"DROP SCHEMA {SCHEMA} CASCADE")
+
+
+def test_exact_keyword_match_outranks_a_closer_vector_match(catalog):
+    result = search_products(KEYWORD, max_results=3)
+
+    ids = [row["id"] for row in result["results"]]
+    assert ids[0] == "keyword"
+    assert ids[1] == "semantic"
+
+
+def test_strict_filter_returns_fewer_rows_than_the_fixture_holds(catalog):
+    catalog.execute("SET hnsw.iterative_scan = off")
+    strict = catalog.execute(
+        "SELECT id FROM products WHERE category = 'Pet Supplies' "
+        "ORDER BY embedding <=> %s LIMIT 5",
+        (_query_vector(),),
+    ).fetchall()
+
+    assert len(strict) < 5
+
+
+def test_category_filter_returns_the_requested_count_beyond_the_first_candidates(catalog):
+    result = search_products(KEYWORD, max_results=5, category="Pet Supplies")
+
+    assert result["count"] == 5
+    assert {row["category"] for row in result["results"]} == {"Pet Supplies"}
+
+
+def test_results_are_json_serializable_and_carry_the_documented_fields(catalog):
+    result = search_products(KEYWORD, max_results=1)
+
+    json.dumps(result)
+    assert set(result["results"][0]) == {
+        "id", "product_name", "category", "price", "description", "image_url", "score"}
+
+
+@pytest.mark.parametrize(("requested", "expected"), [(0, 1), (-5, 1), (1000, 20), (7, 7)])
+def test_max_results_is_clamped_between_1_and_20(catalog, requested, expected):
+    result = search_products("toy", max_results=requested)
+
+    assert result["count"] == expected
+
+
+def test_missing_products_table_returns_the_error_dict(conn, monkeypatch):
+    conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
+    conn.execute(f"CREATE SCHEMA {SCHEMA}")
+    if conn.execute("SELECT to_regclass('public.products')").fetchone()[0]:
+        pytest.skip("public.products exists and would be found; drop it to run this test")
+    monkeypatch.setenv("PGOPTIONS", f"-c search_path={SCHEMA},public")
+    monkeypatch.setattr(products, "embed", lambda text: _query_vector().tolist())
+    try:
+        result = search_products("anything")
+    finally:
+        conn.execute(f"DROP SCHEMA {SCHEMA} CASCADE")
+
+    assert "products table" in result["error"]
+    assert "module 2" in result["fix"]
+
+
+def test_blank_query_returns_the_error_dict(catalog):
+    result = search_products("   ")
+
+    assert "query" in result["error"]
+    assert result["fix"]
