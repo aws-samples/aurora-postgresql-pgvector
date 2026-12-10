@@ -95,6 +95,21 @@ Run every command from the repository root, in a terminal where you have run
 
    The sidebar shows the session ID. "New conversation" starts a new session.
 
+## If Valkey stops answering
+
+The agent saves every message to Valkey as it is added, so it cannot answer while Valkey is
+unreachable:
+
+- In the app, the cache check shows `error: <error>; asked the agent instead`, and then the
+  answer fails with `the agent could not save this turn to its memory in Valkey at <endpoint>`.
+  The question is taken out of the chat. When Valkey answers again, ask it again: the same
+  session continues and the app does not need a restart.
+- `agent.py` stops with `Could not reach Valkey at <endpoint>: <error>` and what to check. Run
+  it again with the same `--session` when Valkey answers.
+
+A connection that Valkey closes, for example with `CLIENT KILL`, is opened again at the next
+command without an error.
+
 ## How the semantic cache works
 
 `SemanticCache(client, threshold=0.90, ttl_seconds=3600)` creates this index when it is missing:
@@ -180,7 +195,9 @@ uv run pytest tests/test_valkey_memory.py tests/test_travel_tool.py tests/test_v
 ```
 
 These run without Valkey: the memory tests use `fakeredis`, and the travel tests need
-PostgreSQL (`PGHOST`). `tests/test_valkey_cache.py` and a few memory tests also run against a
-real Valkey with the search module in cluster mode, through `ValkeyCluster`, when `VALKEY_HOST`
-is set; they skip without it. CI starts the container pinned in `workshop_common/pins.py` as a
-single-node cluster (see `.github/workflows/ci.yml`).
+PostgreSQL (`PGHOST`). `tests/test_valkey_cache.py`, a few memory tests and the app tests named
+"on a real cluster" also run against a real Valkey with the search module in cluster mode,
+through `ValkeyCluster`, when `VALKEY_HOST` is set; they skip without it. The app tests pause
+the server with `CLIENT PAUSE` to check that the next question works once it answers again.
+CI starts the container pinned in `workshop_common/pins.py` as a single-node cluster (see
+`.github/workflows/ci.yml`).
