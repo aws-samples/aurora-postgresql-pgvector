@@ -166,7 +166,7 @@ class ValkeySessionRepository(SessionRepository):
             if raw is None:
                 raise SessionException(
                     f"Message {int(number)} of agent {agent_id} in session {session_id} is "
-                    "missing (expired or deleted); start a new conversation"
+                    "missing (expired or deleted)"
                 )
             messages.append(SessionMessage.from_dict(json.loads(raw)))
         return messages

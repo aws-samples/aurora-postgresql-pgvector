@@ -11,8 +11,9 @@ When Valkey does not answer, the command stops with a message that names the end
 conversation stays in Valkey, so a later run with the same session ID continues it.
 
 Exit codes: 0 when the agent answered; 2 when the command or its settings are wrong (argparse's
-usage error, or VALKEY_HOST not set); 3 when Valkey cannot be reached or returns an error; 4 when
-the saved conversation cannot be loaded; 1 for any other error, with Python's traceback.
+usage error, VALKEY_HOST not set, or VALKEY_PORT not a port number); 3 when Valkey cannot be
+reached or returns an error; 4 when the saved conversation cannot be loaded; 1 for any other
+error, with Python's traceback.
 """
 
 import argparse
@@ -48,8 +49,9 @@ EXIT_SETTINGS = 2
 EXIT_VALKEY = 3
 EXIT_SESSION = 4
 NETWORK_HINT = (
-    "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
-    "the cache has no public endpoint and requires TLS."
+    "Check VALKEY_HOST and VALKEY_PORT, run the lab from a host inside the cache's VPC (the cache "
+    "has no public endpoint and requires TLS), and check that the cache's security group allows "
+    "TCP 6379 and 6380 from that host."
 )
 
 SYSTEM_PROMPT = """You are the AZFlights travel assistant. You answer questions about
@@ -65,8 +67,27 @@ destinations, food, history, transportation and travel tips.
 - When a tool returns an `error` and a `fix`, tell the user both."""
 
 
-class ValkeyHostNotSet(RuntimeError):
-    """``VALKEY_HOST`` is not set, so the lab does not know which cache to use."""
+class ValkeySettingError(RuntimeError):
+    """``VALKEY_HOST`` is not set or ``VALKEY_PORT`` is not a port number."""
+
+
+def valkey_port() -> int:
+    """Return ``VALKEY_PORT`` as a port number, or ``DEFAULT_PORT`` when it is not set.
+
+    Raises:
+        ValkeySettingError: If ``VALKEY_PORT`` is not a number from 1 to 65535.
+    """
+    text = os.environ.get("VALKEY_PORT", str(DEFAULT_PORT))
+    try:
+        port = int(text)
+    except ValueError:
+        port = None
+    if port is None or not 1 <= port <= 65535:
+        raise ValkeySettingError(
+            f"VALKEY_PORT is '{text}', which is not a port number. Set it to the cache's port: "
+            f"export VALKEY_PORT={DEFAULT_PORT}."
+        )
+    return port
 
 
 def valkey_client(*, tls: bool = True) -> ValkeyCluster:
@@ -80,17 +101,17 @@ def valkey_client(*, tls: bool = True) -> ValkeyCluster:
         tls: Connect over TLS.
 
     Raises:
-        ValkeyHostNotSet: If ``VALKEY_HOST`` is not set.
+        ValkeySettingError: If ``VALKEY_HOST`` is not set or ``VALKEY_PORT`` is not a port number.
     """
     host = os.environ.get("VALKEY_HOST")
     if not host:
-        raise ValkeyHostNotSet(
+        raise ValkeySettingError(
             "VALKEY_HOST is not set. Set it to the cache endpoint from module 6, "
             "step 'Create the cache', for example: export VALKEY_HOST=<endpoint>."
         )
     return ValkeyCluster(
         host=host,
-        port=int(os.environ.get("VALKEY_PORT", DEFAULT_PORT)),
+        port=valkey_port(),
         ssl=tls,
         socket_connect_timeout=CONNECT_TIMEOUT_SECONDS,
         socket_timeout=READ_TIMEOUT_SECONDS,
@@ -188,7 +209,7 @@ def command_line_failure(error: Exception) -> tuple[str, int] | None:
     A Valkey error behind a session error is reported as a Valkey failure, because a new session
     would fail the same way.
     """
-    if isinstance(error, ValkeyHostNotSet):
+    if isinstance(error, ValkeySettingError):
         return str(error), EXIT_SETTINGS
     cause = valkey_cause(error)
     if cause is not None:
@@ -215,7 +236,7 @@ def main() -> None:
     arguments = parser.parse_args()
     try:
         ask_once(arguments.session, arguments.question)
-    except (ValkeyHostNotSet, SessionException, *VALKEY_ERRORS, EventLoopException) as error:
+    except (ValkeySettingError, SessionException, *VALKEY_ERRORS, EventLoopException) as error:
         failure = command_line_failure(error)
         if failure is None:
             raise

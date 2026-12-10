@@ -202,9 +202,14 @@ def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
     assert "not stored" in outcome.calls[-1]["outcome"]
 
 
-HINT = (
-    "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
-    "the cache has no public endpoint and requires TLS"
+SETTINGS_HINT = (
+    "Check VALKEY_HOST and VALKEY_PORT, run the lab from a host inside the cache's VPC (the "
+    "cache has no public endpoint and requires TLS), and check that the cache's security group "
+    "allows TCP 6379 and 6380 from that host"
+)
+LOST_HINT = (
+    "Check that the cache is available and that its security group allows TCP 6379 and 6380 "
+    "from this host"
 )
 REFUSED = "Error 111 connecting to cache.example:6379. Connection refused."
 LOST_NODE = "Valkey Cluster cannot be connected. Please provide at least one reachable node: None"
@@ -283,7 +288,7 @@ def test_a_memory_failure_during_a_turn_names_the_lost_connection_and_what_to_ch
     assert shown == (
         "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
         "(Error 111 connecting to cache.example:6379. Connection refused), so the agent could "
-        f"not save this turn to its memory. {HINT}. Ask the question again in a moment."
+        f"not save this turn to its memory. {LOST_HINT}. Ask the question again in a moment."
     )
     [logged] = caplog.records
     assert logged.levelname == "WARNING" and logged.exc_info[1] is error
@@ -302,7 +307,7 @@ def test_a_memory_failure_never_shows_the_lost_node_wording(lab, endpoint, error
 
     assert shown.startswith(
         "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
-        f"({reason}), so the agent could not save this turn to its memory. Check VALKEY_HOST"
+        f"({reason}), so the agent could not save this turn to its memory. {LOST_HINT}."
     )
     assert "reachable node" not in shown and "None" not in shown
 
@@ -325,6 +330,33 @@ def test_a_missing_valkey_host_is_shown_with_its_fix_and_builds_no_agent(lab, mo
     message = lab.app.st.error.call_args.args[0]
     assert "VALKEY_HOST is not set" in message
     assert "agent" not in lab.app.st.session_state
+
+
+@pytest.mark.parametrize("port", ["abc", "70000"])
+def test_an_invalid_valkey_port_is_shown_with_its_fix_and_builds_no_agent(lab, monkeypatch, port):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setenv("VALKEY_PORT", port)
+
+    assert lab.app.current_agent() is None
+
+    assert lab.app.st.error.call_args.args[0] == (
+        f"VALKEY_PORT is '{port}', which is not a port number. Set it to the cache's port: "
+        "export VALKEY_PORT=6379."
+    )
+    assert "agent" not in lab.app.st.session_state
+
+
+def test_a_runtime_error_that_is_not_a_setting_is_raised_at_startup(lab, monkeypatch):
+    def refuse(session_id, client):
+        raise RuntimeError("not a setting")
+
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setattr(lab.app, "valkey_client", lambda: object())
+    monkeypatch.setattr(lab.app, "SemanticCache", lambda client: "cache")
+    monkeypatch.setattr(lab.app, "build_agent", refuse)
+
+    with pytest.raises(RuntimeError, match="not a setting"):
+        lab.app.current_agent()
 
 
 def fail_startup(lab, monkeypatch, error, *, where="SemanticCache"):
@@ -383,7 +415,9 @@ def no_node_reached():
 def test_an_unreachable_valkey_is_shown_with_the_endpoint_and_a_hint(lab, monkeypatch, error):
     message = fail_startup(lab, monkeypatch, error)
 
-    assert message == f"Could not reach Valkey at cache.example:6379: {SHOWN_REASON}. {HINT}."
+    assert message == (
+        f"Could not reach Valkey at cache.example:6379: {SHOWN_REASON}. {SETTINGS_HINT}."
+    )
 
 
 def test_a_session_error_is_shown_with_the_fix_not_a_traceback(lab, monkeypatch):
@@ -515,7 +549,7 @@ def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
 
     assert failed == (
         "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
-        f"({client.REASON}), so the agent could not save this turn to its memory. {HINT}. "
+        f"({client.REASON}), so the agent could not save this turn to its memory. {LOST_HINT}. "
         "Ask the question again in a moment."
     )
     assert last is first
@@ -627,7 +661,7 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     assert failed == (
         f"The answer failed: the app lost its connection to {at} "
         f"({flaky_cluster_client.REASON}), so the agent could not save this turn to its "
-        f"memory. {HINT}. Ask the question again in a moment."
+        f"memory. {LOST_HINT}. Ask the question again in a moment."
     )
     assert last is first
     assert [turn["content"] for turn in transcript] == EXPECTED_TURNS

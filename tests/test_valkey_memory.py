@@ -507,6 +507,7 @@ def test_while_valkey_is_down_the_command_stops_with_the_endpoint_and_the_next_r
     reason = flaky_valkey.REASON
     assert printed.err.startswith(f"Could not reach Valkey at cache.example:6379: {reason}. ")
     assert "reachable node" not in printed.err and "VALKEY_HOST" in printed.err
+    assert "allows TCP 6379 and 6380 from that host" in printed.err
     assert "Traceback" not in printed.err
     assert "session trip: 2 earlier messages restored" in printed.out
     assert printed.out.rstrip().endswith("By ferry.")
@@ -565,6 +566,23 @@ def test_a_missing_valkey_host_stops_the_command_with_its_fix_and_code_2(
     )
 
 
+@pytest.mark.parametrize("port", ["abc", "70000", ""])
+def test_an_invalid_valkey_port_stops_the_command_with_its_fix_and_code_2(
+    lab_agent, monkeypatch, capsys, port
+):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setenv("VALKEY_PORT", port)
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    assert stopped.value.code == 2
+    assert capsys.readouterr().err == (
+        f"VALKEY_PORT is '{port}', which is not a port number. Set it to the cache's port: "
+        "export VALKEY_PORT=6379.\n"
+    )
+
+
 def test_a_missing_question_is_a_usage_error_with_code_2(lab_agent, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["agent.py", "--session", "trip"])
 
@@ -588,8 +606,8 @@ def test_a_saved_conversation_that_cannot_be_loaded_stops_the_command_with_code_
     assert stopped.value.code == 4
     assert capsys.readouterr().err == (
         "The saved conversation cannot be loaded: Message 1 of agent travel-agent in session "
-        "trip is missing (expired or deleted); start a new conversation. Run the command with "
-        "another --session to start a new conversation.\n"
+        "trip is missing (expired or deleted). Run the command with another --session to start "
+        "a new conversation.\n"
     )
 
 

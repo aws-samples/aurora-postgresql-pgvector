@@ -40,10 +40,13 @@ aws elasticache create-serverless-cache \
 
 The security group must allow inbound TCP 6379 and 6380 from the host that runs the lab, the
 workshop's Code Editor instance. The cache serves reads and writes on 6379 and eventually
-consistent reads on 6380 under the same hostname, and
+consistent reads on 6380, both
+[under the same hostname](https://repost.aws/knowledge-center/elasticache-connection-test), and
 [AWS asks for both ports](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/set-up.html)
-because many clients connect to both even when they do not read from replicas. The cache has no
-public endpoint, so run the lab from a host inside its VPC.
+because many clients connect to both even when they do not read from replicas. The lab connects
+to 6379, but an error can name port 6380: the cache also advertises 6380, and the client can try
+it when it reconnects. The cache has no public endpoint, so run the lab from a host inside its
+VPC.
 
 When the status is `available`, print the engine version and the endpoint:
 
@@ -86,7 +89,7 @@ Run every command from the repository root, in a terminal where you have run
    the fix instead of a traceback:
 
    - 2: the command or its settings are wrong, for example no question (argparse's usage
-     error) or `VALKEY_HOST` not set.
+     error), `VALKEY_HOST` not set, or `VALKEY_PORT` not a port number.
    - 3: Valkey cannot be reached or returned an error.
    - 4: the saved conversation for `--session` cannot be loaded, for example because a message
      expired. Run it with another `--session`.
@@ -122,8 +125,8 @@ unreachable:
 - `agent.py` stops with `Could not reach Valkey at <endpoint>: <reason>` and what to check, and
   exits with 3. Run it again with the same `--session` when Valkey answers. If Valkey stopped
   after your question was saved but before the answer was, that run restores the question
-  without an answer, so the conversation has two of your questions in a row; the agent still
-  answers the new one.
+  without an answer, so the conversation has two of your questions in a row. In our test the
+  model still answered the new one. A new `--session` starts a conversation without it.
 
 A connection that Valkey closes, for example with `CLIENT KILL`, is opened again at the next
 command without an error.

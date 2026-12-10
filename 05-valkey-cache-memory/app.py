@@ -24,8 +24,8 @@ from strands.types.exceptions import EventLoopException, SessionException
 from valkey.exceptions import ResponseError
 
 from agent import (
-    NETWORK_HINT,
     VALKEY_ERRORS,
+    ValkeySettingError,
     build_agent,
     endpoint,
     valkey_cause,
@@ -38,6 +38,11 @@ from workshop_common import streamlit_chat
 from workshop_common.pins import VALKEY_MAJOR_VERSION
 
 CACHE_CALL = "semantic_cache"
+# The settings worked until the connection was lost, so the hint names what can change mid-turn.
+LOST_CONNECTION_HINT = (
+    "Check that the cache is available and that its security group allows TCP 6379 and 6380 "
+    "from this host."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +86,7 @@ def current_agent():
         client = valkey_client()
         st.session_state["cache"] = SemanticCache(client)
         agent = build_agent(session_id, client=client)
-    except RuntimeError as error:
+    except ValkeySettingError as error:
         st.error(str(error))
         return None
     except (*VALKEY_ERRORS, SessionException, BotoCoreError, ClientError) as e:
@@ -170,7 +175,7 @@ def memory_problem(error: Exception) -> str:
         return f"Valkey at {endpoint()} returned an error ({valkey_reason(error)}), {unsaved}"
     return (
         f"the app lost its connection to Valkey at {endpoint()} ({valkey_reason(error)}), "
-        f"{unsaved}. {NETWORK_HINT.rstrip('.')}"
+        f"{unsaved}. {LOST_CONNECTION_HINT.rstrip('.')}"
     )
 
 
