@@ -205,7 +205,7 @@ def test_local_orders_start_at_the_cutoff_and_local_plus_lake_equal_the_totals(s
     with connect() as db:
         low = db.execute("SELECT min(ordered_at) FROM shop.orders").fetchone()[0]
         products = db.execute(
-            "SELECT id, price FROM products WHERE price IS NOT NULL ORDER BY id"
+            "SELECT id, price, category FROM products WHERE price IS NOT NULL ORDER BY id"
         ).fetchall()
     rng = random.Random(seed.SEED)
     orders, items = seed.generate_orders(rng, seed.generate_customers(rng), products)

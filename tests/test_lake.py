@@ -35,7 +35,8 @@ def generated():
         spec.loader.exec_module(seed)
     finally:
         sys.path.remove(str(LAB_DIR))
-    products = [(f"P{n:03d}", Decimal(f"{10 + n}.99")) for n in range(1, 25)]
+    categories = ("Electronics", "Home & Kitchen", "Toys & Games", "Books")
+    products = [(f"P{n:03d}", Decimal(f"{10 + n}.99"), categories[n % 4]) for n in range(1, 25)]
 
     def build():
         rng = random.Random(seed.SEED)

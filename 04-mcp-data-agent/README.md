@@ -5,9 +5,22 @@ This lab gives a Strands agent a way to ask your database analytics questions th
 AWS Labs. The agent writes SQL, the server runs it through the Amazon RDS Data API as a database
 role that can only read, and the agent explains the result and shows the SQL it ran.
 
-The data is synthetic. `seed_orders.py` generates about 2,000 customers and 20,000 orders for
+The data is synthetic. `seed_orders.py` generates 2,000 customers and 20,000 orders for
 2025-01-01 through 2026-11-30, priced from the `products` table you loaded in lab 1. The
 customers have no names or emails.
+
+The data tells a story you can ask about. Comparing January to November 2026 with the same
+months of 2025, revenue grows by roughly 15% overall (revenue is `quantity * unit_price` over
+delivered and shipped orders). The customer segments diverge: `small_business` grows the most,
+`consumer` grows moderately and `enterprise` shrinks, although enterprise customers buy in bulk
+and so bring a bigger share of revenue than of orders. The product categories diverge too:
+`Electronics` and `Video Games` climb fastest, `Toys & Games` grows slowly and `Grocery &
+Gourmet Food` declines. Sales are seasonal in both years: January and February are slow, July
+has a bump, November is the busiest month, and Black Friday through Cyber Monday are the four
+busiest days of the year. A few customers place a large share of the orders (the top 10% place
+about 40%), some customers churn, and about 55% signed up before 2025. Orders are `shipped` only
+in the last 14 days of the window; older orders are `delivered`, `cancelled` or `returned`, so
+the 2025 history in the data lake has no `shipped` orders.
 
 The orders live in two places. Orders from 2026-01-01 are live tables in Aurora. Orders before
 that date, the 2025 history, are Parquet files in Amazon S3 (a data lake), and Aurora reads them

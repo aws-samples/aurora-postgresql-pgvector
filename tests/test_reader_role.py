@@ -250,7 +250,7 @@ def test_the_reader_reads_the_history_view_but_not_the_lake_table(reader):
         "WHERE ordered_at < '2026-01-01' GROUP BY status"
     ).fetchall()
 
-    assert {row[0] for row in rows} == {"delivered", "shipped", "cancelled", "returned"}
+    assert {row[0] for row in rows} == {"delivered", "cancelled", "returned"}
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
         reader.execute("SELECT * FROM lake.order_lines LIMIT 1")
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
