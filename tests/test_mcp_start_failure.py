@@ -84,7 +84,8 @@ def test_the_cli_exits_1_with_one_message_and_no_traceback_when_the_server_will_
     tmp_path, monkeypatch
 ):
     runner = tmp_path / "run_agent.py"
-    runner.write_text((RUN_THE_CLI % CONNECTION).replace("sys.argv_path", repr(str(LAB_DIR / "agent.py"))))
+    script = (RUN_THE_CLI % CONNECTION).replace("sys.argv_path", repr(str(LAB_DIR / "agent.py")))
+    runner.write_text(script)
     monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
     monkeypatch.setenv("MCP_READER_SECRET_ARN", REJECTED_SECRET)
     monkeypatch.setenv("PYTHONPATH", f"{ROOT}:{LAB_DIR}")
