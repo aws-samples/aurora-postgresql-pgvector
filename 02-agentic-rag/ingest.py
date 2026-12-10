@@ -17,6 +17,7 @@ import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector
 from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError, PyPdfError
 
 from workshop_common.bedrock import embed
 from workshop_common.chunking import chunk_text
@@ -29,6 +30,11 @@ CHUNK_OVERLAP = 150
 
 # pypdf repairs minor cross-reference damage on its own and logs each repair as a warning.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
+
+
+class UnreadableDocumentError(ValueError):
+    """A file cannot be ingested; the message names the file and the likely cause."""
+
 
 SCHEMA_SQL = (
     "CREATE EXTENSION IF NOT EXISTS vector",
@@ -66,14 +72,29 @@ def ensure_schema(conn: psycopg.Connection) -> None:
     register_vector(conn)
 
 
-def read_pdf(source: str | Path | IO[bytes]) -> str:
+def read_pdf(source: str | Path | IO[bytes], name: str | None = None) -> str:
     """Return the text of every page of a PDF, pages separated by a blank line.
 
     Args:
         source: A file path or a binary file object.
+        name: The file name to use in error messages; defaults to the file name of a path.
+
+    Raises:
+        UnreadableDocumentError: If the PDF is encrypted, corrupt or not a PDF.
     """
-    reader = PdfReader(source)
-    return "\n\n".join(page.extract_text() or "" for page in reader.pages)
+    if name is None:
+        name = Path(source).name
+    try:
+        reader = PdfReader(source)
+        return "\n\n".join(page.extract_text() or "" for page in reader.pages)
+    except FileNotDecryptedError as error:
+        raise UnreadableDocumentError(
+            f"{name}: the PDF is encrypted. Remove the password and ingest it again."
+        ) from error
+    except PyPdfError as error:
+        raise UnreadableDocumentError(
+            f"{name}: not a readable PDF. The file is corrupt or is not a PDF ({error})."
+        ) from error
 
 
 def ingest_document(conn: psycopg.Connection, name: str, text: str) -> int:
@@ -91,12 +112,13 @@ def ingest_document(conn: psycopg.Connection, name: str, text: str) -> int:
         The number of chunks stored.
 
     Raises:
-        ValueError: If ``text`` produces no chunks (for example a scanned PDF).
+        UnreadableDocumentError: If ``text`` produces no chunks (for example a scanned PDF).
     """
     chunks = chunk_text(text, size=CHUNK_SIZE, overlap=CHUNK_OVERLAP)
     if not chunks:
-        raise ValueError(
-            f"{name} has no extractable text. Scanned PDFs need OCR before they can be ingested."
+        raise UnreadableDocumentError(
+            f"{name}: no extractable text. A scanned image without text needs OCR before it can "
+            "be ingested."
         )
     rows = [
         (name, number, chunk, np.asarray(embed(chunk), dtype=np.float32))
@@ -125,14 +147,34 @@ def ingest_pdf(
 
     Returns:
         The number of chunks stored.
+
+    Raises:
+        UnreadableDocumentError: If the PDF is encrypted, corrupt, not a PDF or has no text.
     """
     if name is None:
         name = Path(source).name
-    return ingest_document(conn, name, read_pdf(source))
+    return ingest_document(conn, name, read_pdf(source, name))
+
+
+def ingest_all(conn: psycopg.Connection, paths: list[Path]) -> int:
+    """Ingest each path, report unreadable files on stderr and return how many failed."""
+    failed = 0
+    for path in paths:
+        try:
+            print(f"{path.name}: {ingest_pdf(conn, path)} chunks stored", flush=True)
+        except UnreadableDocumentError as error:
+            print(error, file=sys.stderr)
+            failed += 1
+    return failed
 
 
 def main(arguments: list[str]) -> int:
-    """Ingest the PDFs named in ``arguments``, or the sample FAQs when there are none."""
+    """Ingest the PDFs named in ``arguments``, or the sample FAQs when there are none.
+
+    Returns:
+        0 when every file was ingested, 1 when a file is missing, the database settings are
+        missing or unreachable, or any file could not be read.
+    """
     paths = [Path(argument) for argument in arguments] or default_documents()
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
@@ -141,10 +183,15 @@ def main(arguments: list[str]) -> int:
     try:
         with connect() as conn:
             ensure_schema(conn)
-            for path in paths:
-                print(f"{path.name}: {ingest_pdf(conn, path)} chunks stored", flush=True)
-    except (RuntimeError, psycopg.OperationalError) as error:
+            failed = ingest_all(conn, paths)
+    except psycopg.OperationalError as error:
         print(f"Could not reach the database: {error}", file=sys.stderr)
+        return 1
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        return 1
+    if failed:
+        print(f"{failed} of {len(paths)} files were not ingested.", file=sys.stderr)
         return 1
     return 0
 

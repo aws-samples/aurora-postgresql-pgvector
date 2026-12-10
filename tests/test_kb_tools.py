@@ -88,6 +88,29 @@ def test_source_uri_follows_the_location_type(agent_runtime, location, expected)
     assert retrieve_from_knowledge_base("q")["results"][0]["source_uri"] == expected
 
 
+def test_hits_without_text_are_skipped_and_counted(agent_runtime):
+    image = {"content": {"type": "IMAGE", "byteContent": "AAAA"}, "location": S3, "score": 0.9}
+    agent_runtime.add_response(
+        "retrieve", {"retrievalResults": [image, _hit("kept", S3, 0.5)]}, _request("q", 5)
+    )
+    result = retrieve_from_knowledge_base("q")
+
+    assert [item["content"] for item in result["results"]] == ["kept"]
+    assert result["skipped_non_text"] == 1
+
+
+def test_agent_runtime_client_uses_the_workshop_region(monkeypatch):
+    monkeypatch.setattr(kb, "REGION", "eu-west-1")
+    monkeypatch.setenv("AWS_REGION", "ap-south-1")
+    kb.agent_runtime_client.cache_clear()
+    try:
+        client = kb.agent_runtime_client()
+    finally:
+        kb.agent_runtime_client.cache_clear()
+
+    assert client.meta.region_name == "eu-west-1"
+
+
 def test_missing_kb_id_returns_the_error_dict_without_calling_bedrock(monkeypatch):
     monkeypatch.delenv("KB_ID", raising=False)
 
@@ -152,3 +175,9 @@ def test_result_helpers_read_tool_blocks_and_describe_the_outcome(load_lab_modul
     assert agent.describe_result(agent.parse_result(done)) == "2 results"
     assert agent.describe_result(agent.parse_result(failed)) == "error: no table"
     assert agent.describe_result(agent.parse_result(garbled)) == "error: boom"
+
+
+def test_system_prompt_caps_reformulated_searches_at_two(load_lab_module):
+    prompt = load_lab_module(LAB, "agent").SYSTEM_PROMPT
+
+    assert "at most two" in prompt

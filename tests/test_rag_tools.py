@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import psycopg
 import pytest
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from workshop_common.db import connect
 from workshop_common.tools import rag
@@ -212,3 +212,99 @@ def test_default_documents_are_the_two_faq_pdfs(ingest):
         "Amazon Bedrock FAQs.pdf",
     ]
     assert all(path.is_file() for path in ingest.default_documents())
+
+
+def _write_pdf(path: Path, *, password: str | None = None, with_text: bool = True) -> Path:
+    """Write a small PDF: page 1 of the sample FAQ, or a blank page, optionally encrypted."""
+    writer = PdfWriter()
+    if with_text:
+        writer.add_page(PdfReader(SAMPLE_PDF).pages[5])
+    else:
+        writer.add_blank_page(width=200, height=200)
+    if password:
+        writer.encrypt(password)
+    with path.open("wb") as handle:
+        writer.write(handle)
+    return path
+
+
+@pytest.fixture
+def mixed_files(tmp_path):
+    """One good PDF and three unreadable files, in an order that puts the good one last."""
+    not_a_pdf = tmp_path / "notes.pdf"
+    not_a_pdf.write_text("this is plain text, not a PDF")
+    return {
+        "encrypted": _write_pdf(tmp_path / "locked.pdf", password="secret"),
+        "not_pdf": not_a_pdf,
+        "blank": _write_pdf(tmp_path / "scan.pdf", with_text=False),
+        "good": _write_pdf(tmp_path / "good.pdf"),
+    }
+
+
+def test_main_reports_each_unreadable_file_ingests_the_rest_and_exits_non_zero(
+    rag_db, ingest, monkeypatch, mixed_files, capsys
+):
+    monkeypatch.setattr(ingest, "embed", _hashed_embedding)
+    order = ["encrypted", "not_pdf", "blank", "good"]
+
+    status = ingest.main([str(mixed_files[key]) for key in order])
+
+    captured = capsys.readouterr()
+    assert status == 1
+    assert "locked.pdf" in captured.err and "encrypted" in captured.err
+    assert "notes.pdf" in captured.err and "not a readable PDF" in captured.err
+    assert "scan.pdf" in captured.err and "no extractable text" in captured.err
+    assert "Traceback" not in captured.err
+    assert "good.pdf:" in captured.out and "chunks stored" in captured.out
+    assert "3 of 4 files were not ingested" in captured.err
+    assert _count("SELECT count(DISTINCT source) FROM rag.documents") == 1
+    assert _count("SELECT count(*) FROM rag.documents WHERE source = 'good.pdf'") > 0
+
+
+def test_main_exits_zero_when_every_file_is_ingested(rag_db, ingest, monkeypatch, mixed_files):
+    monkeypatch.setattr(ingest, "embed", _hashed_embedding)
+
+    assert ingest.main([str(mixed_files["good"])]) == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "words"),
+    [
+        ("encrypted", "encrypted"),
+        ("not_pdf", "not a readable PDF"),
+        ("blank", "no extractable text"),
+    ],
+)
+def test_ingest_pdf_raises_one_clear_error_naming_the_file(
+    rag_db, ingest, mixed_files, kind, words
+):
+    path = mixed_files[kind]
+    with connect() as db:
+        ingest.ensure_schema(db)
+        with pytest.raises(ingest.UnreadableDocumentError, match=f"{path.name}.*{words}"):
+            ingest.ingest_pdf(db, path)
+
+
+def test_main_shows_the_reason_when_database_settings_are_missing(
+    ingest, monkeypatch, mixed_files, capsys
+):
+    monkeypatch.delenv("PGHOST", raising=False)
+
+    status = ingest.main([str(mixed_files["good"])])
+
+    err = capsys.readouterr().err
+    assert status == 1
+    assert "PGHOST is not set" in err
+    assert "Could not reach the database" not in err
+
+
+def test_main_says_could_not_reach_the_database_for_an_operational_error(
+    ingest, monkeypatch, mixed_files, capsys
+):
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", "1")
+
+    status = ingest.main([str(mixed_files["good"])])
+
+    assert status == 1
+    assert "Could not reach the database" in capsys.readouterr().err

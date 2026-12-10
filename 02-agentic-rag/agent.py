@@ -27,8 +27,9 @@ SYSTEM_PROMPT = """You answer questions from documents by searching them with yo
 - Cite the source of every claim. For search_documents results write [source, chunk N] using the
   result's `source` and `chunk_no`. For retrieve_from_knowledge_base results write [source_uri].
 - When the results are weak or off topic, search again with a reformulated query before you
-  answer.
-- When nothing relevant is found, say so plainly. Do not guess.
+  answer. Make at most two reformulated searches per question; after that, answer from what you
+  have.
+- When nothing relevant is found after those searches, say so plainly. Do not guess.
 - When a tool returns an `error` and a `fix`, tell the user both."""
 
 TWO_TOOLS_PROMPT = """

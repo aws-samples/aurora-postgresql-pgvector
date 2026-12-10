@@ -13,7 +13,7 @@ import boto3
 from botocore.exceptions import ClientError
 from strands import tool
 
-from workshop_common.bedrock import client_config
+from workshop_common.bedrock import REGION, client_config
 
 MIN_RESULTS = 1
 MAX_RESULTS = 10
@@ -25,10 +25,8 @@ UNSET_KB_FIX = (
 
 @functools.cache
 def agent_runtime_client():
-    """Return the shared bedrock-agent-runtime client for ``AWS_REGION`` (else the session's)."""
-    return boto3.client(
-        "bedrock-agent-runtime", region_name=os.environ.get("AWS_REGION"), config=client_config()
-    )
+    """Return the shared bedrock-agent-runtime client in the model's Region (``REGION``)."""
+    return boto3.client("bedrock-agent-runtime", region_name=REGION, config=client_config())
 
 
 def _source_uri(location: dict[str, Any]) -> str | None:
@@ -55,8 +53,9 @@ def retrieve_from_knowledge_base(query: str, k: int = 5) -> dict:
         k: How many passages to return, clamped to 1 through 10.
 
     Returns:
-        A dict with ``results``, a list of items with ``content``, ``source_uri`` and ``score``;
-        or ``error`` and ``fix`` when the query is blank, ``KB_ID`` is not set, or the Knowledge
+        A dict with ``results``, a list of items with ``content``, ``source_uri`` and ``score``,
+        plus ``skipped_non_text`` (a count) when some hits had no text, such as images; or
+        ``error`` and ``fix`` when the query is blank, ``KB_ID`` is not set, or the Knowledge
         Base does not exist.
     """
     if not query.strip():
@@ -78,13 +77,18 @@ def retrieve_from_knowledge_base(query: str, k: int = 5) -> dict:
             "error": f"the Knowledge Base {knowledge_base_id} was not found in this Region",
             "fix": UNSET_KB_FIX,
         }
-    return {
+    hits = response["retrievalResults"]
+    text_hits = [hit for hit in hits if hit.get("content", {}).get("text")]
+    result: dict[str, Any] = {
         "results": [
             {
                 "content": hit["content"]["text"],
                 "source_uri": _source_uri(hit.get("location", {})),
                 "score": hit.get("score"),
             }
-            for hit in response["retrievalResults"]
+            for hit in text_hits
         ]
     }
+    if len(text_hits) < len(hits):
+        result["skipped_non_text"] = len(hits) - len(text_hits)
+    return result
