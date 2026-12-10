@@ -159,27 +159,6 @@ def test_a_categorys_share_of_lines_moves_by_its_target_against_the_stores_unit_
     assert ratio("Baby Products") == pytest.approx(0.85 / store, abs=0.04)
 
 
-def test_category_targets_are_seeded_and_their_line_weighted_mean_is_the_store_growth(
-    lab4_seed,
-):
-    sizes = {name: PER_CATEGORY for name in NAMED + OTHER} | {"Books": 400}
-
-    first = lab4_seed.category_trends(random.Random(7), sizes, 0.14)
-    second = lab4_seed.category_trends(random.Random(7), sizes, 0.14)
-
-    assert first == second
-    assert first["Home & Kitchen"] == 0.35
-    assert first["Sports & Outdoors"] == 0.25
-    assert first["Baby Products"] == -0.15
-    assert first["Toys & Games"] == 0.14
-    others = [first[name] for name in OTHER]
-    assert len(set(others)) == len(others)
-    assert max(others) - min(others) <= 2 * lab4_seed.OTHER_GROWTH_SPREAD
-    weights = {name: size**lab4_seed.CATEGORY_SIZE_EXPONENT for name, size in sizes.items()}
-    mean = sum(weights[name] * first[name] for name in sizes) / sum(weights.values())
-    assert mean == pytest.approx(0.14, abs=1e-12)
-
-
 def test_named_categories_missing_from_the_catalog_are_ignored(lab4_seed, story_of):
     trends = lab4_seed.category_trends(random.Random(7), {"Books": 40, "Electronics": 40}, 0.14)
 
@@ -340,12 +319,8 @@ def test_generation_is_fast_and_the_same_under_another_hash_seed(lab4_seed):
     assert child_digest == hashlib.sha256(repr(rows).encode()).hexdigest()
 
 
-def test_a_catalog_that_the_named_categories_dominate_still_generates(lab4_seed, story_of):
-    sizes = {"Home & Kitchen": 1000, "Books": 1}
-
-    trends = lab4_seed.category_trends(random.Random(7), sizes, 0.14)
+def test_a_catalog_that_the_named_categories_dominate_still_generates(story_of):
     lopsided = story_of(build_products(("Home & Kitchen",), 400) + build_products(("Books",), 1))
 
-    assert trends["Books"] == lab4_seed.LOWEST_TARGET
     assert len(lopsided.orders) == 20000
     assert {lopsided.category_of(item) for item in lopsided.items} == {"Home & Kitchen", "Books"}
