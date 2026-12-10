@@ -1,0 +1,161 @@
+"""The root README and the six lab READMEs: the cover, the lab names, the template and the links.
+
+The cover is a byte-identical copy of ``static/workshop-cover.png`` in the workshop content
+repository. Its lab names are the names the READMEs use.
+"""
+
+import hashlib
+import re
+import struct
+from pathlib import Path
+
+import pytest
+
+from workshop_common import pins
+
+ROOT = Path(__file__).resolve().parent.parent
+README = ROOT / "README.md"
+COVER = ROOT / "docs" / "images" / "workshop-cover.png"
+COVER_SHA256 = "16c6238de4f70ac693f859d67597b7f51a43922f03b90eb5dda2004bf40d2160"
+TITLE = "Build Agentic AI Applications with pgvector on Amazon Aurora PostgreSQL"
+LABS = {
+    1: ("01-pgvector-fundamentals", "pgvector Fundamentals"),
+    2: ("02-agentic-rag", "Agentic RAG"),
+    3: ("03-aurora-ml", "In-Database AI with Aurora ML"),
+    4: ("04-mcp-data-agent", "Query Your Data with MCP"),
+    5: ("05-valkey-cache-memory", "Semantic Caching and Agent Memory"),
+    6: ("06-capstone-multi-agent", "Capstone: Multi-Agent Assistant"),
+}
+NAMES = [name for _, name in LABS.values()]
+COVER_ALT = (
+    f"Workshop cover: {TITLE}, a self-paced workshop of six labs in 4 hours: "
+    f"{', '.join(NAMES[:-1])}, and {NAMES[-1]}"
+)
+ROOT_SECTIONS = [
+    "What you will build",
+    "The six labs",
+    "Choose how to run it",
+    "Prerequisites",
+    "Set up once",
+    "Quick start",
+    "Before you start",
+    "Versions",
+    "Cost and cleanup",
+    "Security",
+    "Contributing",
+    "License",
+]
+LAB_SECTIONS = [
+    "Overview",
+    "What you will learn",
+    "Prerequisites",
+    "Before you start",
+    "Run it",
+    "How it works",
+    "Clean up",
+]
+CHECK = re.compile(r"uv run python -m workshop_common\.check (\d)")
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+FENCE = re.compile(r"^```.*?^```", re.DOTALL | re.MULTILINE)
+
+
+def lab_readme(number):
+    return ROOT / LABS[number][0] / "README.md"
+
+
+def headings(text, level):
+    """Return the headings of one level, outside fenced code blocks."""
+    marks = "#" * level
+    return re.findall(rf"^{marks} (.+)$", FENCE.sub("", text), re.MULTILINE)
+
+
+def all_readmes():
+    return [README, *(lab_readme(number) for number in LABS)]
+
+
+def test_the_cover_is_the_content_repository_image():
+    data = COVER.read_bytes()
+
+    assert hashlib.sha256(data).hexdigest() == COVER_SHA256
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", data[16:24]) == (2560, 1440)
+
+
+def test_the_readme_opens_with_the_cover_then_the_title():
+    lines = README.read_text(encoding="utf-8").splitlines()
+
+    assert lines[0] == f"![{COVER_ALT}](docs/images/workshop-cover.png)"
+    assert headings(README.read_text(encoding="utf-8"), 1) == [TITLE]
+
+
+def test_the_root_readme_has_its_sections_in_order():
+    assert headings(README.read_text(encoding="utf-8"), 2) == ROOT_SECTIONS
+
+
+def test_the_lab_table_uses_the_cover_names():
+    text = README.read_text(encoding="utf-8")
+    rows = re.findall(r"^\| (\d) \| \[([^\]]+)\]\(([^)]+)\) \|", text, re.MULTILINE)
+
+    assert rows == [(str(n), name, f"{folder}/") for n, (folder, name) in LABS.items()]
+
+
+@pytest.mark.parametrize("number", LABS)
+def test_each_lab_readme_is_titled_with_its_cover_name(number):
+    text = lab_readme(number).read_text(encoding="utf-8")
+
+    assert text.splitlines()[0] == f"# Lab {number}: {LABS[number][1]}"
+    assert headings(text, 1) == [f"Lab {number}: {LABS[number][1]}"]
+
+
+@pytest.mark.parametrize("number", LABS)
+def test_each_lab_readme_follows_the_template(number):
+    assert headings(lab_readme(number).read_text(encoding="utf-8"), 2) == LAB_SECTIONS
+
+
+@pytest.mark.parametrize("number", LABS)
+def test_each_lab_readme_runs_its_own_check(number):
+    checks = CHECK.findall(lab_readme(number).read_text(encoding="utf-8"))
+
+    assert checks
+    assert set(checks) == {str(number)}
+
+
+def test_the_versions_table_states_the_pins():
+    section = README.read_text(encoding="utf-8").split("\n## Versions\n", 1)[1].split("\n## ")[0]
+    for pinned in (
+        pins.PYTHON_VERSION,
+        pins.AURORA_ENGINE_VERSION,
+        pins.PGVECTOR_VERSION,
+        pins.STRANDS_VERSION,
+        pins.POSTGRES_MCP_SERVER_VERSION,
+        pins.CLAUDE_SONNET,
+        pins.CLAUDE_HAIKU,
+        pins.EMBEDDING_MODEL,
+    ):
+        assert f"| {pinned}" in section or f"`{pinned}`" in section, pinned
+    assert f"major engine version {pins.VALKEY_MAJOR_VERSION}" in section
+
+
+@pytest.mark.parametrize("path", all_readmes(), ids=lambda path: str(path.relative_to(ROOT)))
+def test_every_relative_link_resolves(path):
+    for target in LINK.findall(FENCE.sub("", path.read_text(encoding="utf-8"))):
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        file, _, anchor = target.partition("#")
+        resolved = (path.parent / file).resolve()
+        assert resolved.exists(), target
+        if anchor:
+            slugs = {
+                re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-")
+                for level in (2, 3)
+                for heading in headings(resolved.read_text(encoding="utf-8"), level)
+            }
+            assert anchor in slugs, target
+
+
+@pytest.mark.parametrize("path", all_readmes(), ids=lambda path: str(path.relative_to(ROOT)))
+def test_no_readme_uses_a_dash_as_punctuation(path):
+    text = path.read_text(encoding="utf-8")
+
+    assert "—" not in text
+    assert "–" not in text

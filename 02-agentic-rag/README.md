@@ -1,52 +1,69 @@
-# Lab 2: agentic RAG with two retrievers
+# Lab 2: Agentic RAG
 
-This lab builds one Strands agent that answers questions from documents. The agent has two
-retrievers and decides which one to call:
+## Overview
+
+A support engineer asks questions about Amazon Aurora, Amazon Bedrock and PostgreSQL, and wants
+answers that cite where each fact came from. In this lab you build one Strands agent that answers
+from documents. The agent has two retrievers and decides which one to call:
 
 - `search_documents` searches PDF chunks that you load into Amazon Aurora PostgreSQL with
   pgvector.
-- `retrieve_from_knowledge_base` searches an Amazon Bedrock Knowledge Base (Lab 2, Knowledge
-  Base task).
+- `retrieve_from_knowledge_base` searches an Amazon Bedrock Knowledge Base that you create in
+  task 3.
 
 The agent answers only from the passages the tools return, cites the source of every claim,
 searches again with different words when the results are weak, and says so when nothing relevant
 is found.
 
-## How the two retrievers differ
+## What you will learn
 
-| | pgvector in Aurora | Amazon Bedrock Knowledge Base |
-|---|---|---|
-| Who ingests | You: `ingest.py` reads the PDFs, splits them and calls Titan V2 | The Knowledge Base syncs its data source |
-| Chunking | You choose it: 1,000 characters with 150 overlap (`workshop_common/chunking.py`) | The Knowledge Base manages it |
-| Query | Your SQL: cosine distance on `rag.documents.embedding` | The `Retrieve` API |
-| Result | `source`, `chunk_no`, `content`, `distance` (smaller is closer) | `content`, `source_uri`, `score` (larger is closer) |
+- How to split PDFs into chunks, embed them and search them with pgvector, with chunking you
+  control.
+- What a Bedrock Knowledge Base manages for you, such as chunking and syncing, and what you no
+  longer control.
+- How an agent chooses a tool from the tool's description and the question.
+- How to make an agent cite its sources and say when it found nothing.
 
-The two stores hold different documents. `data/` has three PDFs:
+## Prerequisites
 
-| File | Where it goes |
-|------|---------------|
-| `Amazon Aurora FAQs.pdf` | Ingested into Aurora by default |
-| `Amazon Bedrock FAQs.pdf` | Ingested into Aurora by default |
-| `postgresql-16-US.pdf` | The PostgreSQL 16 release notes. You upload them to the Knowledge Base's S3 bucket in the Knowledge Base task |
+- Nothing from an earlier lab. This lab does not read the `products` table.
+- The database settings, an AWS Region, and Amazon Bedrock access to Titan Text Embeddings V2 and
+  Claude Sonnet 5.5. In the workshop's Code Editor, setup provides them. On your own machine,
+  follow [Set up once](../README.md#set-up-once) in the root README.
+- For tasks 2 to 4, the bucket and the service role that the workshop stack creates for the
+  Knowledge Base.
 
-A question about Aurora or Bedrock is answered from the database. A question about PostgreSQL 16
-is answered from the PostgreSQL 16 release notes in the Knowledge Base. A question that needs both uses both tools.
+## Before you start
 
-## Files
+From the repository root, run:
 
-| File | Purpose |
-|------|---------|
-| `ingest.py` | Creates `rag.documents` and its HNSW index, then ingests PDFs |
-| `agent.py` | `build_agent(with_kb=...)` and a command-line entry point |
-| `app.py` | Streamlit chat that shows each tool call |
-| `env.example` | The environment variables the lab reads |
-| `../workshop_common/tools/rag.py` | The `search_documents` tool |
-| `../workshop_common/tools/kb.py` | The `retrieve_from_knowledge_base` tool |
+```bash
+uv run python -m workshop_common.check 2
+```
 
-## Run it in the workshop
+At the start of the lab, the Knowledge Base line is ❌ and the check exits with 1, because you
+create the Knowledge Base in task 3. Start task 1 when the other lines are ✅:
 
-Run every command from the repository root, in a terminal where you have run
-`source ~/.workshop/pg-env.sh`.
+```text
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+❌ Lab 2 Knowledge Base: KB_ID is not set, so no Knowledge Base is selected. Fix: Create the Knowledge Base in Lab 2, task 3, then run `export KB_ID=<knowledge base id>` in the terminal that starts this agent.
+Not ready for Lab 2. Fix each ❌ line, then run this check again.
+```
+
+After task 3, with `KB_ID` exported, it prints:
+
+```text
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+✅ Lab 2 Knowledge Base: KB_ID is set.
+Ready for Lab 2.
+```
+
+## Run it
+
+Run every command from the repository root. In the workshop's Code Editor, terminals already have
+the database settings and the Region.
 
 1. Ingest the two FAQ PDFs (about 40 seconds):
 
@@ -75,49 +92,47 @@ Run every command from the repository root, in a terminal where you have run
    Each answer shows an expander per tool call with the tool, the query and the number of
    results. The sidebar uploader ingests more PDFs into Aurora.
 
-## Add the Knowledge Base
+### Add the Knowledge Base
 
-In the Lab 2 Knowledge Base task you create the Knowledge Base and upload the PostgreSQL 16 release
-notes (`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket. Then set its ID in the terminal that
-starts the agent or the app:
+In tasks 2 and 3 of the workshop guide you prepare Aurora and the bucket, create the Knowledge
+Base `aurora-pg-demo-kb`, and upload the PostgreSQL 16 release notes
+(`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket. Then set its ID in the terminal that
+starts the agent or the app, and ask a question that only the release notes answer:
 
 ```bash
 export KB_ID=<your knowledge base id>
 uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
 ```
 
-In the app, `KB_ID` enables the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
+In the app, `KB_ID` turns on the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
 conversation when you switch the toggle. The tool calls the Knowledge Base in the same Region as
-the model and the embeddings: `AWS_REGION`, or the `region` in `~/.aws/config` when `AWS_REGION` is
-not set. With neither, the agent stops and says how to set one.
+the model and the embeddings: `AWS_REGION`, or the `region` in `~/.aws/config` when `AWS_REGION`
+is not set. With neither, the agent stops and says how to set one.
 
-## Run it locally
+## How it works
 
-You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
-pgvector 0.8 or later, and AWS credentials that can call `amazon.titan-embed-text-v2:0` and the
-Claude model the agent uses in your Region.
+### How the two retrievers differ
 
-Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.
-A package manager's older 3.14.x, such as Homebrew's, does not satisfy the exact pin, and
-uv 0.11.21 cannot download this patch release (`uv python install 3.14.11` fails with "No
-download found"). `uv sync --locked` then finds the interpreter through the `.python-version`
-file.
+| | pgvector in Aurora | Amazon Bedrock Knowledge Base |
+|---|---|---|
+| Who ingests | You: `ingest.py` reads the PDFs, splits them and calls Titan V2 | The Knowledge Base syncs its data source |
+| Chunking | You choose it: 1,000 characters with 150 overlap (`workshop_common/chunking.py`) | The Knowledge Base manages it |
+| Query | Your SQL: cosine distance on `rag.documents.embedding` | The `Retrieve` API |
+| Result | `source`, `chunk_no`, `content`, `distance` (smaller is closer) | `content`, `source_uri`, `score` (larger is closer) |
 
-Option for a laptop only: if you cannot install 3.14.11, run `export UV_PYTHON=3.14` to make uv
-use any 3.14.x interpreter. Results may differ from CI and the hosted environment, which run
-3.14.11. `UV_PYTHON` affects every uv project in that shell, so run `unset UV_PYTHON` when you are
-done.
+The two stores hold different documents. `data/` has three PDFs:
 
-```bash
-uv sync --locked
-export AWS_REGION=us-west-2
-export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
-```
+| File | Where it goes |
+|------|---------------|
+| `Amazon Aurora FAQs.pdf` | Ingested into Aurora by default |
+| `Amazon Bedrock FAQs.pdf` | Ingested into Aurora by default |
+| `postgresql-16-US.pdf` | The PostgreSQL 16 release notes. You upload them to the Knowledge Base's S3 bucket in task 2 |
 
-`env.example` lists these variables and `KB_ID`. Set `PGSSLMODE=disable` only for a local
-database without TLS; the default is `require`.
+A question about Aurora or Bedrock is answered from the database. A question about PostgreSQL 16
+is answered from the PostgreSQL 16 release notes in the Knowledge Base. A question that needs both
+uses both tools.
 
-## Tool contracts
+### Tool contracts
 
 Both tools return a JSON-serializable dict. When a prerequisite is missing they return
 `{"error": ..., "fix": ...}` instead of raising, and the agent tells you the fix.
@@ -141,7 +156,7 @@ Calls `bedrock-agent-runtime` `retrieve` for the Knowledge Base in `KB_ID` and r
 the Knowledge Base gives none. `error` and `fix` are returned when the query is blank, `KB_ID` is
 not set, or the Knowledge Base does not exist. Other service errors, such as access denied, raise.
 
-## `rag.documents`
+### `rag.documents`
 
 ```sql
 CREATE TABLE rag.documents (
@@ -157,3 +172,27 @@ CREATE INDEX documents_embedding_idx ON rag.documents USING hnsw (embedding vect
 
 Each file is ingested in one transaction: its old rows are deleted and the new chunks inserted,
 so a failure leaves the previous rows in place.
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `ingest.py` | Creates `rag.documents` and its HNSW index, then ingests PDFs |
+| `agent.py` | `build_agent(with_kb=...)` and a command-line entry point |
+| `app.py` | Streamlit chat that shows each tool call |
+| `env.example` | The environment variables the lab reads, for use outside the workshop |
+| `../workshop_common/tools/rag.py` | The `search_documents` tool |
+| `../workshop_common/tools/kb.py` | The `retrieve_from_knowledge_base` tool |
+
+## Clean up
+
+Lab 6's knowledge specialist reads `rag.documents` and the Knowledge Base, so keep them until you
+finish the workshop. The table lives in the Aurora cluster and goes with the stack.
+
+The Knowledge Base does not belong to the stack, so delete it yourself before you delete the
+stack. In the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/home), choose
+**Knowledge bases** and select `aurora-pg-demo-kb`. If the console lists its data source
+`kb-s3-data-source` separately, delete the data source first, then delete the Knowledge Base.
+Keep its service role, `AmazonBedrockExecutionRoleForKnowledgeBase_pgvector`: the stack owns it
+and deletes it. The release notes stay in the Knowledge Base bucket until you empty the buckets,
+as the root README's [Cost and cleanup](../README.md#cost-and-cleanup) describes.

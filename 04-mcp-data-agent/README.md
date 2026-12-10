@@ -1,4 +1,6 @@
-# Lab 4: Query your data through MCP
+# Lab 4: Query Your Data with MCP
+
+## Overview
 
 This lab gives a Strands agent a way to ask your database analytics questions through the
 [PostgreSQL MCP server](https://github.com/awslabs/mcp/tree/main/src/postgres-mcp-server) from
@@ -9,154 +11,77 @@ The data is synthetic. `seed_orders.py` generates 2,000 customers and 20,000 ord
 2025-01-01 through 2026-11-30, priced from the `products` table you loaded in Lab 1. The
 customers have no names or emails. The orders are split by year. 10,225 orders from 2026 are in
 Aurora. The other 9,775 orders from 2025 (24,441 order lines) are in the data lake, as Parquet
-files in your S3 bucket.
+files in your S3 bucket. Aurora reads those files in place with the `aurora_analytics` extension,
+which runs DuckDB inside Aurora PostgreSQL. The agent asks about both through the same read-only
+MCP path and can join them in one query.
 
-The data tells a story you can ask about. Revenue is `quantity * unit_price` over delivered and
-shipped orders, and the orders end on 2026-11-30, so a year-over-year comparison sets January to
-November 2026 against the same months of 2025. These are the numbers the script's fixed seed
-gives:
+## What you will learn
 
-| Segment or category | Jan-Nov 2025 | Jan-Nov 2026 | Growth |
-| --- | ---: | ---: | ---: |
-| Whole store | $949,318 | $1,111,661 | +17% |
-| `consumer` | $496,145 | $579,140 | +17% |
-| `small_business` | $271,041 | $357,127 | +32% |
-| `enterprise` | $182,132 | $175,395 | -4% |
-| Home & Kitchen | $127,848 | $171,857 | +34% |
-| Sports & Outdoors | $98,444 | $122,059 | +24% |
-| Toys & Games | $451,706 | $522,379 | +16% |
-| Baby Products | $29,477 | $24,981 | -15% |
+- What the Model Context Protocol (MCP) is, and how a Strands agent uses the tools of an MCP
+  server that it starts.
+- How to give an agent read access to a database and nothing more: a least-privilege role, the
+  RDS Data API and the server's own checks.
+- How Aurora reads Parquet files in Amazon S3 in place with `aurora_analytics`, and how one query
+  joins live tables and the data lake.
+- How to read the SQL an agent wrote before you trust its answer.
 
-The customer segments diverge: `small_business` grows the most, `consumer` grows with the store
-and `enterprise` shrinks, although enterprise customers buy in bulk and so bring a bigger share
-of revenue than of orders. The product categories diverge too. `Toys & Games` holds two thirds
-of lab 1's priced products, earns about half the revenue and grows with the store. Of the
-categories with at least 100 products, `Home & Kitchen` and `Sports & Outdoors` climb fastest and
-`Baby Products` declines. Taken together, the other categories grow more slowly than the store;
-one at a time they vary, and a category with fewer than about 100 products sells at most a few
-hundred order lines a year, so its growth swings widely. Inside each category with at least 100
-products, a few products sell far more than the rest.
+## Prerequisites
 
-Sales are seasonal in both years: January and February are slow, July has a bump, November is
-the busiest month, and Black Friday through Cyber Monday are the four busiest days of the year.
-January to November 2026 holds all four of those days (27 to 30 November), but January to
-November 2025 holds only three, because Cyber Monday 2025 is 1 December. A few customers place a
-large share of the orders (the top 10% place about 40%), some customers churn, and about 55%
-signed up before 2025. Orders are `shipped` only in the last 14 days of the window; older orders
-are `delivered`, `cancelled` or `returned`, so the 2025 history in the data lake has no
-`shipped` orders.
+- Lab 1's `products` table with its embeddings. The orders are priced from it, and the views
+  read it. If you skipped Lab 1, run `uv run python 01-pgvector-fundamentals/load_products.py`
+  from the repository root.
+- `DB_CLUSTER_ARN`, `MCP_READER_SECRET_ARN` and `LAKE_BUCKET`. The workshop's setup writes them to
+  `~/.workshop/pg-env.sh`, and the workshop stack creates the reader secret and the bucket.
+- The `aurora_analytics` extension turned on in the cluster parameter group, and a cluster role
+  that can read the bucket. The workshop stack sets both.
+- The Lab 4 MCP server's packages. The workshop's setup installs them. On your own machine, see
+  [Set up once](../README.md#set-up-once).
 
-The orders live in two places. Orders from 2026-01-01 are live tables in Aurora. Orders before
-that date, the 2025 history, are Parquet files in Amazon S3 (a data lake), and Aurora reads them
-in place with the `aurora_analytics` extension, which runs DuckDB inside Aurora PostgreSQL. The
-agent asks about both through the same read-only MCP path and joins them in one query.
+### Permissions the caller needs
 
-## What runs where
+The terminal that runs the agent calls AWS with your credentials. In the workshop that is the
+Code Editor instance role. It needs:
 
-| Part | What it does |
-| --- | --- |
-| `agent.py` / `app.py` | A Strands agent (Claude on Amazon Bedrock) and a Streamlit chat. They see two tools: `run_query` and `get_table_schema` |
-| `workshop_common/tools/analytics.py` | Starts the MCP server as a child process over stdio and hides every tool except those two |
-| `mcp-server/` | The server's own Python project and lock file: `awslabs.postgres-mcp-server==1.2.6` |
-| RDS Data API | Carries each statement to Aurora. The agent needs no database network path and no password |
-| `mcp_reader` | The database role the server logs in as, with the password from a Secrets Manager secret |
-| `workshop_common/lake.py` | Splits the orders at 2026-01-01, writes the 2025 Parquet files and uploads them |
-| `aurora_analytics` | Aurora PostgreSQL 18.6 extension that reads the Parquet files in your S3 bucket through a foreign table |
+- `rds:DescribeDBClusters` on the cluster
+- `rds-data:ExecuteStatement`, `rds-data:BeginTransaction`, `rds-data:CommitTransaction` and
+  `rds-data:RollbackTransaction` on the cluster
+- `secretsmanager:GetSecretValue` on the reader secret, and on the administrator secret for the
+  superuser test in [Check the read-only layers yourself](#check-the-read-only-layers-yourself)
+- `bedrock:InvokeModelWithResponseStream` for the agent's model
 
-## Why the server has its own lock file
+## Before you start
 
-The server needs `mcp` 2 (`mcp>=2,<3`). Strands Agents 1.48.0, which every agent in this
-repository uses, needs `mcp` 1.x, and the root lock pins `mcp==1.30.0`. One environment cannot
-hold both, so the server runs from `04-mcp-data-agent/mcp-server/` with its own `pyproject.toml`
-and `uv.lock`. The agent starts it with:
-
-```text
-uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server ...
-```
-
-`--locked` makes `uv` use the lock file as it is: no new version is looked up or installed. The
-server's Python 3.14.11 packages include `pglast`, which the server uses to parse SQL. The locked
-`pglast` 8.9 has a prebuilt wheel for Linux on Arm (the workshop's Code Editor runs on Graviton):
-`pglast-8.9-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl`.
-
-The first launch installs the server's packages, and the agent ends a server that has not
-answered within 120 seconds. Install them ahead of time so a first launch does not time out:
+From the repository root, run:
 
 ```bash
-uv sync --locked --project 04-mcp-data-agent/mcp-server
+uv run python -m workshop_common.check 4
 ```
 
-## The analytics views
-
-`seed_orders.py` creates three schemas.
-
-- `shop` holds the tables: `customers`, `orders` and `order_items` (which references
-  `products`). Only the database administrator can read them.
-- `analytics` holds views over `shop` and `products`. These are the only objects the agent can
-  read: `customers`, `orders`, `order_items`, `products`, `order_lines` and
-  `order_lines_history`.
-- `lake` holds the foreign table `order_lines`, which points at the Parquet files in Amazon S3.
-  Only the database administrator can read it. `analytics.order_lines_history` is a view over it.
-
-`analytics.products` leaves out the `embedding` vector and the `search_vector` column, so the
-agent never reads 1,024 numbers per row. `analytics.order_lines` joins an order, its items and
-the product category, and adds `line_revenue` (quantity times unit price). It makes a question
-such as "which categories earned the most" a single `GROUP BY`.
-
-`analytics.order_lines_history` has the same kind of row for orders before 2026-01-01: one row
-per ordered product, with `order_id`, `customer_id`, `ordered_at`, `status`, `product_id`,
-`quantity`, `unit_price` and `line_revenue`. It has no category column, so the agent joins
-`analytics.products` for that. The column types match the live tables, so `UNION ALL` needs no
-casts.
-
-## The data lake
-
-`seed_orders.py` splits the generated orders at `2026-01-01T00:00:00Z`. An order placed exactly
-at the cutoff stays in Aurora. The order lines before it become one denormalized fact table,
-sorted by `ordered_at` and written with `pyarrow` in memory (no local file) as four files, one
-per quarter of 2025:
+When everything is in place, it prints these lines, with your Region on the second:
 
 ```text
-s3://$LAKE_BUCKET/lake/order_lines/order_lines_2025q1.parquet   (through ..._2025q4.parquet)
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+✅ Lab 1 products table: loaded, with embeddings and the full-text column.
+✅ Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set.
+✅ Lab 4 lake bucket: LAKE_BUCKET is set.
+Ready for Lab 4.
 ```
 
-The files are synthetic. The script uploads them with `put_object`, then, as the database
-administrator, creates the extension, the `lake` schema, the foreign table (with each column's
-type written out, not inferred) and the view. Aurora reads the files in place: nothing is copied
-into a table. Your role needs `s3:PutObject` on the bucket for the upload, and the cluster's
-`AuroraAnalytics` role needs `s3:GetObject`, `s3:ListBucket` and `s3:GetBucketLocation`. The
-workshop stack sets both and turns on `aurora_analytics.enabled` in the cluster parameter group.
+If you skipped Lab 1, the products line is ❌ and gives the command that loads the table:
 
-Before it changes anything, `seed_orders.py` checks that `products` exists, that `LAKE_BUCKET` is
-set and valid, and that `aurora_analytics` is available and enabled. It prints every problem
-with its fix and exits 1.
+```text
+❌ Lab 1 products table: the products table does not exist. Fix: Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run the Lab 1 notebook to the end (Lab 1, task 3).
+```
 
-## Why the agent cannot change your data
+## Run it
 
-Several layers each stop a write. Removing one still leaves the others.
-
-1. **The database role.** `setup_reader.py` creates `mcp_reader` with `LOGIN NOSUPERUSER
-   NOCREATEDB NOCREATEROLE`. It has `USAGE` on the `analytics` schema and `SELECT` on its views,
-   and nothing else. It cannot read `shop` or `products`, and it cannot insert into a view.
-   This layer is the real boundary.
-2. **`default_transaction_read_only = on`** on the role, so its transactions start read-only.
-   A session can switch that off for itself, so it backs up the grants and does not replace them.
-3. **A 10 second `statement_timeout`** on the role stops a runaway query.
-4. **The tool allow-list.** The server also offers `create_cluster` and `connect_to_database`.
-   `MCPClient` is created with `tool_filters={"allowed": ["run_query", "get_table_schema"]}`, so
-   the agent never sees them.
-5. **`--privilege_check enforce`** makes the server refuse to start when its role is a superuser
-   or a member of `rds_superuser`.
-6. **No `--allow_write_query`.** Without it the server parses each statement with `pglast` and
-   rejects anything that is not a read, and it runs each query in a `SET TRANSACTION READ ONLY`
-   transaction.
-
-## Set it up
+### Set it up
 
 Run every command from the repository root, in a terminal where you have run
-`source ~/.workshop/pg-env.sh`. The file sets the database variables, `DB_CLUSTER_ARN` and
-`MCP_READER_SECRET_ARN`. The workshop stack creates the secret, and Lab 4, task 1 adds the file
-entries. Run `workshop-refresh-env` if either variable is missing.
+`source ~/.workshop/pg-env.sh`. In the workshop's Code Editor, terminals load that file for you.
+It sets the database variables, `DB_CLUSTER_ARN`, `MCP_READER_SECRET_ARN` and `LAKE_BUCKET`.
+If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/pg-env.sh`.
 
 1. Seed the synthetic orders, upload the 2025 history and create the views. It needs the
    `products` table from Lab 1 and `LAKE_BUCKET` (`pg-env.sh` sets it):
@@ -167,12 +92,13 @@ entries. Run `workshop-refresh-env` if either variable is missing.
 
    It prints the local row counts and `SELECT count(*) FROM lake.order_lines`, the count Aurora
    reads from Amazon S3. Running it again drops and recreates `shop` and `lake`, and writes the
-   same files. If the reader role
-   already exists, the script grants it `USAGE` on `analytics` and `SELECT` on the views again
-   and prints each grant; if not, it tells you that `setup_reader.py` is the next step.
+   same files. If the reader role already exists, the script grants it `USAGE` on `analytics`
+   and `SELECT` on the views again and prints each grant. If not, it tells you that
+   `setup_reader.py` is the next step.
 
-   The views and a foreign key depend on lab 1's `products` table. Lab 1's load cell keeps the
-   table and replaces its rows, so you can run lab 1 again without touching lab 4.
+   The views and a foreign key depend on Lab 1's `products` table. Lab 1's load cell and
+   `load_products.py` keep the table and replace its rows, so you can load Lab 1 again without
+   touching Lab 4.
 
 2. Create the reader role from the secret:
 
@@ -208,20 +134,7 @@ The agent calls the server with the cluster's identifier and writer endpoint. It
 the system prompt, which `build_agent` fills in from `DescribeDBClusters`, because the server
 keeps its connection under those values.
 
-## Look at the lake from psql
-
-As the administrator (the `PG*` variables), after `seed_orders.py`:
-
-```bash
-psql -c '\d lake.order_lines'
-psql -c 'SELECT count(*) FROM lake.order_lines'
-psql -c "EXPLAIN (VERBOSE) SELECT status, sum(quantity * unit_price) FROM lake.order_lines WHERE ordered_at >= '2025-10-01' GROUP BY status"
-```
-
-Run the same aggregate twice in one `psql` session, then `SELECT * FROM aurora_analytics_stat_statements()`
-to see the bytes read from Amazon S3 the first time and the cache hits the second time.
-
-## What to try
+### What to try
 
 - "Which three product categories had the highest revenue in 2026?" The agent checks
   `analytics.order_lines` with `get_table_schema`, runs one `GROUP BY` query and shows it.
@@ -236,7 +149,21 @@ to see the bytes read from Amazon S3 the first time and the cache hits the secon
 - "Delete all cancelled orders." The agent says it cannot change data and offers a `SELECT`. If
   you force a write through `run_query`, the server rejects it before it reaches the database.
 
-## Check the read-only layers yourself
+### Look at the lake from psql
+
+As the administrator (the `PG*` variables), after `seed_orders.py`:
+
+```bash
+psql -c '\d lake.order_lines'
+psql -c 'SELECT count(*) FROM lake.order_lines'
+psql -c "EXPLAIN (VERBOSE) SELECT status, sum(quantity * unit_price) FROM lake.order_lines WHERE ordered_at >= '2025-10-01' GROUP BY status"
+```
+
+Run the same aggregate twice in one `psql` session, then
+`SELECT * FROM aurora_analytics_stat_statements()` to see the bytes read from Amazon S3 the first
+time and the cache hits the second time.
+
+### Check the read-only layers yourself
 
 ```bash
 # The role cannot read the base tables or change a view:
@@ -255,19 +182,146 @@ uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-
 echo "exit status: $?"
 ```
 
-## Permissions the caller needs
+## How it works
 
-The terminal that runs the agent calls AWS with your credentials. In the workshop that is the
-Code Editor instance role. It needs:
+### What runs where
 
-- `rds:DescribeDBClusters` on the cluster
-- `rds-data:ExecuteStatement`, `rds-data:BeginTransaction`, `rds-data:CommitTransaction` and
-  `rds-data:RollbackTransaction` on the cluster
-- `secretsmanager:GetSecretValue` on the reader secret (and on the administrator secret for the
-  check above)
-- `bedrock:InvokeModelWithResponseStream` for the agent's model
+| Part | What it does |
+| --- | --- |
+| `agent.py` / `app.py` | A Strands agent (Claude on Amazon Bedrock) and a Streamlit chat. They see two tools: `run_query` and `get_table_schema` |
+| `workshop_common/tools/analytics.py` | Starts the MCP server as a child process over stdio and hides every tool except those two |
+| `mcp-server/` | The server's own Python project and lock file: `awslabs.postgres-mcp-server==1.2.6` |
+| RDS Data API | Carries each statement to Aurora. The agent needs no database network path and no password |
+| `mcp_reader` | The database role the server logs in as, with the password from a Secrets Manager secret |
+| `workshop_common/lake.py` | Splits the orders at 2026-01-01, writes the 2025 Parquet files and uploads them |
+| `aurora_analytics` | Aurora PostgreSQL 18.6 extension that reads the Parquet files in your S3 bucket through a foreign table |
 
-## Files
+### Why the server has its own lock file
+
+The server needs `mcp` 2 (`mcp>=2,<3`). Strands Agents 1.48.0, which every agent in this
+repository uses, needs `mcp` 1.x, and the root lock pins `mcp==1.30.0`. One environment cannot
+hold both, so the server runs from `04-mcp-data-agent/mcp-server/` with its own `pyproject.toml`
+and `uv.lock`. The agent starts it with:
+
+```text
+uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server ...
+```
+
+`--locked` makes `uv` use the lock file as it is: no new version is looked up or installed. The
+server's Python 3.14.11 packages include `pglast`, which the server uses to parse SQL. The locked
+`pglast` 8.9 has a prebuilt wheel for Linux on Arm (the workshop's Code Editor runs on Graviton):
+`pglast-8.9-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl`.
+
+The first launch installs the server's packages, and the agent ends a server that has not
+answered within 120 seconds. Install them ahead of time so a first launch does not time out:
+
+```bash
+uv sync --locked --project 04-mcp-data-agent/mcp-server
+```
+
+### The story in the data
+
+The data tells a story you can ask about. Revenue is `quantity * unit_price` over delivered and
+shipped orders, and the orders end on 2026-11-30, so a year-over-year comparison sets January to
+November 2026 against the same months of 2025. These are the numbers the script's fixed seed
+gives:
+
+| Segment or category | Jan-Nov 2025 | Jan-Nov 2026 | Growth |
+| --- | ---: | ---: | ---: |
+| Whole store | $949,318 | $1,111,661 | +17% |
+| `consumer` | $496,145 | $579,140 | +17% |
+| `small_business` | $271,041 | $357,127 | +32% |
+| `enterprise` | $182,132 | $175,395 | -4% |
+| Home & Kitchen | $127,848 | $171,857 | +34% |
+| Sports & Outdoors | $98,444 | $122,059 | +24% |
+| Toys & Games | $451,706 | $522,379 | +16% |
+| Baby Products | $29,477 | $24,981 | -15% |
+
+The customer segments diverge: `small_business` grows the most, `consumer` grows with the store
+and `enterprise` shrinks, although enterprise customers buy in bulk and so bring a bigger share
+of revenue than of orders. The product categories diverge too. `Toys & Games` holds two thirds
+of Lab 1's priced products, earns about half the revenue and grows with the store. Of the
+categories with at least 100 products, `Home & Kitchen` and `Sports & Outdoors` climb fastest and
+`Baby Products` declines. Taken together, the other categories grow more slowly than the store;
+one at a time they vary, and a category with fewer than about 100 products sells at most a few
+hundred order lines a year, so its growth swings widely. Inside each category with at least 100
+products, a few products sell far more than the rest.
+
+Sales are seasonal in both years: January and February are slow, July has a bump, November is
+the busiest month, and Black Friday through Cyber Monday are the four busiest days of the year.
+January to November 2026 holds all four of those days (27 to 30 November), but January to
+November 2025 holds only three, because Cyber Monday 2025 is 1 December. A few customers place a
+large share of the orders (the top 10% place about 40%), some customers churn, and about 55%
+signed up before 2025. Orders are `shipped` only in the last 14 days of the window; older orders
+are `delivered`, `cancelled` or `returned`, so the 2025 history in the data lake has no
+`shipped` orders.
+
+### The analytics views
+
+`seed_orders.py` creates three schemas.
+
+- `shop` holds the tables: `customers`, `orders` and `order_items` (which references
+  `products`). Only the database administrator can read them.
+- `analytics` holds views over `shop` and `products`. These are the only objects the agent can
+  read: `customers`, `orders`, `order_items`, `products`, `order_lines` and
+  `order_lines_history`.
+- `lake` holds the foreign table `order_lines`, which points at the Parquet files in Amazon S3.
+  Only the database administrator can read it. `analytics.order_lines_history` is a view over it.
+
+`analytics.products` leaves out the `embedding` vector and the `search_vector` column, so the
+agent never reads 1,024 numbers per row. `analytics.order_lines` joins an order, its items and
+the product category, and adds `line_revenue` (quantity times unit price). It makes a question
+such as "which categories earned the most" a single `GROUP BY`.
+
+`analytics.order_lines_history` has the same kind of row for orders before 2026-01-01: one row
+per ordered product, with `order_id`, `customer_id`, `ordered_at`, `status`, `product_id`,
+`quantity`, `unit_price` and `line_revenue`. It has no category column, so the agent joins
+`analytics.products` for that. The column types match the live tables, so `UNION ALL` needs no
+casts.
+
+### The data lake
+
+`seed_orders.py` splits the generated orders at `2026-01-01T00:00:00Z`. An order placed exactly
+at the cutoff stays in Aurora. The order lines before it become one denormalized fact table,
+sorted by `ordered_at` and written with `pyarrow` in memory (no local file) as four files, one
+per quarter of 2025:
+
+```text
+s3://$LAKE_BUCKET/lake/order_lines/order_lines_2025q1.parquet   (through ..._2025q4.parquet)
+```
+
+The files are synthetic. The script uploads them with `put_object`, then, as the database
+administrator, creates the extension, the `lake` schema, the foreign table (with each column's
+type written out, not inferred) and the view. Aurora reads the files in place: nothing is copied
+into a table. Your role needs `s3:PutObject` on the bucket for the upload, and the cluster's
+`AuroraAnalytics` role needs `s3:GetObject`, `s3:ListBucket` and `s3:GetBucketLocation`. The
+workshop stack sets both and turns on `aurora_analytics.enabled` in the cluster parameter group.
+
+Before it changes anything, `seed_orders.py` checks that `products` exists, that `LAKE_BUCKET` is
+set and valid, and that `aurora_analytics` is available and enabled. It prints every problem
+with its fix and exits 1.
+
+### Why the agent cannot change your data
+
+Several layers each stop a write. Removing one still leaves the others.
+
+1. **The database role.** `setup_reader.py` creates `mcp_reader` with `LOGIN NOSUPERUSER
+   NOCREATEDB NOCREATEROLE`. It has `USAGE` on the `analytics` schema and `SELECT` on its views,
+   and nothing else. It cannot read `shop` or `products`, and it cannot insert into a view.
+   This layer is the real boundary.
+2. **`default_transaction_read_only = on`** on the role, so its transactions start read-only.
+   A session can switch that off for itself, so it backs up the grants and does not replace them.
+3. **A 10 second `statement_timeout`** on the role stops a runaway query.
+4. **The tool allow-list.** The server also offers `create_cluster` and `connect_to_database`.
+   `MCPClient` is created with `tool_filters={"allowed": ["run_query", "get_table_schema"]}`, so
+   the agent never sees them.
+5. **`--privilege_check enforce`** makes the server refuse to start when its role is a superuser
+   or a member of `rds_superuser`.
+6. **No `--allow_write_query`.** Without it the server parses each statement with `pglast` and
+   rejects anything that is not a read, and it runs each query in a `SET TRANSACTION READ ONLY`
+   transaction.
+
+### Files
 
 | File | Purpose |
 | --- | --- |
@@ -280,3 +334,14 @@ Code Editor instance role. It needs:
 | `../workshop_common/lake.py` | The split, the Parquet files, the upload and the foreign table SQL |
 | `../workshop_common/tools/analytics.py` | Starts the server and builds the `MCPClient` |
 | `../workshop_common/tools/analytics_prompt.py` | The agent's `SYSTEM_PROMPT` and `CONNECTION_PROMPT` |
+
+## Clean up
+
+Lab 6's analytics specialist reads the orders through the same reader role, so keep them until
+you finish the workshop.
+
+The `shop`, `lake` and `analytics` schemas and the `mcp_reader` role live in the Aurora cluster,
+and the reader secret belongs to the stack, so deleting the stack removes them. The Parquet files
+stay in the lake bucket, `pgvector-lake-<account-id>`, until you empty it. CloudFormation cannot
+delete a bucket that holds objects, so empty it before you delete the stack, as the root README's
+[Cost and cleanup](../README.md#cost-and-cleanup) describes.

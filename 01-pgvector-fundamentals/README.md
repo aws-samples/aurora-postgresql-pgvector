@@ -1,13 +1,92 @@
-# Lab 1: pgvector fundamentals
+# Lab 1: pgvector Fundamentals
 
-This lab is one notebook, `pgvector-fundamentals.ipynb`. It loads a 10,002-product Amazon
-catalog into Amazon Aurora PostgreSQL, embeds it with Amazon Titan Text Embeddings V2, and
-measures what pgvector does with it. Each section ends with a printed measurement.
+## Overview
 
-The notebook creates the `products` table that the later labs and the `search_products` agent
-tool read.
+A shopper who searches for "a gift for a toddler who loves trucks" wants toy trucks, even when a
+product description never uses those words. In this lab you build that kind of search over a
+catalog of 10,002 Amazon products in Amazon Aurora PostgreSQL with pgvector.
 
-## Sections
+The lab is one notebook, `pgvector-fundamentals.ipynb`. It embeds every product with Amazon Titan
+Text Embeddings V2, stores the vectors in the `products` table, and measures what pgvector does
+with them. Each section ends with a printed measurement. Lab 4 and Lab 6 read the `products`
+table, and so does the `search_products` agent tool.
+
+## What you will learn
+
+- How to store embeddings in a `vector(1024)` column and find the nearest products by cosine
+  distance.
+- What an HNSW index trades: recall against latency as `hnsw.ef_search` changes.
+- Why a search with a filter can return fewer rows than you asked for, and how
+  `hnsw.iterative_scan` fixes it.
+- How much smaller a `halfvec` index is, and what it costs in recall.
+- How hybrid search fuses a full-text ranking and a vector ranking with reciprocal rank fusion.
+
+## Prerequisites
+
+- Nothing from an earlier lab. This lab creates the data the later labs read.
+- The database settings, an AWS Region, and Amazon Bedrock access to Titan Text Embeddings V2. In
+  the workshop's Code Editor, setup provides them. On your own machine, follow
+  [Set up once](../README.md#set-up-once) in the root README.
+
+## Before you start
+
+From the repository root, run:
+
+```bash
+uv run python -m workshop_common.check 1
+```
+
+When everything is in place, it prints these lines, with your Region on the second:
+
+```text
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+Ready for Lab 1.
+```
+
+A ❌ line names what is missing and the fix. If the database settings are missing, the fix is
+`source ~/.workshop/pg-env.sh`. If the database does not answer, the fix is
+`workshop-refresh-env`, which reloads the settings.
+
+## Run it
+
+In the workshop:
+
+1. Open `01-pgvector-fundamentals/pgvector-fundamentals.ipynb` in Code Editor and choose the
+   kernel named `workshop`. The first cell checks that the kernel runs the repository's `.venv`,
+   and tells you how to choose it if not.
+2. Run the cells from the top. Embedding the catalog is the longest step.
+
+The notebook installs nothing. The packages come from the locked environment.
+
+On your own machine, after [Set up once](../README.md#set-up-once), open the notebook and choose
+the interpreter at `.venv/bin/python` as the kernel. Export the database settings and the Region
+in the shell that starts the editor, so the kernel sees them.
+
+### Load the table without the notebook
+
+If you skipped this lab and a later lab needs `products`, run from the repository root:
+
+```bash
+uv run python 01-pgvector-fundamentals/load_products.py
+```
+
+It embeds the catalog and loads it through the same functions as the notebook, in
+`workshop_common/catalog.py`, then adds the full-text column that `search_products` reads.
+Embedding takes a few minutes. It ends with one line:
+
+```text
+Loaded 10,002 rows into products in <seconds> s: <new> new, <updated> updated. products now holds 10,002 rows.
+```
+
+Running it again replaces the rows with the same values. It keeps the table, so Lab 4's views and
+foreign key stay in place. The script does not build the HNSW and `halfvec` indexes from
+sections 3 and 5 of the notebook, and it removes them if they exist. Searches still work without
+them, by scanning the table.
+
+## How it works
+
+### What each section builds
 
 | Section | What you build | Measurement printed at the end |
 |---------|----------------|--------------------------------|
@@ -18,82 +97,50 @@ tool read.
 | 5 | `halfvec` expression index on `(embedding::halfvec(1024))` | Index sizes from `pg_relation_size` and recall against the `vector` index |
 | 6 | Generated `tsvector` column, GIN index and reciprocal rank fusion (k = 60) | Top-1 rate, top-10 rate and MRR on 40 exact-attribute queries |
 
-The recall and latency numbers come from the run itself and shift a little between runs,
-because HNSW graph construction is not deterministic. If a run reaches a recall of 1.0 at every
+The recall and latency numbers come from the run itself and shift a little between runs, because
+HNSW graph construction is not deterministic. If a run reaches a recall of 1.0 at every
 `ef_search`, the notebook says so.
 
-## Run it in the workshop
+### The `search_products` tool
 
-1. Open the notebook in Code Editor and choose the kernel named `workshop`. The first cell
-   checks that the kernel runs the repository's `.venv` and tells you how to pick it if not.
-2. Run `source ~/.workshop/pg-env.sh` in a terminal before you start the kernel, so the notebook
-   sees `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Run the cells from the top. Embedding
-   the catalog is the longest step.
-
-The notebook installs nothing. The packages come from the locked environment.
-
-## Run it locally
-
-You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
-pgvector 0.8 or later, and AWS credentials that can call `amazon.titan-embed-text-v2:0` in your
-Region.
-
-Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.
-A package manager's older 3.14.x, such as Homebrew's, does not satisfy the exact pin, and
-uv 0.11.21 cannot download this patch release (`uv python install 3.14.11` fails with "No
-download found"). `uv sync --locked` then finds the interpreter through the `.python-version`
-file.
-
-Option for a laptop only: if you cannot install 3.14.11, run `export UV_PYTHON=3.14` to make uv
-use any 3.14.x interpreter. Results may differ from CI and the hosted environment, which run
-3.14.11. `UV_PYTHON` affects every uv project in that shell, so run `unset UV_PYTHON` when you are
-done.
-
-```bash
-# From the repository root
-uv sync --locked
-export AWS_REGION=us-west-2
-export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
-```
-
-Open the notebook and choose the interpreter at `.venv/bin/python` as the kernel. Set
-`PGSSLMODE=disable` only for a local database without TLS; the default is `require`.
-
-Titan V2 is enabled by default in Amazon Bedrock. If a call fails with an access error, confirm
-that your credentials allow `bedrock:InvokeModel` on that model in your Region.
-
-## The `search_products` tool
-
-`workshop_common/tools/products.py` exposes the section 6 query as a Strands `@tool`:
+`workshop_common/tools/products.py` offers the section 6 query as a Strands `@tool`:
 
 ```python
 search_products(query: str, max_results: int = 5, category: str | None = None) -> dict
 ```
 
-- It embeds the query, ranks the catalog by cosine distance and by full-text rank (50
-  candidates each), and fuses the two rankings with reciprocal rank fusion (k = 60). Exact
-  words such as a model number and descriptions by meaning both work. A word with a leading
-  `-` excludes the products that contain it.
+- It embeds the query, ranks the catalog by cosine distance and by full-text rank (50 candidates
+  each), and fuses the two rankings with reciprocal rank fusion (k = 60). Exact words such as a
+  model number and descriptions by meaning both work. A word with a leading `-` excludes the
+  products that contain it.
 - `max_results` is clamped to 1 through 20.
 - In the same transaction it runs `SET LOCAL hnsw.ef_search = 100`, because HNSW returns at most
   `ef_search` rows (40 by default) and the vector list needs 50. With `category` set, it also
   runs `SET LOCAL hnsw.iterative_scan = relaxed_order`, so a narrow category still returns the
   number of rows you asked for.
 - It returns `{"query", "category", "count", "results"}`. If `category` matches no product,
-  `count` is 0 and a `hint` lists the valid categories. If the query is blank, the database
-  settings are missing or unreachable, or the `products` table does not exist, it returns
-  `{"error", "fix"}`, and the fix names this module or the settings script.
+  `count` is 0 and a `hint` lists the valid categories.
+- It returns `{"error", "fix"}` instead when the query is blank, the database settings are
+  missing or the database does not answer, or the `products` table is missing, empty or without
+  its full-text column. The fix names `load_products.py` and Lab 1, or the settings command.
 
-The tests in `tests/test_products.py` run it against a real PostgreSQL with pgvector. Set
-`PGHOST` (and `PGSSLMODE=disable` for a local database without TLS) to run them. The test
-role needs `CREATEDB`: one test creates and drops a scratch database to check the missing-table
-error.
-
-## Dataset
+### The dataset
 
 `data/amazon.csv` is a sample of the
 [Amazon Product Dataset 2020](https://www.kaggle.com/datasets/promptcloud/amazon-product-dataset-2020)
 with 10,002 products. The notebook uses the name, category path, selling price, description,
 specification, image and product URL. The top-level category is the first part of the
-` | `-separated category path; 830 products have no category and are stored as
-`Uncategorized`.
+` | `-separated category path. 830 products have no category and are stored as `Uncategorized`.
+
+### Tests
+
+`tests/test_products.py` runs the tool against a real PostgreSQL with pgvector, and
+`tests/test_lab1_load.py` checks that the notebook and `load_products.py` build the same table.
+Set `PGHOST`, and `PGSSLMODE=disable` for a local database without TLS, to run them. The test
+role needs `CREATEDB`, because one test creates and drops a scratch database.
+
+## Clean up
+
+Keep the `products` table while you work through the workshop. Lab 4 and Lab 6 read it, and
+Lab 4's views and a foreign key depend on it. The table lives in the Aurora cluster, so deleting
+the stack removes it.

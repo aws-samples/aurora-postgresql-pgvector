@@ -1,4 +1,6 @@
-# Lab 5: semantic caching and agent memory with Valkey
+# Lab 5: Semantic Caching and Agent Memory
+
+## Overview
 
 This lab puts Amazon ElastiCache for Valkey in front of and behind a travel agent:
 
@@ -11,21 +13,56 @@ This lab puts Amazon ElastiCache for Valkey in front of and behind a travel agen
 The agent is a Strands agent with one tool, `search_travel_knowledge`, which searches 500 travel
 sentences stored in Amazon Aurora PostgreSQL with pgvector.
 
-## Files
+## What you will learn
 
-| File | Purpose |
-|------|---------|
-| `load_travel_knowledge_base.py` | Creates `travel_knowledge_base`, embeds the CSV sentences with Titan V2 and loads them |
-| `cache.py` | `SemanticCache`: the `semantic_cache` vector index, `lookup` and `store` |
-| `agent.py` | `build_agent(session_id)` and a command-line entry point |
-| `app.py` | Streamlit chat with the cache in front of the agent |
-| `travel_knowledge_base.csv` | The 500 sentences and their categories |
-| `env.example` | The environment variables the lab reads |
-| `../workshop_common/tools/travel.py` | The `search_travel_knowledge` tool |
-| `../workshop_common/valkey_memory.py` | `ValkeySessionRepository`: stores a Strands session in Valkey |
-| `../workshop_common/valkey_connection.py` | `valkey_client`, the settings errors and the messages and exit codes for a Valkey failure |
+- How a semantic cache matches a new question to a stored one by vector similarity, and how the
+  threshold trades more hits against wrong answers.
+- How to create a vector index in Amazon ElastiCache for Valkey and run a nearest-neighbor search
+  on it.
+- How to keep a Strands agent's conversation in Valkey, so that another process can continue it
+  after a restart.
+- What an agent does when its memory store stops answering.
 
-## Create the cache
+## Prerequisites
+
+- Nothing from an earlier lab. This lab does not read the `products` table.
+- The database settings, an AWS Region, and Amazon Bedrock access to Titan Text Embeddings V2 and
+  Claude Haiku 5.5. In the workshop's Code Editor, setup provides them. On your own machine,
+  follow [Set up once](../README.md#set-up-once) in the root README.
+- Permission to create an ElastiCache Serverless cache and a security group in the stack's VPC.
+  You create both in task 1.
+- On your own machine, a host inside the cache's VPC. The cache has no public endpoint.
+
+## Before you start
+
+From the repository root, run:
+
+```bash
+uv run python -m workshop_common.check 5
+```
+
+At the start of the lab, the Valkey line is ❌ and the check exits with 1, because you create the
+cache in task 1. Start task 1 when the other lines are ✅:
+
+```text
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+❌ Lab 5 Valkey cache: VALKEY_HOST is not set. Fix: Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.
+Not ready for Lab 5. Fix each ❌ line, then run this check again.
+```
+
+After you create the cache and export `VALKEY_HOST`, it prints:
+
+```text
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+✅ Lab 5 Valkey cache: VALKEY_HOST is set.
+Ready for Lab 5.
+```
+
+## Run it
+
+### Create the cache
 
 Vector search on ElastiCache Serverless needs Valkey 9.0 or later, so the cache is created with
 major engine version 9:
@@ -64,10 +101,10 @@ export VALKEY_HOST=<Host from the output>
 export VALKEY_PORT=6379
 ```
 
-## Run it in the workshop
+### Load the knowledge and ask
 
-Run every command from the repository root, in a terminal where you have run
-`source ~/.workshop/pg-env.sh` and exported `VALKEY_HOST`.
+Run every command from the repository root, in a terminal that has the database settings and
+`VALKEY_HOST`. In the workshop's Code Editor, terminals load the database settings for you.
 
 1. Load the travel knowledge base into Aurora. The loader calls Titan V2 once per sentence, so
    it takes a minute or two:
@@ -113,7 +150,7 @@ Run every command from the repository root, in a terminal where you have run
 
    The sidebar shows the session ID. "New conversation" starts a new session.
 
-## If Valkey stops answering
+### If Valkey stops answering
 
 The agent saves every message to Valkey as it is added, so it cannot answer while Valkey is
 unreachable:
@@ -132,7 +169,23 @@ unreachable:
 A connection that Valkey closes, for example with `CLIENT KILL`, is opened again at the next
 command without an error.
 
-## How the semantic cache works
+### On your own machine
+
+You need a Valkey 9 endpoint in cluster mode with the search module and TLS, such as the cache
+from task 1, and AWS credentials that can call `amazon.titan-embed-text-v2:0` and
+`global.anthropic.claude-haiku-5-5` in your Region. Set the endpoint next to the database
+settings:
+
+```bash
+export VALKEY_HOST=<endpoint> VALKEY_PORT=6379
+```
+
+The lab connects with `valkey.cluster.ValkeyCluster` over TLS, the only client ElastiCache
+Serverless supports. `env.example` lists every variable the lab reads.
+
+## How it works
+
+### How the semantic cache works
 
 `SemanticCache(client, threshold=0.90, ttl_seconds=3600)` creates this index when it is missing:
 
@@ -160,7 +213,7 @@ The app does not store an answer when a tool returned an error. A cache hit skip
 app still adds the question and the stored answer to the agent's memory, so a follow-up such as
 "And how do I get around?" sees that turn.
 
-## How the memory works
+### How the memory works
 
 `ValkeySessionRepository` (in `workshop_common/valkey_memory.py`) implements every abstract
 method of the Strands `SessionRepository` and is used through `RepositorySessionManager`. Every
@@ -181,36 +234,7 @@ names one key and no pipeline is a transaction. IDs may hold only letters, digit
 `-`, so one ID can never reach another session's keys. `list_messages` raises a `SessionException`
 that names the message number when a message in the sorted set has expired or been deleted.
 
-## Run it locally
-
-You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
-pgvector 0.8 or later, a Valkey 9 endpoint in cluster mode with the search module and TLS (the
-cache from Lab 5), and AWS credentials that can call `amazon.titan-embed-text-v2:0` and
-`global.anthropic.claude-haiku-5-5` in your Region.
-
-Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.
-A package manager's older 3.14.x, such as Homebrew's, does not satisfy the exact pin, and
-uv 0.11.21 cannot download this patch release (`uv python install 3.14.11` fails with "No
-download found"). `uv sync --locked` then finds the interpreter through the `.python-version`
-file.
-
-Option for a laptop only: if you cannot install 3.14.11, run `export UV_PYTHON=3.14` to make uv
-use any 3.14.x interpreter. Results may differ from CI and the hosted environment, which run
-3.14.11. `UV_PYTHON` affects every uv project in that shell, so run `unset UV_PYTHON` when you are
-done.
-
-```bash
-uv sync --locked
-export AWS_REGION=us-west-2
-export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
-export VALKEY_HOST=<endpoint> VALKEY_PORT=6379
-```
-
-The app connects with `valkey.cluster.ValkeyCluster` over TLS, the only client ElastiCache
-Serverless supports. `env.example` lists these variables. Set `PGSSLMODE=disable` only for a
-local database without TLS; the default is `require`.
-
-## Tool contract
+### Tool contract
 
 ```python
 search_travel_knowledge(query: str, k: int = 5) -> dict
@@ -221,7 +245,21 @@ nearest first. `k` is clamped to 1 through 10. It returns `{"error": ..., "fix":
 raising when the query is blank, `PGHOST` is not set, the database is unreachable, or
 `travel_knowledge_base` does not exist (run `load_travel_knowledge_base.py`).
 
-## Tests
+### Files
+
+| File | Purpose |
+|------|---------|
+| `load_travel_knowledge_base.py` | Creates `travel_knowledge_base`, embeds the CSV sentences with Titan V2 and loads them |
+| `cache.py` | `SemanticCache`: the `semantic_cache` vector index, `lookup` and `store` |
+| `agent.py` | `build_agent(session_id)` and a command-line entry point |
+| `app.py` | Streamlit chat with the cache in front of the agent |
+| `travel_knowledge_base.csv` | The 500 sentences and their categories |
+| `env.example` | The environment variables the lab reads, for use outside the workshop |
+| `../workshop_common/tools/travel.py` | The `search_travel_knowledge` tool |
+| `../workshop_common/valkey_memory.py` | `ValkeySessionRepository`: stores a Strands session in Valkey |
+| `../workshop_common/valkey_connection.py` | `valkey_client`, the settings errors and the messages and exit codes for a Valkey failure |
+
+### Tests
 
 ```bash
 uv run pytest tests/test_valkey_memory.py tests/test_travel_tool.py tests/test_valkey_app.py
@@ -234,3 +272,32 @@ through `ValkeyCluster`, when `VALKEY_HOST` is set; they skip without it. The ap
 the server with `CLIENT PAUSE` to check that the next question works once it answers again.
 CI starts the container pinned in `workshop_common/pins.py` as a single-node cluster (see
 `.github/workflows/ci.yml`).
+
+## Clean up
+
+Lab 6 can keep its conversation in this cache, so keep it until you finish the workshop. The
+`travel_knowledge_base` table lives in the Aurora cluster and goes with the stack. The cache and
+its security group do not belong to the stack. Delete them before you delete the stack, because
+the stack cannot delete its VPC while the security group is still in it.
+
+1. Delete the cache:
+
+   ```bash
+   aws elasticache delete-serverless-cache --serverless-cache-name azflights-cache --region "$AWS_REGION"
+   ```
+
+2. Wait until the cache is gone. This loop checks every 15 seconds. If you press Ctrl-C, the
+   deletion continues, because the loop only watches it:
+
+   ```bash
+   while aws elasticache describe-serverless-caches --serverless-cache-name azflights-cache --region "$AWS_REGION" > /dev/null 2>&1; do echo "The cache is still deleting"; sleep 15; done
+   ```
+
+3. Delete the security group:
+
+   ```bash
+   aws ec2 delete-security-group --group-id "$(aws ec2 describe-security-groups --filters Name=group-name,Values=azflights-cache-sg --query 'SecurityGroups[0].GroupId' --output text --region "$AWS_REGION")" --region "$AWS_REGION"
+   ```
+
+   If it reports `DependencyViolation`, the cache is still deleting. Run step 2 again, then this
+   command.

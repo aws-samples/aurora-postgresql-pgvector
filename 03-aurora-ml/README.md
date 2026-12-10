@@ -1,31 +1,33 @@
-# Lab 3: In-database AI with Aurora machine learning
+# Lab 3: In-Database AI with Aurora ML
 
-In this lab Amazon Aurora PostgreSQL calls Amazon Bedrock from SQL. The `aws_ml` extension adds
-`aws_bedrock.invoke_model_get_embeddings`, which turns text into a Titan Text Embeddings V2
-vector, and `aws_bedrock.invoke_model`, which sends a request to Claude and returns its reply.
-A Strands agent uses SQL functions built on these calls as its tools, so the embedding and the
-review summary are computed in the database and the Python process only runs queries.
+## Overview
 
-## What runs where
+A movie site wants "a heist movie with a twist" to return movies, and wants a short summary of
+what reviewers said about each one. In this lab, Amazon Aurora PostgreSQL calls Amazon Bedrock
+from SQL to do both. The `aws_ml` extension adds `aws_bedrock.invoke_model_get_embeddings`, which
+turns text into a Titan Text Embeddings V2 vector, and `aws_bedrock.invoke_model`, which sends a
+request to Claude and returns its reply.
 
-| Step | Where it runs | How |
-| --- | --- | --- |
-| Embed each movie (title, overview, keywords, genres, cast) | Inside Aurora | `movie.generate_movie_embeddings()` calls `aws_bedrock.invoke_model_get_embeddings`; `fill_embeddings.py` runs it in several sessions |
-| Embed a search phrase and rank movies | Inside Aurora | `movie.get_top6_movies(text)` and the `search_movies` query use `movie_embedding <=> ...` |
-| Summarize a movie's reviews with Claude | Inside Aurora | `movie.get_reviews_summary(bigint)` calls `aws_bedrock.invoke_model` |
-| Choose tools, call them, write the answer | Python (Strands agent) | `agent.py` and `app.py` call Claude through Bedrock |
+A Strands agent uses SQL functions built on these calls as its tools. The embedding and the
+review summary are computed in the database, and the Python process only runs queries.
 
-The vectors are 1024 dimensions, stored in `movie.movies.movie_embedding` with an HNSW index for
-cosine distance. The embedding model is `amazon.titan-embed-text-v2:0`; the review summaries use
-`global.anthropic.claude-sonnet-5-5`.
+## What you will learn
+
+- How Aurora machine learning calls Bedrock from SQL, for embeddings and for Claude.
+- How to embed a whole table inside the database, in batches that several sessions share
+  without waiting for one another.
+- How SQL functions become an agent's tools, so search and summaries run in the database instead
+  of in the agent's Python code.
 
 ## Prerequisites
 
+- Nothing from an earlier lab. This lab does not read the `products` table.
 - Aurora PostgreSQL 18.6 with the `vector` and `aws_ml` extensions. Creating `aws_ml` needs a user
   with `rds_superuser`.
 - An IAM role attached to the cluster with the `Bedrock` feature name, allowing
-  `bedrock:InvokeModel` on the two models above. The workshop template creates and attaches it. Outside
-  the workshop, create the role and attach it:
+  `bedrock:InvokeModel` on `amazon.titan-embed-text-v2:0` and
+  `global.anthropic.claude-sonnet-5-5`. The workshop template creates and attaches it. Outside the
+  workshop, create the role and attach it:
 
   ```bash
   aws rds add-role-to-db-cluster \
@@ -40,7 +42,29 @@ cosine distance. The embedding model is `amazon.titan-embed-text-v2:0`; the revi
   own Region.
 - `psql`, `gunzip` and the repository's Python environment (`uv sync --locked`).
 
-## Set up the database
+## Before you start
+
+From the repository root, run:
+
+```bash
+uv run python -m workshop_common.check 3
+```
+
+When everything is in place, it prints these lines, with your Region on the second:
+
+```text
+✅ Database: the settings are loaded and the database answers.
+✅ AWS Region: us-west-2.
+Ready for Lab 3.
+```
+
+A ❌ line names what is missing and the fix. The check does not look at the `movie` schema or the
+`aws_ml` extension. The setup below creates them, and the tools say what is missing if a step was
+skipped.
+
+## Run it
+
+### Set up the database
 
 From the repository root, load the database settings and run the setup file:
 
@@ -55,7 +79,7 @@ schema with 9,985 movies and their reviews) when `movie.movies` does not exist y
 the HNSW index `movies_embedding_hnsw_idx`. It does not embed the movies. You can run it again at
 any time: it does not reload the data or change a vector.
 
-## Embed the movies
+### Embed the movies
 
 Embedding makes one Amazon Bedrock call per movie, 9,985 on a fresh load. The workshop started
 this when it created your environment. Check how far it got:
@@ -92,7 +116,7 @@ From psql, one session at a time, the same work is:
 psql -c "CALL movie.generate_movie_embeddings()"
 ```
 
-### Embed one movie yourself
+#### Embed one movie yourself
 
 Once every movie has an embedding, add a movie of your own. Write the title and the overview, and
 add a few keywords:
@@ -128,7 +152,7 @@ LIMIT 5;
 A small distance means a close match. Change the overview, set `movie_embedding` back to `NULL` for
 your row, run the procedure again, and compare the neighbours.
 
-## Try the SQL
+### Try the SQL
 
 ```bash
 psql -c "SELECT id, title FROM movie.get_top6_movies('a heist movie with a twist')"
@@ -138,9 +162,10 @@ psql -c "SELECT movie.get_reviews_summary(12)"
 `get_reviews_summary` joins the movie's reviews, sends them to Claude with a request that holds only
 `anthropic_version`, `max_tokens` and `messages`, and returns the text of the reply. The reply
 holds several content blocks, so the function takes the text from the blocks whose `type` is
-`text` instead of reading the first block. It returns a sentence saying so when the movie has no reviews.
+`text` instead of reading the first block. It returns a sentence saying so when the movie has no
+reviews.
 
-## Run the agent
+### Run the agent
 
 ```bash
 uv run python 03-aurora-ml/agent.py "Suggest a heist movie with a twist and summarize its reviews"
@@ -150,7 +175,22 @@ uv run streamlit run 03-aurora-ml/app.py
 The script prints each tool call and its outcome, then the answer. The app streams the answer and
 shows each tool call in an expander with its input and result.
 
-## The tools
+## How it works
+
+### What runs where
+
+| Step | Where it runs | How |
+| --- | --- | --- |
+| Embed each movie (title, overview, keywords, genres, cast) | Inside Aurora | `movie.generate_movie_embeddings()` calls `aws_bedrock.invoke_model_get_embeddings`; `fill_embeddings.py` runs it in several sessions |
+| Embed a search phrase and rank movies | Inside Aurora | `movie.get_top6_movies(text)` and the `search_movies` query use `movie_embedding <=> ...` |
+| Summarize a movie's reviews with Claude | Inside Aurora | `movie.get_reviews_summary(bigint)` calls `aws_bedrock.invoke_model` |
+| Choose tools, call them, write the answer | Python (Strands agent) | `agent.py` and `app.py` call Claude through Bedrock |
+
+The vectors are 1024 dimensions, stored in `movie.movies.movie_embedding` with an HNSW index for
+cosine distance. The embedding model is `amazon.titan-embed-text-v2:0`; the review summaries use
+`global.anthropic.claude-sonnet-5-5`.
+
+### The tools
 
 The tools are in `workshop_common/tools/auroraml.py`. Each runs a parameterized SQL statement and
 returns a JSON dict.
@@ -163,12 +203,12 @@ returns a JSON dict.
 
 When a prerequisite is missing, a tool returns `{"error": ..., "fix": ...}` and the `fix` names
 Lab 3. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
-schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no embeddings yet, and, for
-`summarize_reviews`, an id that no movie has. Other errors raise. That includes an error from
-Bedrock through the cluster, such as a missing model access or a cluster role without
-`bedrock:InvokeModel`; the agent reports the message to the user.
+schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no
+embeddings yet, and, for `summarize_reviews`, an id that no movie has. Other errors raise. That
+includes an error from Bedrock through the cluster, such as missing model access or a cluster
+role without `bedrock:InvokeModel`. The agent reports the message to the user.
 
-## Check it on a cluster
+### Check it on a cluster
 
 Run these from the repository root after `source ~/.workshop/pg-env.sh`.
 
@@ -198,7 +238,7 @@ psql -c "SELECT indexdef FROM pg_indexes WHERE indexname = 'movies_embedding_hns
 uv run python 03-aurora-ml/agent.py "Suggest a heist movie with a twist and summarize its reviews"
 ```
 
-## Tests
+### Tests
 
 ```bash
 uv run pytest tests/test_auroraml_tools.py tests/test_auroraml_app.py
@@ -207,11 +247,14 @@ uv run pytest tests/test_auroraml_tools.py tests/test_auroraml_app.py
 Aurora machine learning exists only on Aurora, so the tests create a stand-in `aws_bedrock` schema
 in a scratch PostgreSQL database. Its two functions have the documented signatures, log every call,
 and reject a request that does not match what the lab sends. The tests load a 40-movie slice,
-run the real `functions.sql` and the tools against it, and check that the search orders by cosine
-distance, that `k` is clamped, that the summary uses the text blocks, and that a second embedding run
-changes no row, that two sessions embed every movie once, that a throttled call is retried, and that
-setup runs twice without reloading anything. The stand-in is not part of the lab.
+run the real `functions.sql` and the tools against it. They check that the search orders by
+cosine distance, that `k` is clamped, that the summary uses the text blocks, that a second
+embedding run changes no row, that two sessions embed every movie once, that a throttled call is
+retried, and that setup runs twice without reloading anything. The stand-in is not part of the lab.
 
-## License
+## Clean up
 
-Released under the [MIT-0 License](https://spdx.org/licenses/MIT-0.html).
+Nothing in this lab lives outside the stack. The `movie` schema, its embeddings and its
+functions are in the Aurora cluster, and the IAM role that lets the cluster call Bedrock belongs
+to the stack. Deleting the stack removes them. Outside the workshop, detach the role with
+`aws rds remove-role-from-db-cluster` when you no longer need it.
