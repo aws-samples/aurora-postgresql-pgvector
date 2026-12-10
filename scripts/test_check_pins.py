@@ -555,7 +555,8 @@ def test_tests_directories_are_not_scanned(checker, tmp_path):
 def test_main_prints_summary_and_exit_code(checker, tmp_path, capsys):
     python_tree(tmp_path)
     write(tmp_path, ".github/workflows/ci.yml",
-          f'run: docker run {pinned_image()}\npython-version: "{python_pins()}"\n')
+          f'permissions:\n  contents: read\nrun: docker run {pinned_image()}\n'
+          f'python-version: "{python_pins()}"\n')
     write(tmp_path, f"{LAB}/a.py", "temperature = 0.5\n")
     assert checker.main() == 1
     out = capsys.readouterr().out.splitlines()
@@ -1178,3 +1179,45 @@ def test_main_runs_the_pip_install_rule(checker, tmp_path, capsys):
 
     assert checker.main() == 1
     assert "pip install nbformat must name an exact" in capsys.readouterr().out
+
+
+# --- workflow permissions ---------------------------------------------------------------------
+
+WORKFLOW_JOBS = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+NO_PERMISSIONS = (
+    "no top-level permissions block; add one that grants contents: read, and widen it only in "
+    "a job that needs more"
+)
+
+
+@pytest.mark.parametrize("permissions", ["permissions:\n  contents: read\n", "permissions: {}\n"])
+def test_a_workflow_with_a_top_level_permissions_block_passes(checker, tmp_path, permissions):
+    write(tmp_path, ".github/workflows/ci.yml", f"name: CI\n{permissions}{WORKFLOW_JOBS}")
+
+    assert checker.check_workflow_permissions() == []
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "release.yaml"])
+def test_a_workflow_without_a_top_level_permissions_block_is_flagged(checker, tmp_path, name):
+    write(tmp_path, f".github/workflows/{name}", f"name: CI\n{WORKFLOW_JOBS}")
+
+    assert checker.check_workflow_permissions() == [f".github/workflows/{name}:1: {NO_PERMISSIONS}"]
+
+
+def test_permissions_set_only_inside_a_job_do_not_count(checker, tmp_path):
+    job_permissions = "    permissions:\n      contents: read\n    steps:"
+    job_only = WORKFLOW_JOBS.replace("    steps:", job_permissions)
+    write(tmp_path, ".github/workflows/ci.yml", f"name: CI\n{job_only}")
+
+    assert checker.check_workflow_permissions() == [f".github/workflows/ci.yml:1: {NO_PERMISSIONS}"]
+
+
+def test_the_real_workflows_pass_the_permissions_rule():
+    assert load_checker().check_workflow_permissions() == []
+
+
+def test_main_runs_the_permissions_rule(checker, tmp_path, capsys):
+    python_tree(tmp_path)
+
+    assert checker.main() == 1
+    assert f".github/workflows/ci.yml:1: {NO_PERMISSIONS}" in capsys.readouterr().out

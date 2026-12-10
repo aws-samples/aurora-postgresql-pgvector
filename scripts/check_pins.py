@@ -217,15 +217,19 @@ def check_requires_python():
     return problems
 
 
+def workflow_files():
+    """Return the GitHub Actions workflow files, ``.yml`` then ``.yaml``."""
+    workflows = ROOT / ".github" / "workflows"
+    return sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml"))
+
+
 def check_ci_python_version():
     """Return a problem for each workflow ``python-version`` other than the pin.
 
     ``ci.yml`` must set one. A missing ``ci.yml`` is reported once, by ``check_ci_workflow``.
     """
     problems = []
-    workflows = ROOT / ".github" / "workflows"
-    files = sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml"))
-    for path in files:
+    for path in workflow_files():
         relative = relative_path(path)
         text = path.read_text(encoding="utf-8")
         found = list(CI_PYTHON_VERSION.finditer(text))
@@ -318,15 +322,31 @@ def pip_problem(where, requirement, locked):
 def check_workflow_pip_installs():
     """Return problems for each workflow ``pip install`` that is not exact or not as locked."""
     locked = locked_versions()
-    workflows = ROOT / ".github" / "workflows"
     problems = []
-    for path in sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml")):
+    for path in workflow_files():
         relative = relative_path(path)
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             found = WORKFLOW_PIP_INSTALL.search(line)
             for requirement in pip_requirements(found.group(1)) if found else []:
                 problems.extend(pip_problem(f"{relative}:{number}", requirement, locked))
     return problems
+
+
+WORKFLOW_PERMISSIONS = re.compile(r"^permissions:", re.MULTILINE)
+
+
+def check_workflow_permissions():
+    """Return a problem for each workflow without a top-level ``permissions`` block.
+
+    Without one, every job's ``GITHUB_TOKEN`` gets the repository's default permissions,
+    which can include write access. A job that needs more widens the block for itself.
+    """
+    return [
+        f"{relative_path(path)}:1: no top-level permissions block; add one that grants "
+        "contents: read, and widen it only in a job that needs more"
+        for path in workflow_files()
+        if not WORKFLOW_PERMISSIONS.search(path.read_text(encoding="utf-8"))
+    ]
 
 
 def aurora_prose_rule():
@@ -524,7 +544,7 @@ def collect_problems():
 def main():
     """Run every check and report."""
     problems = (collect_problems() + check_ci_workflow() + check_python_version()
-                + check_workflow_pip_installs())
+                + check_workflow_pip_installs() + check_workflow_permissions())
     for problem in problems:
         print(problem)
     print(f"check_pins: {len(problems)} problem(s)")
