@@ -208,6 +208,27 @@ def test_an_unreachable_database_keeps_every_line_and_gives_the_connection_fix(
     assert lines[0].startswith(FAIL) and lines[2].startswith(FAIL) and lines[3].startswith(WARN)
 
 
+def test_a_multi_line_driver_error_still_prints_one_line_per_prerequisite(
+    workshop_env, no_outside_calls, monkeypatch, capsys
+):
+    """libpq ends a socket error with a tab and a question on a second line."""
+    monkeypatch.setenv("PGHOST", "/nonexistent-socket-dir")
+    monkeypatch.setenv("PGPORT", "1")
+
+    code, lines = run("1", capsys)
+
+    assert code == 1
+    assert len(lines) == len(ALL_PASS[1])
+    assert lines[0].startswith(f"{FAIL} Database: could not connect to the database: ")
+    assert "\t" not in lines[0]
+    assert "?. Fix:" not in lines[0]
+    assert ". Is the server" in lines[0]
+    assert lines[0].endswith(
+        "? Fix: Run `workshop-refresh-env` to reload PGHOST, PGPORT, PGUSER and PGPASSWORD, then "
+        "check that the Aurora cluster is available."
+    )
+
+
 def test_no_pghost_and_no_region_are_crosses_with_commands(
     workshop_env, no_outside_calls, monkeypatch, tmp_path, capsys
 ):

@@ -143,7 +143,21 @@ def line(prerequisite: Prerequisite, required: bool, outcome: Outcome) -> str:
     if isinstance(outcome, str):
         return f"{PASS} {label}: {outcome}."
     mark = FAIL if required else WARN
-    return f"{mark} {label}: {outcome['error'].rstrip('.')}. Fix: {outcome['fix']}"
+    return f"{mark} {label}: {sentence(outcome['error'])} Fix: {outcome['fix']}"
+
+
+def sentence(error: str) -> str:
+    """Return ``error`` on one line, ending with one full stop or its own question mark.
+
+    A driver message can span lines, such as libpq's hint after a failed connection. Each line
+    becomes a sentence of its own.
+    """
+    text = ""
+    for part in filter(None, (" ".join(line.split()) for line in error.splitlines())):
+        if text and not text.endswith((".", "?", "!", ":")):
+            text += "."
+        text = f"{text} {part}".strip()
+    return text if text.endswith(("?", "!")) else f"{text.rstrip('.')}."
 
 
 def summary(lab: int, blocked: bool, warned: bool) -> str:
