@@ -15,6 +15,7 @@ import shlex
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -22,6 +23,9 @@ sys.path.insert(0, str(ROOT))
 from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off sys.path
     ALLOWED_MODEL_IDS,
     AURORA_ENGINE_VERSION,
+    CLAUDE_HAIKU,
+    CLAUDE_SONNET,
+    PGVECTOR_VERSION,
     POSTGRES_MCP_SERVER_VERSION,
     PYTHON_VERSION,
     STRANDS_VERSION,
@@ -409,6 +413,53 @@ def aurora_prose_rule():
     return re.compile(rf"PostgreSQL (?!{pinned}\b)\d{{2}}\.\d+\b")
 
 
+SHIELDS_BADGE = re.compile(r"img\.shields\.io/badge/([^)?\s\"']+)")
+BADGE_FIELD_SEPARATOR = re.compile(r"(?<!-)-(?!-)")
+VERSION_NUMBER = re.compile(r"\d+(?:\.\d+)+")
+
+
+def claude_version(model_id):
+    """Return the version in a Claude model ID, such as ``5.5`` for ``...claude-sonnet-5-5``."""
+    return ".".join(model_id.rsplit("-", 2)[1:])
+
+
+def badge_pins():
+    """Return each versioned badge's name, as the badge reads, with the version it must state."""
+    return (
+        ("Aurora PostgreSQL", AURORA_ENGINE_VERSION),
+        ("Claude Sonnet", claude_version(CLAUDE_SONNET)),
+        ("Claude Haiku", claude_version(CLAUDE_HAIKU)),
+        ("pgvector", PGVECTOR_VERSION),
+        ("Strands Agents", STRANDS_VERSION),
+    )
+
+
+def badge_text(path):
+    """Return what a shields.io static badge reads: its label and message, without the colour.
+
+    The path is ``label-message-colour``. In it ``--`` is a dash, ``_`` a space and ``__`` an
+    underscore.
+    """
+    fields = BADGE_FIELD_SEPARATOR.split(unquote(path))[:-1]
+    text = " ".join(fields).replace("--", "-").replace("__", "\0").replace("_", " ")
+    return text.replace("\0", "_")
+
+
+def badge_problems(where, line):
+    """Return a problem for each shields.io badge on the line that states a version not pinned.
+
+    The Python badge is held by ``check_readme_python_version``.
+    """
+    problems = []
+    for match in SHIELDS_BADGE.finditer(line):
+        text = badge_text(match.group(1))
+        for name, pinned in badge_pins():
+            stated = VERSION_NUMBER.findall(text[len(name):]) if text.startswith(name) else []
+            if any(version != pinned for version in stated):
+                problems.append(f"{where}: {name} badge must state {pinned}")
+    return problems
+
+
 def scanned_files():
     """Yield every file under the existing SCANNED_PATHS whose suffix is scanned.
 
@@ -481,6 +532,7 @@ def check_line(where, relative, line):
             problems.append(f"{where}: {reason}")
     if aurora_prose_rule().search(line):
         problems.append(f"{where}: Aurora version prose")
+    problems.extend(badge_problems(where, line))
     problems.extend(valkey_major_problems(where, line))
     problems.extend(valkey_image_problems(where, line))
     return problems + sdk_problems(where, relative, line)

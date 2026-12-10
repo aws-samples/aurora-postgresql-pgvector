@@ -275,6 +275,68 @@ def test_aurora_prose_rule_uses_the_pinned_version(checker, tmp_path, monkeypatc
     assert problems_for(checker, tmp_path, "a.md", "PostgreSQL 18.7\n") == []
 
 
+# --- README badges ----------------------------------------------------------------------------
+
+def badge_line(path):
+    return f"[![x](https://img.shields.io/badge/{path}?style=for-the-badge)](https://example.com)\n"
+
+
+def badge_pins():
+    """Return the version each badge name must state, read from ``workshop_common/pins.py``."""
+    sys.path.insert(0, str(REPO))
+    from workshop_common import pins
+
+    def claude(model_id):
+        return ".".join(model_id.rsplit("-", 2)[1:])
+
+    return {
+        "Aurora PostgreSQL": pins.AURORA_ENGINE_VERSION,
+        "Claude Sonnet": claude(pins.CLAUDE_SONNET),
+        "Claude Haiku": claude(pins.CLAUDE_HAIKU),
+        "pgvector": pins.PGVECTOR_VERSION,
+        "Strands Agents": pins.STRANDS_VERSION,
+    }
+
+
+@pytest.mark.parametrize(("path", "name"), [
+    ("Aurora_PostgreSQL-17.4-527FFF", "Aurora PostgreSQL"),
+    ("Aurora_PostgreSQL-18.6.1-527FFF", "Aurora PostgreSQL"),
+    ("Claude-Sonnet_5.6-D97757", "Claude Sonnet"),
+    ("Claude-Haiku_4.5-D97757", "Claude Haiku"),
+    ("pgvector-0.8.1-4169E1", "pgvector"),
+    ("Strands-Agents_1.47.0-232F3E", "Strands Agents"),
+    ("Strands_Agents-1.47.0-232F3E", "Strands Agents"),
+])
+def test_a_badge_that_states_another_version_than_its_pin_is_flagged(
+        checker, tmp_path, path, name):
+    found = problems_for(checker, tmp_path, "README.md", badge_line(path))
+
+    assert found == [f"{LAB}/README.md:1: {name} badge must state {badge_pins()[name]}"]
+
+
+@pytest.mark.parametrize("path", [
+    "Aurora_PostgreSQL-{Aurora PostgreSQL}-527FFF",
+    "Claude-Sonnet_{Claude Sonnet}-D97757",
+    "pgvector-{pgvector}-4169E1",
+    "Strands-Agents_{Strands Agents}-232F3E",
+    "pgvector-HNSW-4169E1",
+    "Strands-Agents-232F3E",
+    "Amazon-Bedrock-FF9900",
+    "License-MIT--0-green",
+])
+def test_a_badge_with_its_pin_or_without_a_version_passes(checker, tmp_path, path):
+    text = badge_line(path.format_map(badge_pins()))
+
+    assert problems_for(checker, tmp_path, "README.md", text) == []
+
+
+def test_the_badge_rule_reads_the_pins_when_it_runs(checker, tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, "AURORA_ENGINE_VERSION", "18.7")
+
+    assert problems_for(checker, tmp_path, "README.md", badge_line(
+        "Aurora_PostgreSQL-18.7-527FFF")) == []
+
+
 # --- Valkey pins ------------------------------------------------------------------------------
 
 def test_valkey_pins_are_an_exact_bundle_tag_of_the_pinned_major():
