@@ -80,7 +80,7 @@ def test_start_agent_returns_the_problem_when_the_server_does_not_start(
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv on PATH")
-def test_the_cli_exits_1_with_one_message_and_no_traceback_when_the_server_refuses_to_start(
+def test_the_cli_exits_1_with_one_message_and_no_traceback_when_the_server_will_not_start(
     tmp_path, monkeypatch
 ):
     runner = tmp_path / "run_agent.py"
