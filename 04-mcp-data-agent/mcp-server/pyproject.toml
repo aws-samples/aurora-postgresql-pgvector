@@ -3,7 +3,7 @@ name = "pgvector-workshop-mcp-server"
 version = "0.0.0"
 description = "The AWS Labs PostgreSQL MCP server for lab 4, locked apart from the root project"
 requires-python = "==3.13.*"
-dependencies = ["awslabs.postgres-mcp-server==1.2.5"]
+dependencies = ["awslabs.postgres-mcp-server==1.2.6"]
 
 [tool.uv]
 package = false

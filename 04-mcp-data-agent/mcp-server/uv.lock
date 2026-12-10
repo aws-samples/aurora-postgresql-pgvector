@@ -53,7 +53,7 @@ wheels = [
 
 [[package]]
 name = "awslabs-postgres-mcp-server"
-version = "1.2.5"
+version = "1.2.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiorwlock" },
@@ -65,9 +65,9 @@ dependencies = [
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/88/96/a394cd39b15253f5df7af1683b06e5eb7c885791c96796aaffa183176795/awslabs_postgres_mcp_server-1.2.5.tar.gz", hash = "sha256:651a6b534fa00e957defeb1d67b8023baaf3ab5cb28fcecbb3c2310879147979", size = 535961, upload-time = "2026-11-17T23:47:38.32Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/fb/f0583d6b931a762130bc26108a7fcacca5f89cb74805af923d1216da7d48/awslabs_postgres_mcp_server-1.2.6.tar.gz", hash = "sha256:c6b2a13d88ab023688a3482364782e5eec725b92345cbd406791e29e70c6e6b6", size = 538024, upload-time = "2026-12-10T01:13:31.196Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/13/cf/999dd40588c4cb47279f95511c66b3432216c0c27b863e8cb55980d58ccf/awslabs_postgres_mcp_server-1.2.5-py3-none-any.whl", hash = "sha256:024b208ee6f518bc6f52733bc3bb81e78da338af50150530a423cc8566bb77f2", size = 169169, upload-time = "2026-11-17T23:47:36.577Z" },
+    { url = "https://files.pythonhosted.org/packages/00/5a/76c43eac48b02aed5923f8ba9a7475b33f016da43f3f23fe7790e86e787f/awslabs_postgres_mcp_server-1.2.6-py3-none-any.whl", hash = "sha256:46a6f72893b63c208892d29a49a6d4dd1ce7bc46b75365ae67f88f0d6998b41c", size = 169677, upload-time = "2026-12-10T01:13:29.708Z" },
 ]
 
 [[package]]
@@ -401,7 +401,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "awslabs-postgres-mcp-server", specifier = "==1.2.5" }]
+requires-dist = [{ name = "awslabs-postgres-mcp-server", specifier = "==1.2.6" }]
 
 [[package]]
 name = "psycopg"

@@ -15,7 +15,7 @@ customers have no names or emails.
 | --- | --- |
 | `agent.py` / `app.py` | A Strands agent (Claude on Amazon Bedrock) and a Streamlit chat. They see two tools: `run_query` and `get_table_schema` |
 | `workshop_common/tools/analytics.py` | Starts the MCP server as a child process over stdio and hides every tool except those two |
-| `mcp-server/` | The server's own Python project and lock file: `awslabs.postgres-mcp-server==1.2.5` |
+| `mcp-server/` | The server's own Python project and lock file: `awslabs.postgres-mcp-server==1.2.6` |
 | RDS Data API | Carries each statement to Aurora. The agent needs no database network path and no password |
 | `mcp_reader` | The database role the server logs in as, with the password from a Secrets Manager secret |
 

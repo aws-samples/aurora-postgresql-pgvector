@@ -94,3 +94,15 @@ def test_the_locked_servers_read_only_guard_rejects_writes_and_stacked_statement
     assert verdicts[0] == "allowed"
     assert verdicts[1].startswith("rejected") and "DeleteStmt" in verdicts[1]
     assert verdicts[2].startswith("rejected") and "one SQL statement" in verdicts[2]
+
+
+def test_the_locked_servers_guard_rejects_dynamic_sql_executors():
+    import subprocess
+
+    statement = "SELECT query_to_xml('SELECT 1', true, true, '')"
+    command = ["uv", "run", "--project", str(SERVER_DIR), "--locked", "--quiet"]
+    command += ["python", "-c", GUARD_CHECK, statement]
+
+    done = subprocess.run(command, capture_output=True, text=True, check=True, timeout=120)
+
+    assert done.stdout.strip().startswith("rejected")
