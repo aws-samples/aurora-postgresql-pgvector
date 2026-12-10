@@ -390,6 +390,22 @@ def test_a_test_that_owns_the_reader_skips_when_the_role_already_exists(catalog_
     assert reader_exists()
 
 
+def test_a_test_that_needs_no_reader_skips_and_keeps_one_it_did_not_create(
+    catalog_db, request
+):
+    someone_elses_reader()
+    request.addfinalizer(drop_the_stand_in)
+
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        request.getfixturevalue("absent_reader_role")
+
+    assert str(skipped.value) == (
+        "mcp_reader already exists on this cluster. This test checks the line for a missing "
+        "role, so it needs the role absent. It does not create or drop the role."
+    )
+    assert reader_exists()
+
+
 def test_a_test_that_only_needs_the_reader_keeps_one_it_did_not_create(catalog_db, request):
     someone_elses_reader()
     request.addfinalizer(drop_the_stand_in)

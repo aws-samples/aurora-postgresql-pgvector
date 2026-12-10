@@ -300,7 +300,7 @@ def test_a_cache_with_a_port_that_is_not_a_port_is_a_cross_with_the_port_fix(
     assert lines[-1] == f"Not ready for Lab 5. Fix each {FAIL} line, then run this check again."
 
 
-@pytest.mark.usefixtures("owned_reader_role", "workshop_env", "no_outside_calls")
+@pytest.mark.usefixtures("absent_reader_role", "workshop_env", "no_outside_calls")
 def test_orders_seeded_without_the_reader_role_is_a_cross_that_names_the_role(capsys):
     with connect() as db:
         db.execute("CREATE SCHEMA analytics")

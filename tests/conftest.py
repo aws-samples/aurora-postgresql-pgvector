@@ -208,6 +208,10 @@ def catalog_db(conn, monkeypatch):
 
 
 READER_ROLE_SQL = "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader')"
+READER_IN_THE_WAY = (
+    "mcp_reader already exists on this cluster. This test checks the line for a missing role, "
+    "so it needs the role absent. It does not create or drop the role."
+)
 NOT_OUR_READER = (
     "mcp_reader already exists on this cluster. This test creates, changes and drops that role, "
     "so it does not run against one it did not create."
@@ -239,6 +243,16 @@ def owned_reader_role(catalog_db):
     yield
     if reader_role_exists():
         drop_reader_role()
+
+
+@pytest.fixture
+def absent_reader_role(catalog_db):
+    """Skip when ``mcp_reader`` exists, for a test that needs the role absent.
+
+    The test neither creates nor drops the role, so there is nothing to clean up.
+    """
+    if reader_role_exists():
+        pytest.skip(READER_IN_THE_WAY)
 
 
 @pytest.fixture
