@@ -55,7 +55,7 @@ def read_password(client, secret_arn: str) -> str:
         secret = json.loads(client.get_secret_value(SecretId=secret_arn)["SecretString"])
     except (BotoCoreError, ClientError, KeyError, ValueError) as error:
         fail(f"Could not read the secret {secret_arn}: {error}\n{SECRET_FIX}")
-    if secret.get("username") != ROLE or not secret.get("password"):
+    if not isinstance(secret, dict) or secret.get("username") != ROLE or not secret.get("password"):
         fail(f"The secret must hold username {ROLE!r} and a password. {SECRET_FIX}")
     return secret["password"]
 

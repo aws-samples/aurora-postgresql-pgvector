@@ -185,6 +185,45 @@ def test_without_the_analytics_views_it_says_to_seed_first_and_exits_1(modules, 
     assert "seed_orders.py" in capsys.readouterr().out
 
 
+UNUSABLE_SECRETS = {
+    "access denied": {"error": "AccessDeniedException"},
+    "not found": {"error": "ResourceNotFoundException"},
+    "plain text": {"SecretString": "{password}"},
+    "cut-off JSON": {"SecretString": '{{"username": "mcp_reader", "password": "{password}'},
+    "JSON string": {"SecretString": '"{password}"'},
+    "JSON list": {"SecretString": '["mcp_reader", "{password}"]'},
+    "binary only": {"SecretBinary": "{password}"},
+    "another user": {"SecretString": '{{"username": "postgres", "password": "{password}"}}'},
+}
+
+
+@pytest.mark.parametrize("secret", UNUSABLE_SECRETS.values(), ids=UNUSABLE_SECRETS)
+def test_a_secret_it_cannot_use_exits_1_and_never_prints_the_password(modules, capsys, secret):
+    _, setup_reader = modules
+    password = "do-not-print-9f3a"
+    client = boto3.client(
+        "secretsmanager",
+        region_name="us-west-2",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    stubber = Stubber(client)
+    if "error" in secret:
+        stubber.add_client_error("get_secret_value", service_error_code=secret["error"])
+    else:
+        response = {name: value.format(password=password) for name, value in secret.items()}
+        stubber.add_response("get_secret_value", {"ARN": SECRET_ARN, **response})
+    stubber.activate()
+
+    with pytest.raises(SystemExit) as stop:
+        setup_reader.read_password(client, SECRET_ARN)
+
+    captured = capsys.readouterr()
+    assert stop.value.code == 1
+    assert password not in captured.out + captured.err
+    assert "MCP_READER_SECRET_ARN" in captured.out
+
+
 def test_a_secret_for_another_user_is_refused(modules, catalog_db, seed_lab4, capsys):
     seed, setup_reader = modules
     seed_lab4(seed)
