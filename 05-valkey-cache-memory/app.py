@@ -13,14 +13,23 @@ conversation in Valkey under the session ID shown in the sidebar.
 
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
 from strands.hooks import MessageAddedEvent
-from strands.types.exceptions import SessionException
+from strands.types.exceptions import EventLoopException, SessionException
 from valkey.exceptions import ResponseError
 
-from agent import VALKEY_ERRORS, build_agent, valkey_client, valkey_problem
+from agent import (
+    VALKEY_ERRORS,
+    build_agent,
+    endpoint,
+    valkey_cause,
+    valkey_client,
+    valkey_problem,
+)
 from cache import LookupResult, SemanticCache
 from workshop_common import streamlit_chat
 from workshop_common.pins import VALKEY_MAJOR_VERSION
@@ -146,6 +155,27 @@ def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
     return "stored in the cache"
 
 
+@contextmanager
+def memory_errors() -> Iterator[None]:
+    """Report a Valkey failure of the agent's memory as such, with the endpoint.
+
+    The agent saves every message to Valkey as it is added, so a lost connection fails the turn.
+    Other errors pass through unchanged.
+
+    Raises:
+        RuntimeError: Naming the memory and the endpoint, from the Valkey error.
+    """
+    try:
+        yield
+    except (*VALKEY_ERRORS, EventLoopException) as error:
+        cause = valkey_cause(error)
+        if cause is None:
+            raise
+        raise RuntimeError(
+            f"the agent could not save this turn to its memory in Valkey at {endpoint()} ({cause})"
+        ) from error
+
+
 async def remember_turn(agent, question: str, answer: str) -> None:
     """Add a cached turn to the agent's conversation and, through its hooks, to its memory."""
     for role, text in (("user", question), ("assistant", answer)):
@@ -162,12 +192,14 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
         show_tool_calls([cache_call])
     if found is not None and found.hit:
         answer_box.markdown(found.answer)
-        await remember_turn(agent, question, found.answer)
+        with memory_errors():
+            await remember_turn(agent, question, found.answer)
         return found.answer, [cache_call]
     started = time.perf_counter()
-    text, calls = await streamlit_chat.stream_answer(
-        agent, question, calls_box, answer_box, show_tool_calls
-    )
+    with memory_errors():
+        text, calls = await streamlit_chat.stream_answer(
+            agent, question, calls_box, answer_box, show_tool_calls
+        )
     stored = store_answer(cache, question, text, calls)
     timing = {
         "name": "agent",

@@ -225,7 +225,9 @@ def test_a_failed_store_is_reported_and_the_answer_still_shows(lab, error):
     assert outcome.calls[-1]["outcome"].endswith(f"not stored: {error}")
 
 
-def test_a_memory_failure_during_a_turn_shows_an_error_instead_of_a_traceback(lab):
+def test_a_memory_failure_during_a_turn_shows_an_error_instead_of_a_traceback(lab, monkeypatch):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.delenv("VALKEY_PORT", raising=False)
     agent = FakeAgent()
     agent.hooks = SimpleNamespace(invoke_callbacks_async=refuse_memory_write)
     lab.app.st.session_state["cache"] = FakeCache(lab.hit)
@@ -234,6 +236,7 @@ def test_a_memory_failure_during_a_turn_shows_an_error_instead_of_a_traceback(la
     lab.app.ask(agent, QUESTION, transcript)
 
     shown = lab.app.st.error.call_args.args[0]
+    assert "could not save this turn to its memory in Valkey at cache.example:6379" in shown
     assert "no reachable node" in shown and "Ask the question again" in shown
     assert transcript == [] and agent.messages == []
 
@@ -415,6 +418,8 @@ def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
     lab, monkeypatch, flaky_cluster_client
 ):
     client = flaky_cluster_client
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.delenv("VALKEY_PORT", raising=False)
     monkeypatch.setattr(lab.app, "valkey_client", lambda: client)
     monkeypatch.setattr(lab.app, "SemanticCache", lambda c: ExactCache(c, lab.cache.LookupResult))
     monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: AnsweringModel())
@@ -428,12 +433,52 @@ def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
     answer_through_the_app(lab, QUESTION, transcript)
     last = answer_through_the_app(lab, OTHER, transcript)
 
-    assert client.LOST_NODE in failed and "Ask the question again" in failed
+    assert failed == (
+        "The answer failed: the agent could not save this turn to its memory in Valkey at "
+        f"cache.example:6379 ({client.LOST_NODE}). Ask the question again in a moment."
+    )
     assert last is first
     assert [turn["content"] for turn in transcript] == EXPECTED_TURNS
     assert transcript[3]["calls"][0]["outcome"].startswith("hit, similarity 1.00")
     restored = lab.app.build_agent(lab.app.st.session_state["session_id"], client=client)
     assert texts(restored.messages) == EXPECTED_TURNS
+
+
+def test_memory_failing_after_the_model_answered_is_named_and_rolled_back(
+    lab, monkeypatch, flaky_cluster_client
+):
+    class LosesValkey(AnsweringModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            flaky_cluster_client.down = True
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: LosesValkey())
+    agent = lab.app.build_agent("s1", client=flaky_cluster_client)
+    lab.app.st.session_state["cache"] = FakeCache(lab.empty_miss)
+    transcript = []
+
+    lab.app.ask(agent, QUESTION, transcript)
+
+    shown = lab.app.st.error.call_args.args[0]
+    assert "could not save this turn to its memory in Valkey at cache.example:" in shown
+    assert flaky_cluster_client.LOST_NODE in shown
+    assert transcript == [] and agent.messages == []
+
+
+def test_an_error_that_is_not_from_valkey_is_shown_as_it_is(lab):
+    class Failing(FakeAgent):
+        async def stream_async(self, question):
+            raise ValueError("the model failed")
+            yield
+
+    lab.app.st.session_state["cache"] = FakeCache(lab.far_miss)
+
+    lab.app.ask(Failing(), QUESTION, [])
+
+    shown = lab.app.st.error.call_args.args[0]
+    assert shown == "The answer failed: the model failed. Ask the question again in a moment."
 
 
 SHORT_READ_TIMEOUT_SECONDS = 0.5
@@ -488,6 +533,7 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     lost_node = flaky_cluster_client.LOST_NODE
     fallback = f"error: {lost_node}; asked the agent instead"
     assert cache_call == f"semantic_cache: {FOLLOW_UP} ({fallback})"
+    assert f"its memory in Valkey at {os.environ['VALKEY_HOST']}:" in failed
     assert lost_node in failed and "Ask the question again" in failed
     assert last is first
     assert [turn["content"] for turn in transcript] == EXPECTED_TURNS
