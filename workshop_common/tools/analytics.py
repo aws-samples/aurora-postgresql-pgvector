@@ -14,7 +14,7 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import TracebackType
@@ -33,6 +33,7 @@ DATABASE = "postgres"
 STARTUP_TIMEOUT_SECONDS = 120
 SERVER_LOG_LEVEL = "WARNING"
 STRANDS_START_LOGGERS = ("strands.tools.mcp.mcp_client", "strands.tools.registry")
+STRANDS_STOP_STATE = ("_background_thread", "_background_thread_event_loop", "_close_future")
 STRANDS_START_FAILURES = (
     "client failed to initialize",
     "client initialization timed out",
@@ -128,6 +129,26 @@ class _PlainStopClient(MCPClient):
     waits for the thread, closes the loop and leaves the rest of the cleanup to Strands.
     """
 
+    def __init__(self, transport_callable: Callable[[], Any], **settings: Any) -> None:
+        """Build the client and check that Strands still has the state ``stop`` uses.
+
+        Args:
+            transport_callable: Returns the transport, as for ``MCPClient``.
+            **settings: The other ``MCPClient`` settings.
+
+        Raises:
+            RuntimeError: This Strands version lacks one of ``STRANDS_STOP_STATE``.
+        """
+        super().__init__(transport_callable, **settings)
+        missing = [name for name in STRANDS_STOP_STATE if not hasattr(self, name)]
+        if missing:
+            raise RuntimeError(
+                f"Strands' MCPClient has no {', '.join(missing)}, which _PlainStopClient in "
+                "workshop_common/tools/analytics.py needs to stop it. Update _PlainStopClient "
+                "for this Strands version, or delete it if MCPClient.stop no longer leaves "
+                "_set_close_event unawaited."
+            )
+
     def stop(
         self,
         exc_type: type[BaseException] | None,
@@ -155,7 +176,13 @@ class _PlainStopClient(MCPClient):
         super().stop(exc_type, exc_val, exc_tb)
 
     def _resolve_close_future(self) -> None:
-        """Release the background thread's wait; runs on that thread's event loop."""
+        """Release the background thread's wait; runs on that thread's event loop.
+
+        It needs ``_close_future`` to exist, and the background coroutine creates it in its
+        first step. That holds whenever ``stop`` runs after ``start`` has waited for the server,
+        which is the only way Strands and lab 4 call it. If the future did not exist yet, the
+        signal would be lost and ``stop`` would wait for the thread forever.
+        """
         if self._close_future is not None and not self._close_future.done():
             self._close_future.set_result(None)
 

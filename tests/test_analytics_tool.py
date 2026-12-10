@@ -1,15 +1,18 @@
 """Tests for the lab 4 MCP client factory, its stop paths and the cluster lookup."""
 
+import asyncio
 import gc
 import logging
 import os
 import sys
 import threading
+import time
 import warnings
 
 import boto3
 import pytest
 from botocore.stub import Stubber
+from mcp import StdioServerParameters, stdio_client
 from strands.tools.mcp import MCPClient
 from strands.types.exceptions import MCPClientInitializationError
 
@@ -18,16 +21,27 @@ from workshop_common.tools import analytics
 CLUSTER_ARN = "arn:aws:rds:us-east-2:123456789012:cluster:apgpg-cluster"
 SECRET_ARN = "arn:aws:secretsmanager:us-east-2:123456789012:secret:apgpg-mcp-reader-AbCdEf"
 STRANDS_MCP_LOG = "strands.tools.mcp.mcp_client"
+STOP_SECONDS = 15
+CLOSE_COROUTINE_WARNING = "coroutine 'MCPClient.stop.<locals>._set_close_event' was never awaited"
 REFUSING_SERVER = "import sys; print('refused', file=sys.stderr); sys.exit(3)"
 FAKE_SERVER = '''
+import os
+from pathlib import Path
+
+import anyio
 from mcp.server.fastmcp import FastMCP
 
 server = FastMCP("fake", log_level="WARNING")
 
 
 @server.tool()
-def run_query(sql: str) -> str:
-    """Return the statement."""
+async def run_query(sql: str) -> str:
+    """Return the statement; "exit" ends the server, "sleep <path>" creates path and waits."""
+    if sql == "exit":
+        os._exit(0)
+    if sql.startswith("sleep "):
+        Path(sql.removeprefix("sleep ")).touch()
+        await anyio.sleep(60)
     return sql
 
 
@@ -35,6 +49,12 @@ def run_query(sql: str) -> str:
 def get_table_schema(table_name: str) -> str:
     """Return the table name."""
     return table_name
+
+
+@server.tool()
+def server_pid() -> int:
+    """Return this server's process id; lab 4's allow-list hides this tool."""
+    return os.getpid()
 
 
 server.run()
@@ -192,6 +212,71 @@ def serve(monkeypatch):
     return launch
 
 
+def strands_client(script: str) -> MCPClient:
+    """Return Strands' own ``MCPClient`` for a server that runs ``script`` with this Python."""
+    parameters = StdioServerParameters(command=sys.executable, args=["-c", script])
+    return MCPClient(lambda: stdio_client(parameters))
+
+
+@pytest.fixture(params=["Strands MCPClient", "lab 4 client"])
+def either_client(request, serve):
+    """Return a client factory, once for Strands' ``MCPClient`` and once for lab 4's."""
+    return serve if request.param == "lab 4 client" else strands_client
+
+
+def finishes_within(seconds: float, action):
+    """Return ``action()``, and fail if it is still running after ``seconds``.
+
+    A lost close signal leaves ``stop`` waiting for the background thread forever; this turns
+    that hang into a failure in seconds. An exception from ``action`` is raised again here.
+    """
+    outcome = {}
+
+    def run() -> None:
+        try:
+            outcome["value"] = action()
+        except BaseException as error:
+            outcome["error"] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    assert not worker.is_alive(), f"still waiting after {seconds} seconds"
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
+
+
+def start(client: MCPClient) -> None:
+    finishes_within(STOP_SECONDS, client.start)
+
+
+def stop(client: MCPClient) -> None:
+    finishes_within(STOP_SECONDS, lambda: client.stop(None, None, None))
+
+
+def server_pid(client: MCPClient) -> int:
+    return int(client.call_tool_sync("pid", "server_pid", {})["content"][0]["text"])
+
+
+def is_gone(pid: int, seconds: float = 2.0) -> bool:
+    """Return True once no process ``pid`` exists; a killed child lingers until it is reaped."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+
+
+def wait_for(path) -> None:
+    while not path.exists():
+        time.sleep(0.05)
+
+
 class JoinBeforeStop(logging.Filter):
     """Wait for the client's background thread to end when Strands logs a failed start.
 
@@ -231,6 +316,52 @@ def runtime_warnings(caught) -> list[str]:
     return [str(found.message) for found in caught if issubclass(found.category, RuntimeWarning)]
 
 
+def test_a_started_strands_client_has_the_state_lab_4s_stop_uses():
+    client = strands_client(FAKE_SERVER)
+    start(client)
+    try:
+        assert isinstance(client._background_thread, threading.Thread)
+        assert isinstance(client._background_thread_event_loop, asyncio.AbstractEventLoop)
+        assert isinstance(client._close_future, asyncio.Future)
+    finally:
+        stop(client)
+
+
+@pytest.mark.parametrize("name", analytics.STRANDS_STOP_STATE)
+def test_launch_client_fails_at_once_when_strands_lacks_the_state_its_stop_uses(
+    monkeypatch, name
+):
+    build = MCPClient.__init__
+
+    def build_without(self, *arguments, **keywords):
+        build(self, *arguments, **keywords)
+        delattr(self, name)
+
+    monkeypatch.setattr(MCPClient, "__init__", build_without)
+
+    with pytest.raises(RuntimeError, match=name):
+        analytics.launch_client([])
+
+
+def test_strands_still_leaves_its_close_coroutine_unawaited_so_lab_4_needs_its_own_stop(
+    loop_ends_before_stop,
+):
+    client = strands_client(REFUSING_SERVER)
+    joining = loop_ends_before_stop(client)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(MCPClientInitializationError):
+            start(client)
+        gc.collect()
+
+    assert joining.joined
+    assert CLOSE_COROUTINE_WARNING in runtime_warnings(caught), (
+        "Strands' MCPClient.stop no longer leaves _set_close_event unawaited: delete "
+        "_PlainStopClient from workshop_common/tools/analytics.py and build a plain MCPClient."
+    )
+
+
 @pytest.mark.parametrize(
     "loop_ends_first", [False, True], ids=["as it happens", "loop ends before stop"]
 )
@@ -243,7 +374,7 @@ def test_a_refused_start_leaves_no_unawaited_coroutine_or_pending_task(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         with pytest.raises(MCPClientInitializationError):
-            client.start()
+            start(client)
         gc.collect()
 
     assert joining is None or joining.joined
@@ -251,31 +382,81 @@ def test_a_refused_start_leaves_no_unawaited_coroutine_or_pending_task(
     assert "Task was destroyed" not in caplog.text
 
 
-def test_a_normal_stop_closes_the_session_and_ends_its_thread_without_a_warning(serve):
+def test_a_normal_stop_closes_the_session_and_ends_its_thread_and_the_server(serve):
     before = set(threading.enumerate())
     client = serve(FAKE_SERVER)
 
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    def use_then_leave():
         with client:
             names = {tool.tool_name for tool in client.list_tools_sync()}
             answer = client.call_tool_sync("call-1", "run_query", {"sql": "SELECT 1"})
+            return names, answer, server_pid(client)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        names, answer, pid = finishes_within(STOP_SECONDS, use_then_leave)
         gc.collect()
 
     assert names == {"run_query", "get_table_schema"}
     assert answer["status"] == "success" and answer["content"][0]["text"] == "SELECT 1"
     assert set(threading.enumerate()) - before == set()
+    assert is_gone(pid)
+    assert runtime_warnings(caught) == []
+
+
+def test_a_second_stop_returns_at_once_and_the_client_stays_stopped(either_client):
+    client = either_client(FAKE_SERVER)
+    start(client)
+    pid = server_pid(client)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        stop(client)
+        stop(client)
+        gc.collect()
+
+    with pytest.raises(MCPClientInitializationError):
+        client.list_tools_sync()
+    assert is_gone(pid)
+    assert runtime_warnings(caught) == []
+
+
+def test_a_stop_during_a_tool_call_ends_the_call_with_an_error_and_ends_the_server(
+    either_client, tmp_path
+):
+    client = either_client(FAKE_SERVER)
+    start(client)
+    pid = server_pid(client)
+    sleeping = tmp_path / "sleeping"
+    results = []
+
+    def call() -> None:
+        results.append(client.call_tool_sync("call-1", "run_query", {"sql": f"sleep {sleeping}"}))
+
+    calling = threading.Thread(target=call, daemon=True)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        calling.start()
+        finishes_within(STOP_SECONDS, lambda: wait_for(sleeping))
+        stop(client)
+        calling.join(STOP_SECONDS)
+        gc.collect()
+
+    assert not calling.is_alive()
+    assert results[0]["status"] == "error"
+    assert "Connection to the MCP server was closed" in results[0]["content"][0]["text"]
+    assert is_gone(pid)
     assert runtime_warnings(caught) == []
 
 
 def test_a_stop_after_the_server_died_mid_session_leaves_no_unawaited_coroutine(serve, caplog):
-    client = serve(FAKE_SERVER.replace("return sql", "import os; os._exit(0)"))
+    client = serve(FAKE_SERVER)
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        client.start()
-        died = client.call_tool_sync("call-1", "run_query", {"sql": "SELECT 1"})
-        client.stop(None, None, None)
+        start(client)
+        died = client.call_tool_sync("call-1", "run_query", {"sql": "exit"})
+        stop(client)
         gc.collect()
 
     assert died["status"] == "error"
@@ -287,13 +468,13 @@ def test_a_stop_during_interpreter_exit_leaves_the_session_to_end_with_the_proce
     serve, monkeypatch
 ):
     client = serve(FAKE_SERVER)
-    client.start()
+    start(client)
     try:
         with monkeypatch.context() as finalizing:
             finalizing.setattr(sys, "is_finalizing", lambda: True)
-            client.stop(None, None, None)
+            stop(client)
         still_listed = {tool.tool_name for tool in client.list_tools_sync()}
     finally:
-        client.stop(None, None, None)
+        stop(client)
 
     assert still_listed == {"run_query", "get_table_schema"}
