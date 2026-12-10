@@ -1,5 +1,6 @@
 """Tests for the lab 4 agent and Streamlit app, with Streamlit replaced by a recording double."""
 
+import asyncio
 import re
 import sys
 from pathlib import Path
@@ -221,6 +222,25 @@ def test_the_expander_title_says_whether_a_statement_read_live_or_lake_data(lab)
     assert labels[1].startswith("[lake] run_query: ")
     assert labels[2].startswith("[live + lake] run_query: ")
     assert labels[3] == "get_table_schema: analytics.order_lines_history (7 rows)"
+
+
+class RowsAgent:
+    """Streams one ``run_query`` call whose result is two rows, then the answer."""
+
+    async def stream_async(self, question):
+        use = {"toolUseId": "1", "name": "run_query", "input": {"sql": "SELECT region"}}
+        yield {"message": {"content": [{"toolUse": use}]}}
+        rows = [{"text": '{"region": "west"}'}, {"text": '{"region": "east"}'}]
+        yield {"message": {"content": [{"toolResult": {"toolUseId": "1", "content": rows}}]}}
+        yield {"data": "Two regions."}
+
+
+def test_the_app_stores_each_mcp_result_as_rows_and_counts_them(lab):
+    text, calls = asyncio.run(lab.app.stream_answer(RowsAgent(), "q", MagicMock(), MagicMock()))
+
+    assert text == "Two regions."
+    assert calls[0]["result"] == {"rows": [{"region": "west"}, {"region": "east"}]}
+    assert calls[0]["outcome"] == "2 rows"
 
 
 def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):

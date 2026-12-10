@@ -99,9 +99,8 @@ def show_tool_calls(calls: list[dict]) -> None:
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and collect the tool calls."""
-    return await streamlit_chat.stream_answer(
-        agent, question, calls_box, answer_box, show_tool_calls
-    )
+    view = streamlit_chat.ToolCallView(show_tool_calls)
+    return await streamlit_chat.stream_answer(agent, question, calls_box, answer_box, view)
 
 
 def main() -> None:

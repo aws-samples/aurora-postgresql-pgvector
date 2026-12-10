@@ -48,7 +48,9 @@ def test_the_stream_collects_the_text_and_each_tool_call():
     answer_box = Box()
 
     text, calls = asyncio.run(
-        streamlit_chat.stream_answer(FakeAgent(), "q", Box(), answer_box, shown.extend)
+        streamlit_chat.stream_answer(
+            FakeAgent(), "q", Box(), answer_box, streamlit_chat.ToolCallView(shown.extend)
+        )
     )
 
     assert text == "Looking done"
@@ -65,9 +67,11 @@ def test_a_lab_can_supply_its_own_parser_and_description():
             "q",
             Box(),
             Box(),
-            lambda calls: None,
-            parse=lambda found: {"raw": found["content"][0]["text"]},
-            describe=lambda payload: f"raw {payload['raw']}",
+            streamlit_chat.ToolCallView(
+                lambda calls: None,
+                parse=lambda found: {"raw": found["content"][0]["text"]},
+                describe=lambda payload: f"raw {payload['raw']}",
+            ),
         )
     )
 

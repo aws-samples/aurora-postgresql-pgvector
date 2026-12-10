@@ -223,7 +223,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     started = time.perf_counter()
     with memory_errors():
         text, calls = await streamlit_chat.stream_answer(
-            agent, question, calls_box, answer_box, show_tool_calls
+            agent, question, calls_box, answer_box, streamlit_chat.ToolCallView(show_tool_calls)
         )
     stored = store_answer(cache, question, text, calls)
     timing = {

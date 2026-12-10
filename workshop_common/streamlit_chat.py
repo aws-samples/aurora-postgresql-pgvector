@@ -7,6 +7,7 @@ Lab-specific rendering (how one tool call looks) stays in each lab and is passed
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
@@ -17,15 +18,24 @@ ShowToolCalls = Callable[[list[dict]], None]
 StreamAnswer = Callable[[Any, str, Any, Any], Awaitable[tuple[str, list[dict]]]]
 
 
+@dataclass(frozen=True)
+class ToolCallView:
+    """How one lab reads and shows its tool calls.
+
+    Attributes:
+        show: Renders a list of call dicts (``name``, ``input``, ``result``, ``outcome``)
+            inside the current Streamlit context.
+        parse: Turns a ``toolResult`` block into the dict stored as the call's ``result``.
+        describe: Turns that dict into the one-line ``outcome``.
+    """
+
+    show: ShowToolCalls
+    parse: Callable[[dict], dict] = parse_result
+    describe: Callable[[dict], str] = describe_result
+
+
 async def stream_answer(
-    agent,
-    question: str,
-    calls_box,
-    answer_box,
-    show_tool_calls: ShowToolCalls,
-    *,
-    parse: Callable[[dict], dict] = parse_result,
-    describe: Callable[[dict], str] = describe_result,
+    agent, question: str, calls_box, answer_box, view: ToolCallView
 ) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and render each tool call as it finishes.
 
@@ -34,10 +44,7 @@ async def stream_answer(
         question: The participant's question.
         calls_box: A Streamlit container that receives one rendered tool call at a time.
         answer_box: A Streamlit placeholder that receives the growing answer text.
-        show_tool_calls: Renders a list of call dicts (``name``, ``input``, ``result``,
-            ``outcome``) inside the current Streamlit context.
-        parse: Turns a ``toolResult`` block into the dict stored as the call's ``result``.
-        describe: Turns that dict into the one-line ``outcome``.
+        view: How the lab reads and shows a tool call.
 
     Returns:
         The answer text and the list of tool calls.
@@ -54,17 +61,17 @@ async def stream_answer(
             pending[use["toolUseId"]] = use
         for found in tool_results(message):
             use = pending[found["toolUseId"]]
-            result = parse(found)
+            result = view.parse(found)
             calls.append(
                 {
                     "name": use["name"],
                     "input": use["input"],
                     "result": result,
-                    "outcome": describe(result),
+                    "outcome": view.describe(result),
                 }
             )
             with calls_box:
-                show_tool_calls(calls[-1:])
+                view.show(calls[-1:])
     answer_box.markdown(text)
     return text, calls
 
