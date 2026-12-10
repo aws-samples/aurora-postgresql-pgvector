@@ -1,13 +1,15 @@
 """Check what a lab needs before you start it: ``uv run python -m workshop_common.check <lab>``.
 
 Each prerequisite gets one line. A check mark means it is ready. A cross (required) or a warning
-sign (optional) comes with what is missing and the fix, which names a lab task or a command. The
-prerequisites are what earlier labs and their console steps create, plus the lab's own
-environment values. The lines come from the same ``{"error", "fix"}`` checks the agents' tools
-run, so the check and the tools say the same thing.
+sign (optional) comes with what is missing and the fix, which names a lab task or a command. An
+hourglass marks what one of the lab's own tasks creates, and names that task. The prerequisites
+are what earlier labs and their console steps create, plus the lab's own environment values.
+The lines come from the same ``{"error", "fix"}`` checks the agents' tools run, so the check and
+the tools say the same thing.
 
-The command exits 0 when every required prerequisite is ready and 1 otherwise. It reads the
-environment and opens one database connection. It calls no AWS service and starts no MCP server.
+The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
+an hourglass does not fail it. It reads the environment and opens one database connection. It
+calls no AWS service and starts no MCP server.
 """
 
 import argparse
@@ -29,10 +31,20 @@ from workshop_common.valkey_connection import settings_problem as valkey_problem
 PASS = "✅"
 FAIL = "❌"
 WARN = "⚠️"
+WAIT = "⏳"
 USAGE = "uv run python -m workshop_common.check LAB, where LAB is one of 1, 2, 3, 4, 5, 6"
 
 Problem = dict[str, str]
-Outcome = Problem | str
+
+
+@dataclass(frozen=True)
+class Unchecked:
+    """A prerequisite in the database that was not checked, with the database line's problem."""
+
+    problem: Problem
+
+
+Outcome = Problem | Unchecked | str
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,29 @@ class Prerequisite:
 
     label: str
     check: Callable[[Connection], Outcome]
+
+
+@dataclass(frozen=True)
+class Role:
+    """How a missing prerequisite shows: its mark, and whether it fails the check.
+
+    ``task`` names the task of the current lab that creates the prerequisite, such as
+    ``Lab 2, task 3``. It is empty for what an earlier lab or the setup provides.
+    """
+
+    mark: str
+    blocks: bool
+    suffix: str = ""
+    task: str = ""
+
+
+REQUIRED = Role(FAIL, blocks=True)
+OPTIONAL = Role(WARN, blocks=False, suffix=" (optional)")
+
+
+def created_in(task: str) -> Role:
+    """Return the role of a prerequisite that ``task`` of the current lab creates."""
+    return Role(WAIT, blocks=False, task=task)
 
 
 def database(db: Connection) -> Outcome:
@@ -69,7 +104,7 @@ def in_database(
 
     def run(db: Connection) -> Outcome:
         if db.conn is None:
-            return db.problem
+            return Unchecked(db.problem)
         return check(db.conn) or found
 
     return run
@@ -107,14 +142,18 @@ ORDERS = Prerequisite(
 )
 VALKEY = Prerequisite("Lab 5 Valkey cache", in_environment(valkey_problem, "VALKEY_HOST is set"))
 
-REQUIRED = True
-OPTIONAL = False
-# Labs 2 and 5 need what their own tasks create (the Knowledge Base, the cache), so those lines
-# stay crosses until then. Lab 6 runs without its optional parts: each specialist reports its
-# own missing prerequisite, and memory falls back to this process.
-NEEDS: dict[int, list[tuple[Prerequisite, bool]]] = {
+# A lab's prerequisites are what earlier labs, console steps and the setup provide. What its own
+# tasks create shows as waiting, and does not fail the check. Lab 6 runs without its optional
+# parts: each specialist reports its own missing prerequisite, and memory falls back to this
+# process.
+NEEDS: dict[int, list[tuple[Prerequisite, Role]]] = {
     1: [(DATABASE, REQUIRED), (REGION, REQUIRED)],
-    2: [(DATABASE, REQUIRED), (REGION, REQUIRED), (KNOWLEDGE_BASE, REQUIRED)],
+    2: [
+        (DATABASE, REQUIRED),
+        (REGION, REQUIRED),
+        (DOCUMENTS, created_in("Lab 2, task 1")),
+        (KNOWLEDGE_BASE, created_in("Lab 2, task 3")),
+    ],
     3: [(DATABASE, REQUIRED), (REGION, REQUIRED)],
     4: [
         (DATABASE, REQUIRED),
@@ -122,8 +161,9 @@ NEEDS: dict[int, list[tuple[Prerequisite, bool]]] = {
         (PRODUCTS, REQUIRED),
         (MCP_SETTINGS, REQUIRED),
         (LAKE_BUCKET, REQUIRED),
+        (ORDERS, created_in("Lab 4, task 1")),
     ],
-    5: [(DATABASE, REQUIRED), (REGION, REQUIRED), (VALKEY, REQUIRED)],
+    5: [(DATABASE, REQUIRED), (REGION, REQUIRED), (VALKEY, created_in("Lab 5, task 1"))],
     6: [
         (DATABASE, REQUIRED),
         (REGION, REQUIRED),
@@ -137,13 +177,22 @@ NEEDS: dict[int, list[tuple[Prerequisite, bool]]] = {
 }
 
 
-def line(prerequisite: Prerequisite, required: bool, outcome: Outcome) -> str:
-    """Return the printed line for one prerequisite."""
-    label = prerequisite.label if required else f"{prerequisite.label} (optional)"
+def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
+    """Return the printed line for one prerequisite.
+
+    A prerequisite the lab's own task creates reads "not created yet" and names the task, unless
+    the database line's problem kept it from being checked.
+    """
+    label = f"{prerequisite.label}{role.suffix}"
     if isinstance(outcome, str):
         return f"{PASS} {label}: {outcome}."
-    mark = FAIL if required else WARN
-    return f"{mark} {label}: {sentence(outcome['error'])} Fix: {outcome['fix']}"
+    if isinstance(outcome, Unchecked):
+        problem = outcome.problem
+    elif role.task:
+        return f"{role.mark} {label}: not created yet. You create it in {role.task}."
+    else:
+        problem = outcome
+    return f"{role.mark} {label}: {sentence(problem['error'])} Fix: {problem['fix']}"
 
 
 def sentence(error: str) -> str:
@@ -160,16 +209,16 @@ def sentence(error: str) -> str:
     return text if text.endswith(("?", "!")) else f"{text.rstrip('.')}."
 
 
-def summary(lab: int, blocked: bool, warned: bool) -> str:
-    """Return the last line: ready, ready without the optional parts, or not ready."""
-    if blocked:
+def summary(lab: int, missing: list[Role]) -> str:
+    """Return the last line: not ready, or ready and what a waiting or optional line means."""
+    if any(role.blocks for role in missing):
         return f"Not ready for Lab {lab}. Fix each {FAIL} line, then run this check again."
-    if warned:
-        return (
-            f"Ready for Lab {lab}. What a {WARN} line names is optional: "
-            f"Lab {lab} runs without it."
-        )
-    return f"Ready for Lab {lab}."
+    notes = [f"Ready for Lab {lab}."]
+    if any(role.task for role in missing):
+        notes.append(f"A {WAIT} line names what you create during Lab {lab}, so start without it.")
+    if any(role.mark == WARN for role in missing):
+        notes.append(f"What a {WARN} line names is optional: Lab {lab} runs without it.")
+    return " ".join(notes)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -184,15 +233,15 @@ def main(argv: list[str] | None = None) -> int:
     conn, problem = checked_connect()
     db = Connection(conn, problem)
     try:
-        results = [(item, required, item.check(db)) for item, required in NEEDS[lab]]
+        results = [(item, role, item.check(db)) for item, role in NEEDS[lab]]
     finally:
         if conn is not None:
             conn.close()
-    for item, required, outcome in results:
-        print(line(item, required, outcome))
-    missing = [required for _, required, outcome in results if not isinstance(outcome, str)]
-    print(summary(lab, blocked=any(missing), warned=bool(missing)))
-    return 1 if any(missing) else 0
+    for item, role, outcome in results:
+        print(line(item, role, outcome))
+    missing = [role for _, role, outcome in results if not isinstance(outcome, str)]
+    print(summary(lab, missing))
+    return 1 if any(role.blocks for role in missing) else 0
 
 
 if __name__ == "__main__":

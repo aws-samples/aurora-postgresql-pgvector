@@ -41,14 +41,14 @@ From the repository root, run:
 uv run python -m workshop_common.check 5
 ```
 
-At the start of the lab, the Valkey line is ❌ and the check exits with 1, because you create the
-cache in task 1. Start task 1 when the other lines are ✅:
+At the start of the lab, it prints these lines, with your Region on the second. The ⏳ line
+names the cache you create in task 1. It does not fail the check, which exits with 0:
 
 ```text
 ✅ Database: the settings are loaded and the database answers.
 ✅ AWS Region: us-west-2.
-❌ Lab 5 Valkey cache: VALKEY_HOST is not set. Fix: Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.
-Not ready for Lab 5. Fix each ❌ line, then run this check again.
+⏳ Lab 5 Valkey cache: not created yet. You create it in Lab 5, task 1.
+Ready for Lab 5. A ⏳ line names what you create during Lab 5, so start without it.
 ```
 
 After you create the cache and export `VALKEY_HOST`, it prints:

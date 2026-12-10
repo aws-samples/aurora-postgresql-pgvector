@@ -57,7 +57,9 @@ From the repository root, run:
 uv run python -m workshop_common.check 4
 ```
 
-When everything is in place, it prints these lines, with your Region on the second:
+At the start of the lab, it prints these lines, with your Region on the second. The ⏳ line
+names what task 1 creates, the seeded orders and the `mcp_reader` role. It does not fail the
+check, which exits with 0:
 
 ```text
 ✅ Database: the settings are loaded and the database answers.
@@ -65,8 +67,13 @@ When everything is in place, it prints these lines, with your Region on the seco
 ✅ Lab 1 products table: loaded, with embeddings and the full-text column.
 ✅ Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set.
 ✅ Lab 4 lake bucket: LAKE_BUCKET is set.
-Ready for Lab 4.
+⏳ Lab 4 orders and reader role: not created yet. You create it in Lab 4, task 1.
+Ready for Lab 4. A ⏳ line names what you create during Lab 4, so start without it.
 ```
+
+After task 1, that line reads
+`✅ Lab 4 orders and reader role: the orders are seeded and mcp_reader exists.` and the last
+line is `Ready for Lab 4.`
 
 If you skipped Lab 1, the products line is ❌ and gives the command that loads the table:
 

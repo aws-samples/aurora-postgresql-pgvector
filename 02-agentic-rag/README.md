@@ -41,21 +41,24 @@ From the repository root, run:
 uv run python -m workshop_common.check 2
 ```
 
-At the start of the lab, the Knowledge Base line is ❌ and the check exits with 1, because you
-create the Knowledge Base in task 3. Start task 1 when the other lines are ✅:
+At the start of the lab, it prints these lines, with your Region on the second. The two ⏳
+lines name what you create in this lab: the documents in task 1 and the Knowledge Base in
+task 3. They do not fail the check, which exits with 0:
 
 ```text
 ✅ Database: the settings are loaded and the database answers.
 ✅ AWS Region: us-west-2.
-❌ Lab 2 Knowledge Base: KB_ID is not set, so no Knowledge Base is selected. Fix: Create the Knowledge Base in Lab 2, task 3, then run `export KB_ID=<knowledge base id>` in the terminal that starts this agent.
-Not ready for Lab 2. Fix each ❌ line, then run this check again.
+⏳ Lab 2 documents in rag.documents: not created yet. You create it in Lab 2, task 1.
+⏳ Lab 2 Knowledge Base: not created yet. You create it in Lab 2, task 3.
+Ready for Lab 2. A ⏳ line names what you create during Lab 2, so start without it.
 ```
 
-After task 3, with `KB_ID` exported, it prints:
+After task 3, with `KB_ID` exported, every line is ✅:
 
 ```text
 ✅ Database: the settings are loaded and the database answers.
 ✅ AWS Region: us-west-2.
+✅ Lab 2 documents in rag.documents: loaded.
 ✅ Lab 2 Knowledge Base: KB_ID is set.
 Ready for Lab 2.
 ```

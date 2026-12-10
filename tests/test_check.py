@@ -13,19 +13,21 @@ import pytest
 from workshop_common import check
 from workshop_common.db import connect
 
-PASS, FAIL, WARN = "\u2705", "\u274c", "\u26a0\ufe0f"
+PASS, FAIL, WARN, WAIT = "\u2705", "\u274c", "\u26a0\ufe0f", "\u23f3"
 DATABASE = f"{PASS} Database: the settings are loaded and the database answers."
 REGION = f"{PASS} AWS Region: us-west-2."
 PRODUCTS = f"{PASS} Lab 1 products table: loaded, with embeddings and the full-text column."
+DOCUMENTS = f"{PASS} Lab 2 documents in rag.documents: loaded."
 KNOWLEDGE_BASE = f"{PASS} Lab 2 Knowledge Base: KB_ID is set."
 MCP = f"{PASS} Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set."
 LAKE = f"{PASS} Lab 4 lake bucket: LAKE_BUCKET is set."
+ORDERS = f"{PASS} Lab 4 orders and reader role: the orders are seeded and mcp_reader exists."
 VALKEY = f"{PASS} Lab 5 Valkey cache: VALKEY_HOST is set."
 ALL_PASS = {
     1: [DATABASE, REGION, "Ready for Lab 1."],
-    2: [DATABASE, REGION, KNOWLEDGE_BASE, "Ready for Lab 2."],
+    2: [DATABASE, REGION, DOCUMENTS, KNOWLEDGE_BASE, "Ready for Lab 2."],
     3: [DATABASE, REGION, "Ready for Lab 3."],
-    4: [DATABASE, REGION, PRODUCTS, MCP, LAKE, "Ready for Lab 4."],
+    4: [DATABASE, REGION, PRODUCTS, MCP, LAKE, ORDERS, "Ready for Lab 4."],
     5: [DATABASE, REGION, VALKEY, "Ready for Lab 5."],
     6: [
         DATABASE,
@@ -40,6 +42,42 @@ ALL_PASS = {
         f"{PASS} Lab 5 Valkey cache (optional): VALKEY_HOST is set.",
         "Ready for Lab 6.",
     ],
+}
+
+
+def waiting(lab: int, label: str, task: int) -> str:
+    return f"{WAIT} {label}: not created yet. You create it in Lab {lab}, task {task}."
+
+
+def ready_waiting(lab: int) -> str:
+    return (
+        f"Ready for Lab {lab}. A {WAIT} line names what you create during Lab {lab}, so start "
+        "without it."
+    )
+
+
+# What each check prints at the start of its lab, with every earlier lab done. The pages quote it.
+AT_START = {
+    1: ALL_PASS[1],
+    2: [
+        DATABASE,
+        REGION,
+        waiting(2, "Lab 2 documents in rag.documents", 1),
+        waiting(2, "Lab 2 Knowledge Base", 3),
+        ready_waiting(2),
+    ],
+    3: ALL_PASS[3],
+    4: [
+        DATABASE,
+        REGION,
+        PRODUCTS,
+        MCP,
+        LAKE,
+        waiting(4, "Lab 4 orders and reader role", 1),
+        ready_waiting(4),
+    ],
+    5: [DATABASE, REGION, waiting(5, "Lab 5 Valkey cache", 1), ready_waiting(5)],
+    6: ALL_PASS[6],
 }
 NAMES_A_FIX = re.compile(r"Fix: .*(Lab \d, task \d|`[^`]+`)")
 WORKSHOP_ENV = {
@@ -81,6 +119,30 @@ def every_lab_done(catalog_db, workshop_env, no_outside_calls):
         if not db.execute("SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'").fetchone():
             db.execute("CREATE ROLE mcp_reader")
     yield
+    with connect() as db:
+        db.execute("DROP ROLE IF EXISTS mcp_reader")
+
+
+@pytest.fixture
+def labs_done_before(catalog_db, workshop_env, no_outside_calls, monkeypatch):
+    """Return a function that leaves what the labs before ``lab`` create, and no later lab."""
+
+    def prepare(lab: int) -> None:
+        with connect() as db:
+            if lab > 2:
+                db.execute("CREATE SCHEMA rag")
+                db.execute("CREATE TABLE rag.documents (id bigint)")
+            if lab > 4:
+                db.execute("CREATE SCHEMA analytics")
+                db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
+                if not db.execute("SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'").fetchone():
+                    db.execute("CREATE ROLE mcp_reader")
+        if lab <= 2:
+            monkeypatch.delenv("KB_ID")
+        if lab <= 5:
+            monkeypatch.delenv("VALKEY_HOST")
+
+    yield prepare
     with connect() as db:
         db.execute("DROP ROLE IF EXISTS mcp_reader")
 
@@ -169,24 +231,39 @@ def test_lab_4_without_its_lake_bucket_names_the_command(
     )
 
 
-def test_lab_2_and_lab_5_need_what_their_own_tasks_create(
-    catalog_db, workshop_env, monkeypatch, capsys
+@pytest.mark.parametrize("lab", sorted(AT_START))
+def test_each_lab_at_its_start_waits_for_what_its_own_tasks_create(
+    labs_done_before, capsys, lab
 ):
+    labs_done_before(lab)
+
+    assert run(str(lab), capsys) == (0, AT_START[lab])
+
+
+def test_a_waiting_line_without_the_database_gives_the_database_fix(
+    workshop_env, no_outside_calls, monkeypatch, capsys
+):
+    monkeypatch.delenv("PGHOST", raising=False)
     monkeypatch.delenv("KB_ID")
-    monkeypatch.delenv("VALKEY_HOST")
 
-    lab_2 = run("2", capsys)
-    lab_5 = run("5", capsys)
+    code, lines = run("2", capsys)
 
-    assert lab_2[0] == lab_5[0] == 1
-    assert lab_2[1][2] == (
-        f"{FAIL} Lab 2 Knowledge Base: KB_ID is not set, so no Knowledge Base is selected. Fix: "
-        "Create the Knowledge Base in Lab 2, task 3, then run "
-        "`export KB_ID=<knowledge base id>` in the terminal that starts this agent."
+    assert code == 1
+    assert lines[2] == (
+        f"{WAIT} Lab 2 documents in rag.documents: PGHOST is not set, so the database settings "
+        "are missing. Fix: Run `source ~/.workshop/pg-env.sh` in the terminal that starts this "
+        "agent."
     )
-    assert lab_5[1][2] == (
-        f"{FAIL} Lab 5 Valkey cache: VALKEY_HOST is not set. Fix: Set it to the cache endpoint "
-        "from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>."
+    assert lines[3] == waiting(2, "Lab 2 Knowledge Base", 3)
+    assert lines[-1] == f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
+
+
+def test_lab_6_says_what_a_waiting_and_an_optional_line_mean_together():
+    roles = [check.OPTIONAL, check.created_in("Lab 6, task 1")]
+
+    assert check.summary(6, roles) == (
+        f"Ready for Lab 6. A {WAIT} line names what you create during Lab 6, so start without "
+        f"it. What a {WARN} line names is optional: Lab 6 runs without it."
     )
 
 
