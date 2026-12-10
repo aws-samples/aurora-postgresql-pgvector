@@ -135,11 +135,16 @@ def test_the_message_names_the_server_the_log_line_and_the_three_usual_causes():
     assert "—" not in problem["error"] + problem["fix"]
 
 
-def test_the_message_names_the_startup_timeout_as_a_cause_with_no_error_line():
+def test_the_message_names_both_causes_of_a_silent_start_and_the_check_for_each():
     fix = analytics.server_start_problem()["fix"]
 
     assert f"did not answer within {analytics.STARTUP_TIMEOUT_SECONDS} seconds" in fix
-    assert "run the command again" in fix
+    assert "installing its packages" in fix
+    assert "uv sync --locked --project 04-mcp-data-agent/mcp-server" in fix
+    for step in ("Secrets Manager", "looks up the cluster", "RDS Data API"):
+        assert step in fix
+    assert "will not help" in fix and "`workshop-refresh-env`" in fix
+    assert "run the command again" not in fix
 
 
 def test_a_client_timeout_at_startup_is_reported_as_a_failed_start():

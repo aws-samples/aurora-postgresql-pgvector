@@ -215,9 +215,16 @@ def server_start_problem() -> dict[str, str]:
         "- The secret cannot be read: check MCP_READER_SECRET_ARN and your Secrets Manager "
         "permissions.\n"
         "- DB_CLUSTER_ARN is wrong: check it in ~/.workshop/pg-env.sh.\n"
-        f"- The server did not answer within {STARTUP_TIMEOUT_SECONDS} seconds and printed no "
-        "error line: the first run may still be installing the server's packages, so run the "
-        "command again.",
+        "- The server was still installing its packages on a first start, so it did not answer "
+        f"within {STARTUP_TIMEOUT_SECONDS} seconds and printed no error line: run `uv sync "
+        "--locked --project 04-mcp-data-agent/mcp-server`, then start the agent again. The "
+        "workshop's Code Editor runs that command during setup, so there the cause is the next "
+        "one.\n"
+        "- The server's AWS calls had not finished by then. Before it answers, it reads the "
+        "reader secret from Secrets Manager, looks up the cluster and runs a query through the "
+        "RDS Data API, so starting the agent again will not help. Run `workshop-refresh-env`: "
+        "it calls Amazon RDS and Secrets Manager from this terminal and prints AWS ERROR or "
+        "ACCESS DENIED with the reason. Fix what it reports, then start the agent again.",
     )
 
 
