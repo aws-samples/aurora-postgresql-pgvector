@@ -1,5 +1,7 @@
 """Tests for the lab 4 MCP client factory and the cluster lookup."""
 
+import os
+
 import boto3
 import pytest
 from botocore.stub import Stubber
@@ -78,7 +80,13 @@ def test_the_server_region_is_the_clusters_not_the_model_region(configured):
     assert analytics.cluster_region("arn:aws:rds:us-west-2:1:db:x") is None
 
 
+def clear_aws_variables(monkeypatch):
+    for name in [name for name in os.environ if name.startswith("AWS_")]:
+        monkeypatch.delenv(name)
+
+
 def test_only_aws_variables_reach_the_server_process(monkeypatch):
+    clear_aws_variables(monkeypatch)
     monkeypatch.setenv("AWS_PROFILE", "workshop")
     monkeypatch.setenv("PGPASSWORD", "do-not-forward")
 
@@ -89,14 +97,16 @@ def test_only_aws_variables_reach_the_server_process(monkeypatch):
 
 
 def test_the_server_logs_at_warning_so_the_terminal_shows_only_problems(monkeypatch):
+    clear_aws_variables(monkeypatch)
     monkeypatch.setenv("AWS_PROFILE", "workshop")
+    monkeypatch.setenv("AWS_REGION", "us-east-2")
     monkeypatch.setenv("PGPASSWORD", "do-not-forward")
     monkeypatch.setenv("LOGURU_LEVEL", "DEBUG")
 
     forwarded = analytics.server_environment()
 
     assert forwarded["LOGURU_LEVEL"] == "WARNING"
-    assert set(forwarded) == {"AWS_PROFILE", "LOGURU_LEVEL"}
+    assert set(forwarded) == {"AWS_PROFILE", "AWS_REGION", "LOGURU_LEVEL"}
 
 
 def stubbed_rds(response=None, error=None):

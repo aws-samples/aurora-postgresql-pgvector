@@ -132,23 +132,28 @@ def _caused_by_failed_start(error: BaseException) -> bool:
 
     ``Agent`` wraps it in a ``ValueError("Failed to load tool ...")``.
     """
-    while error is not None:
-        if isinstance(error, (ToolProviderException, MCPClientInitializationError)):
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, (ToolProviderException, MCPClientInitializationError)):
             return True
-        error = error.__cause__
+        current = current.__cause__
     return False
 
 
 def server_start_problem() -> dict[str, str]:
     """Return the ``{"error", "fix"}`` message shown when the MCP server does not start."""
     return _problem(
-        "The PostgreSQL MCP server did not start. Its own error line above gives the reason",
+        "The PostgreSQL MCP server did not start. The server's error line in the terminal, if "
+        "there is one, gives the reason.",
         "The usual causes:\n"
         "- MCP_READER_SECRET_ARN points at an admin secret: the server refuses roles in "
         "rds_superuser, so use the mcp_reader secret (the McpReaderSecretArn output).\n"
         "- The secret cannot be read: check MCP_READER_SECRET_ARN and your Secrets Manager "
         "permissions.\n"
-        "- DB_CLUSTER_ARN is wrong: check it in ~/.workshop/pg-env.sh.",
+        "- DB_CLUSTER_ARN is wrong: check it in ~/.workshop/pg-env.sh.\n"
+        f"- The server did not answer within {STARTUP_TIMEOUT_SECONDS} seconds and printed no "
+        "error line: the first run may still be installing the server's packages, so run the "
+        "command again.",
     )
 
 
@@ -172,7 +177,7 @@ def reporting_a_failed_start() -> Iterator[None]:
         if not _caused_by_failed_start(error):
             raise
         _hush_abandoned_close()
-        raise McpServerNotStarted(str(error)) from None
+        raise McpServerNotStarted(str(error)) from error
     finally:
         for logger in loggers:
             logger.removeFilter(_START_FAILURE_LOGS)
@@ -202,7 +207,8 @@ def _missing_variables() -> list[str]:
 
 
 def _problem(error: str, fix: str = SETUP_FIX) -> dict[str, str]:
-    return {"error": error, "fix": fix}
+    """Return ``{"error", "fix"}`` with the error ending in a full stop, whoever prints it."""
+    return {"error": error if error.endswith(".") else f"{error}.", "fix": fix}
 
 
 def mcp_client() -> MCPClient | dict[str, str]:

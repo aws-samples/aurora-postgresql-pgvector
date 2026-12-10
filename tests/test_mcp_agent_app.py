@@ -112,7 +112,9 @@ def test_the_app_shows_a_refused_server_start_as_one_error_and_recovers_on_rerun
     assert lab.app.current_agent() is None
     message = lab.app.st.error.call_args.args[0]
     assert message.startswith("The PostgreSQL MCP server did not start.")
-    assert "\n\n- MCP_READER_SECRET_ARN" not in message and "\n\nThe usual causes:" in message
+    heading, causes = message.split("\n\n", 1)
+    assert heading.endswith("gives the reason.")
+    assert causes.startswith("The usual causes:\n- MCP_READER_SECRET_ARN")
     assert "agent" not in lab.app.st.session_state
 
     fixed = object()

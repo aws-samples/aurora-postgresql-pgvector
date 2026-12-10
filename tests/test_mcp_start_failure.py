@@ -39,11 +39,30 @@ def test_the_message_names_the_server_the_log_line_and_the_three_usual_causes():
     problem = analytics.server_start_problem()
 
     assert "PostgreSQL MCP server did not start" in problem["error"]
-    assert "error line above" in problem["error"]
+    assert problem["error"].endswith("gives the reason.")
+    assert "error line in the terminal" in problem["error"]
     for cause in ("MCP_READER_SECRET_ARN", "rds_superuser", "mcp_reader", "McpReaderSecretArn"):
         assert cause in problem["fix"]
     assert "DB_CLUSTER_ARN" in problem["fix"] and "secret cannot be read" in problem["fix"]
     assert "—" not in problem["error"] + problem["fix"]
+
+
+def test_the_message_names_the_startup_timeout_as_a_cause_with_no_error_line():
+    fix = analytics.server_start_problem()["fix"]
+
+    assert f"did not answer within {analytics.STARTUP_TIMEOUT_SECONDS} seconds" in fix
+    assert "run the command again" in fix
+
+
+def test_a_client_timeout_at_startup_is_reported_as_a_failed_start():
+    def time_out():
+        raise ToolProviderException("Failed to start MCP client: client initialization timed out")
+
+    with pytest.raises(analytics.McpServerNotStarted) as raised:
+        with analytics.reporting_a_failed_start():
+            time_out()
+
+    assert isinstance(raised.value.__cause__, ToolProviderException)
 
 
 def test_a_failed_server_start_raises_one_named_exception():

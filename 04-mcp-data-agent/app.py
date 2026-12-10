@@ -27,7 +27,7 @@ def current_agent():
         return st.session_state["agent"]
     agent = start_agent()
     if isinstance(agent, dict):
-        st.error(f"{agent['error']}.\n\n{agent['fix']}")
+        st.error(f"{agent['error']}\n\n{agent['fix']}")
         return None
     st.session_state["agent"] = agent
     return agent
