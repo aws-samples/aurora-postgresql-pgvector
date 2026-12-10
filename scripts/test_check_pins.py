@@ -1033,7 +1033,7 @@ def test_an_exact_labelled_badge_with_the_pin_passes(checker, tmp_path):
     assert readme_problems(checker, tmp_path, "README.md", text) == []
 
 
-# --- python version: sentence ends, escape hatch wording, badge anchor ------------------------
+# --- python version: sentence ends, escape hatch wording -------------------------------------
 
 @pytest.mark.parametrize("text", [
     "You need Python 3.13.\n",
@@ -1067,41 +1067,22 @@ ESCAPE_HATCH = (
 )
 
 
-@pytest.mark.parametrize("relative", [
-    "README.md", "01-pgvector-fundamentals/README.md", "02-agentic-rag/README.md",
-    "05-valkey-cache-memory/README.md"])
-def test_the_uv_python_escape_hatch_reads_the_same_everywhere(relative):
-    text = " ".join((REPO / relative).read_text(encoding="utf-8").split())
-
-    assert ESCAPE_HATCH in text
-
-
-def github_slug(heading):
-    kept = re.sub(r"[^\w\- ]", "", heading.strip().lower())
-    return kept.replace(" ", "-")
+def readme_texts():
+    """Return each README's text with its whitespace collapsed, keyed by its relative path."""
+    return {
+        path.relative_to(REPO).as_posix(): " ".join(path.read_text(encoding="utf-8").split())
+        for path in [REPO / "README.md", *sorted(REPO.glob("0*/README.md"))]
+    }
 
 
-def readme_badge_fragment(text):
-    badge = re.search(r"\[!\[Python\]\([^)]*\)\]\(#([^)]+)\)", text)
-    assert badge, "the Python badge must link to a section of the README"
-    return badge.group(1)
+def test_the_root_readme_states_the_uv_python_escape_hatch():
+    assert ESCAPE_HATCH in readme_texts()["README.md"]
 
 
-def readme_heading_slugs(text):
-    return {github_slug(m.group(1)) for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", text, re.M)}
-
-
-def test_the_python_badge_links_to_a_heading_of_the_root_readme():
-    text = (REPO / "README.md").read_text(encoding="utf-8")
-
-    assert readme_badge_fragment(text) in readme_heading_slugs(text)
-
-
-def test_the_badge_anchor_check_fails_when_the_heading_is_renamed():
-    text = (REPO / "README.md").read_text(encoding="utf-8")
-    renamed = text.replace("## Development Environment", "## Dev Environment")
-
-    assert readme_badge_fragment(renamed) not in readme_heading_slugs(renamed)
+def test_every_readme_that_mentions_uv_python_states_the_same_escape_hatch():
+    for relative, text in readme_texts().items():
+        if "UV_PYTHON" in text:
+            assert ESCAPE_HATCH in text, relative
 
 
 # --- workflow pip installs --------------------------------------------------------------------

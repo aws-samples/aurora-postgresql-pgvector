@@ -106,9 +106,10 @@ On your own machine:
    uv 0.11.21 cannot download this patch release. uv finds the interpreter through the
    `.python-version` file.
 
-   If you cannot install 3.14.11 on a laptop, `export UV_PYTHON=3.14` makes uv use any 3.14
-   interpreter. Results can differ from CI and the workshop, which run 3.14.11. The variable
-   affects every uv project in that shell, so run `unset UV_PYTHON` when you are done.
+   Option for a laptop only: if you cannot install 3.14.11, run `export UV_PYTHON=3.14` to make
+   uv use any 3.14.x interpreter. Results may differ from CI and the hosted environment, which
+   run 3.14.11. `UV_PYTHON` affects every uv project in that shell, so run `unset UV_PYTHON`
+   when you are done.
 
 2. Install uv 0.11.21, for example with `python3 -m pip install uv==0.11.21`.
 3. Install the locked packages for the labs and for the Lab 4 MCP server, from the repository
