@@ -2,12 +2,10 @@
 
 import asyncio
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import fakeredis
 import pytest
 from botocore.exceptions import NoCredentialsError
 from strands.models import Model
@@ -18,21 +16,6 @@ from valkey.exceptions import ResponseError, ValkeyClusterException
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 QUESTION = "How do I get from the airport to Sydney city?"
-
-
-@dataclass(frozen=True)
-class LookupResult:
-    """The fields of the cache's ``LookupResult``, which the app reads."""
-
-    hit: bool
-    similarity: float | None
-    question: str | None
-    answer: str | None
-
-
-HIT = LookupResult(True, 0.97, "Airport to Sydney?", "Take the airport train.")
-FAR_MISS = LookupResult(False, 0.85, "Is Sydney airport busy?", None)
-EMPTY_MISS = LookupResult(False, None, None, None)
 
 
 class Box:
@@ -54,14 +37,14 @@ class Box:
 class FakeCache:
     threshold = 0.9
 
-    def __init__(self, result=None, lookup_error=None, store_error=None):
+    def __init__(self, result, lookup_error=None, store_error=None):
         self.result, self.lookup_error, self.store_error = result, lookup_error, store_error
         self.stored = []
 
     def lookup(self, question):
         if self.lookup_error:
             raise self.lookup_error
-        return self.result or FAR_MISS
+        return self.result
 
     def store(self, question, answer):
         if self.store_error:
@@ -104,7 +87,14 @@ def lab(load_lab_module, monkeypatch):
         fake = MagicMock()
         fake.session_state = {}
         monkeypatch.setattr(app, "st", fake)
-        yield SimpleNamespace(app=app, cache=cache)
+        result = cache.LookupResult
+        yield SimpleNamespace(
+            app=app,
+            cache=cache,
+            hit=result(True, 0.97, "Airport to Sydney?", "Take the airport train."),
+            far_miss=result(False, 0.85, "Is Sydney airport busy?", None),
+            empty_miss=result(False, None, None, None),
+        )
     finally:
         for name in ("agent", "memory", "cache"):
             sys.modules.pop(name, None)
@@ -119,7 +109,7 @@ def run(lab, cache, agent=None):
 
 
 def test_a_hit_answers_from_the_cache_without_calling_the_agent(lab):
-    outcome = run(lab, FakeCache(HIT))
+    outcome = run(lab, FakeCache(lab.hit))
 
     assert outcome.text == "Take the airport train."
     assert outcome.agent.questions == []
@@ -131,7 +121,7 @@ def test_a_hit_answers_from_the_cache_without_calling_the_agent(lab):
 
 
 def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
-    cache = FakeCache()
+    cache = FakeCache(lab.far_miss)
 
     outcome = run(lab, cache)
 
@@ -143,7 +133,7 @@ def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
 
 
 def test_a_miss_shows_the_nearest_similarity_and_the_threshold(lab):
-    outcome = run(lab, FakeCache(FAR_MISS))
+    outcome = run(lab, FakeCache(lab.far_miss))
 
     label = outcome.calls[0]["outcome"]
     assert label.startswith("miss, nearest stored question at similarity 0.85 (needs 0.90), ")
@@ -154,7 +144,7 @@ def test_a_miss_shows_the_nearest_similarity_and_the_threshold(lab):
 
 
 def test_a_miss_on_an_empty_cache_says_there_is_nothing_to_compare(lab):
-    outcome = run(lab, FakeCache(EMPTY_MISS))
+    outcome = run(lab, FakeCache(lab.empty_miss))
 
     assert outcome.calls[0]["outcome"].startswith("miss, the cache holds no question yet, ")
     assert outcome.calls[0]["result"]["similarity"] is None
@@ -178,12 +168,14 @@ class StubModel(Model):
         yield
 
 
-def test_a_hit_is_written_to_the_agents_memory_so_a_follow_up_sees_it(lab, monkeypatch):
+def test_a_hit_is_written_to_the_agents_memory_so_a_follow_up_sees_it(
+    lab, monkeypatch, cluster_like_client
+):
     monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: StubModel())
-    server = fakeredis.FakeValkey()
+    server = cluster_like_client
     agent = lab.app.build_agent("s1", client=server)
 
-    run(lab, FakeCache(HIT), agent)
+    run(lab, FakeCache(lab.hit), agent)
 
     turn = [
         {"role": "user", "content": [{"text": QUESTION}]},
@@ -195,7 +187,7 @@ def test_a_hit_is_written_to_the_agents_memory_so_a_follow_up_sees_it(lab, monke
 
 
 def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
-    cache = FakeCache()
+    cache = FakeCache(lab.far_miss)
 
     outcome = run(lab, cache, FakeAgent('{"error": "no table", "fix": "load it"}'))
 
@@ -204,22 +196,44 @@ def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
     assert "not stored" in outcome.calls[-1]["outcome"]
 
 
-def test_a_cache_failure_falls_back_to_the_agent_and_says_so(lab):
-    cache = FakeCache(lookup_error=ValkeyConnectionError("refused"))
+LOST_CONNECTION = [ValkeyConnectionError("refused"), ValkeyClusterException("no reachable node")]
+
+
+@pytest.mark.parametrize("error", LOST_CONNECTION, ids=lambda error: type(error).__name__)
+def test_a_cache_failure_falls_back_to_the_agent_and_says_so(lab, error):
+    cache = FakeCache(lab.far_miss, lookup_error=error)
 
     outcome = run(lab, cache)
 
     assert outcome.text == "Take the train."
-    assert outcome.calls[0]["outcome"] == "error: refused; asked the agent instead"
+    assert outcome.calls[0]["outcome"] == f"error: {error}; asked the agent instead"
 
 
-def test_a_failed_store_is_reported_and_the_answer_still_shows(lab):
-    cache = FakeCache(store_error=ValkeyConnectionError("refused"))
+@pytest.mark.parametrize("error", LOST_CONNECTION, ids=lambda error: type(error).__name__)
+def test_a_failed_store_is_reported_and_the_answer_still_shows(lab, error):
+    cache = FakeCache(lab.far_miss, store_error=error)
 
     outcome = run(lab, cache)
 
     assert outcome.text == "Take the train."
-    assert outcome.calls[-1]["outcome"].endswith("not stored: refused")
+    assert outcome.calls[-1]["outcome"].endswith(f"not stored: {error}")
+
+
+def test_a_memory_failure_during_a_turn_shows_an_error_instead_of_a_traceback(lab):
+    agent = FakeAgent()
+    agent.hooks = SimpleNamespace(invoke_callbacks_async=refuse_memory_write)
+    lab.app.st.session_state["cache"] = FakeCache(lab.hit)
+    transcript = []
+
+    lab.app.ask(agent, QUESTION, transcript)
+
+    shown = lab.app.st.error.call_args.args[0]
+    assert "no reachable node" in shown and "Ask the question again" in shown
+    assert transcript == [] and agent.messages == []
+
+
+async def refuse_memory_write(event):
+    raise ValkeyClusterException("no reachable node")
 
 
 def test_a_missing_valkey_host_is_shown_with_its_fix_and_builds_no_agent(lab, monkeypatch):
