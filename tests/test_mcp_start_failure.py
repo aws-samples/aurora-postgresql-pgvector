@@ -1,4 +1,10 @@
-"""A PostgreSQL MCP server that does not start: one clear message, no traceback (lab 4)."""
+"""A PostgreSQL MCP server that does not start: one clear message, no traceback (lab 4).
+
+The command-line tests run the lab in a subprocess, as a participant does. Strands cleans up a
+failed start on two threads that race, so the tests also force each order: the event loop ends
+before ``MCPClient.stop`` runs (what GitHub's Ubuntu runner showed), or the leftovers of the
+other order are garbage collected at once instead of at some later point.
+"""
 
 import shutil
 import subprocess
@@ -22,16 +28,69 @@ CONNECTION = {
 }
 REJECTED_SECRET = "=arn:aws:secretsmanager:us-east-2:123456789012:secret:x"
 
-RUN_THE_CLI = """
-CONNECTION = %r
-import runpy
+ORDERS = ["as it happens", "loop ends before stop", "garbage collected at once"]
+NOISE = (
+    "Traceback",
+    "ExceptionGroup",
+    "McpError",
+    "RuntimeWarning",
+    "was never awaited",
+    "Task was destroyed",
+    "DEBUG",
+)
+
+FORCE_THE_ORDER = """
+import gc
+import logging
 import sys
 
 from workshop_common.tools import analytics
 
+ORDER = sys.argv[1]
+CONNECTION = %(connection)r
+clients = []
+launch = analytics.launch_client
+
+
+def recording_launch(arguments):
+    clients.append(launch(arguments))
+    return clients[-1]
+
+
+class ForceTheOrder(logging.Filter):
+    def filter(self, record):
+        message = record.getMessage()
+        if ORDER == "loop ends before stop" and message == "client failed to initialize":
+            clients[-1]._background_thread.join()
+            print(f"forced: {ORDER}")
+        if ORDER == "garbage collected at once" and "failed to start MCP client" in message:
+            gc.collect()
+            print(f"forced: {ORDER}")
+        return True
+
+
+analytics.launch_client = recording_launch
 analytics.connection_details = lambda rds_client=None: CONNECTION
+logging.getLogger("strands.tools.mcp.mcp_client").addFilter(ForceTheOrder())
+"""
+
+RUN_THE_CLI = FORCE_THE_ORDER + """
+import runpy
+
 sys.argv = ["agent.py", "How many orders are there?"]
-runpy.run_path(sys.argv_path, run_name="__main__")
+runpy.run_path(%(agent)r, run_name="__main__")
+"""
+
+RERUN_THE_APP = FORCE_THE_ORDER + """
+import types
+
+import app
+
+shown = []
+app.st = types.SimpleNamespace(session_state={}, error=shown.append)
+agents = [app.current_agent(), app.current_agent()]
+gc.collect()
+print(f"agents built: {agents}, errors shown: {len(shown)}")
 """
 
 
@@ -98,30 +157,54 @@ def test_start_agent_returns_the_problem_when_the_server_does_not_start(
     assert agent.start_agent() == analytics.server_start_problem()
 
 
-@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv on PATH")
-def test_the_cli_exits_1_with_one_message_and_no_traceback_when_the_server_will_not_start(
-    tmp_path, monkeypatch
-):
-    runner = tmp_path / "run_agent.py"
-    script = (RUN_THE_CLI % CONNECTION).replace("sys.argv_path", repr(str(LAB_DIR / "agent.py")))
-    runner.write_text(script)
+def run_with_a_rejected_secret(tmp_path, monkeypatch, script: str, order: str):
+    """Run ``script`` in a subprocess with a secret ARN the server refuses, forcing ``order``."""
+    runner = tmp_path / "runner.py"
+    runner.write_text(script % {"connection": CONNECTION, "agent": str(LAB_DIR / "agent.py")})
     monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
     monkeypatch.setenv("MCP_READER_SECRET_ARN", REJECTED_SECRET)
     monkeypatch.setenv("PYTHONPATH", f"{ROOT}:{LAB_DIR}")
-
     result = subprocess.run(
-        [sys.executable, str(runner)],
+        [sys.executable, str(runner), order],
         capture_output=True,
         text=True,
         timeout=180,
         cwd=ROOT,
         check=False,
     )
+    return result, result.stdout + result.stderr
 
-    output = result.stdout + result.stderr
+
+needs_uv = pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv on PATH")
+
+
+@needs_uv
+@pytest.mark.parametrize("order", ORDERS)
+def test_the_cli_exits_1_with_one_message_and_no_traceback_when_the_server_will_not_start(
+    tmp_path, monkeypatch, order
+):
+    result, output = run_with_a_rejected_secret(tmp_path, monkeypatch, RUN_THE_CLI, order)
+
     assert result.returncode == 1, output
+    assert ("forced: " in output) == (order != "as it happens"), output
     assert "PostgreSQL MCP server did not start" in output
     assert "Invalid --secret_arn value" in output
-    for noise in ("Traceback", "ExceptionGroup", "McpError", "RuntimeWarning", "DEBUG"):
+    for noise in NOISE:
         assert noise not in output, output
     assert output.count("PostgreSQL MCP server did not start") == 1
+
+
+@needs_uv
+def test_each_app_rerun_after_a_refused_start_shows_the_message_again_and_nothing_else(
+    tmp_path, monkeypatch
+):
+    result, output = run_with_a_rejected_secret(
+        tmp_path, monkeypatch, RERUN_THE_APP, "loop ends before stop"
+    )
+
+    assert result.returncode == 0, output
+    assert output.count("forced: loop ends before stop") == 2, output
+    assert "agents built: [None, None], errors shown: 2" in output
+    assert output.count("Invalid --secret_arn value") == 2
+    for noise in NOISE:
+        assert noise not in output, output

@@ -13,10 +13,11 @@ Read-only comes in layers: the ``mcp_reader`` database role (``setup_reader.py``
 import logging
 import os
 import re
-import warnings
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 import boto3
@@ -32,7 +33,6 @@ DATABASE = "postgres"
 STARTUP_TIMEOUT_SECONDS = 120
 SERVER_LOG_LEVEL = "WARNING"
 STRANDS_START_LOGGERS = ("strands.tools.mcp.mcp_client", "strands.tools.registry")
-CLOSE_COROUTINE = "MCPClient.stop.<locals>._set_close_event"
 STRANDS_START_FAILURES = (
     "client failed to initialize",
     "client initialization timed out",
@@ -111,20 +111,53 @@ class _MessageFilter(logging.Filter):
 
 
 _START_FAILURE_LOGS = _MessageFilter(STRANDS_START_FAILURES)
-_ABANDONED_CLOSE_LOGS = _MessageFilter((CLOSE_COROUTINE,))
 
 
-def _hush_abandoned_close() -> None:
-    """Silence the leftover of Strands' failed-start cleanup, which would print at exit.
+class _PlainStopClient(MCPClient):
+    """An ``MCPClient`` whose ``stop`` never leaves a coroutine that does not run.
 
-    ``MCPClient.stop`` schedules a small coroutine on the background thread's event loop after
-    that loop has already ended, so Python later warns that it "was never awaited" and asyncio
-    logs "Task was destroyed but it is pending". Both name ``_set_close_event`` and are harmless.
+    Strands 1.48.0 ``MCPClient.stop`` tells the background thread to close by handing its event
+    loop a new ``_set_close_event`` coroutine. ``start`` calls ``stop`` itself when the server
+    refuses to start, and by then that loop has ended or is in its last pass, so the coroutine
+    never runs. Which of the two depends on how the threads race. If the loop has ended, closing
+    the loop drops the coroutine and Python prints "coroutine ... was never awaited" at once, as
+    on GitHub's Ubuntu runner. If the loop is in its last pass, the coroutine becomes a pending
+    task that garbage collection frees later, with the same warning and "Task was destroyed but
+    it is pending", as on macOS. Lab code cannot skip that ``stop`` call, so this ``stop`` sends
+    the same signal as a plain function, which nothing warns about when it does not run. It then
+    waits for the thread, closes the loop and leaves the rest of the cleanup to Strands.
     """
-    warnings.filterwarnings(
-        "ignore", message=f".*{re.escape(CLOSE_COROUTINE)}.*", category=RuntimeWarning
-    )
-    logging.getLogger("asyncio").addFilter(_ABANDONED_CLOSE_LOGS)
+
+    def stop(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        """Close the session and end the background thread, then reset the client for reuse.
+
+        Strands skips the cleanup while the interpreter exits, and so does this method.
+
+        Args:
+            exc_type: The exception type, when a ``with`` block exits with an exception.
+            exc_val: The exception, when a ``with`` block exits with an exception.
+            exc_tb: The traceback, when a ``with`` block exits with an exception.
+
+        Raises:
+            RuntimeError: The connection to the server failed after it started (from Strands).
+        """
+        thread, loop = self._background_thread, self._background_thread_event_loop
+        if thread is not None and loop is not None and not sys.is_finalizing():
+            loop.call_soon_threadsafe(self._resolve_close_future)
+            thread.join()
+            loop.close()
+            self._background_thread_event_loop = None
+        super().stop(exc_type, exc_val, exc_tb)
+
+    def _resolve_close_future(self) -> None:
+        """Release the background thread's wait; runs on that thread's event loop."""
+        if self._close_future is not None and not self._close_future.done():
+            self._close_future.set_result(None)
 
 
 def _caused_by_failed_start(error: BaseException) -> bool:
@@ -165,8 +198,7 @@ def reporting_a_failed_start() -> Iterator[None]:
     exits at startup, the MCP SDK raises an exception group from its background thread and
     Strands logs it twice with ``logger.exception``, then raises ``ToolProviderException``.
     Only those start-failure log records are dropped, and only inside this block; the server's
-    own stderr line and every other log record still reach the terminal. After a failed start it
-    also silences the cleanup leftover described in ``_hush_abandoned_close``.
+    own stderr line and every other log record still reach the terminal.
     """
     loggers = [logging.getLogger(name) for name in STRANDS_START_LOGGERS]
     for logger in loggers:
@@ -176,7 +208,6 @@ def reporting_a_failed_start() -> Iterator[None]:
     except Exception as error:
         if not _caused_by_failed_start(error):
             raise
-        _hush_abandoned_close()
         raise McpServerNotStarted(str(error)) from error
     finally:
         for logger in loggers:
@@ -188,13 +219,14 @@ def launch_client(arguments: list[str]) -> MCPClient:
 
     The server also offers ``create_cluster`` and ``connect_to_database``; the allow-list hides
     them from the agent. With no ``--db_type`` among the arguments the server starts without
-    connecting to a database, which is how the tests list its tools offline.
+    connecting to a database, which is how the tests list its tools offline. The client's
+    ``stop`` leaves nothing behind that Python warns about (see ``_PlainStopClient``).
     """
     command = server_command(arguments)
     parameters = StdioServerParameters(
         command=command[0], args=command[1:], env=server_environment()
     )
-    return MCPClient(
+    return _PlainStopClient(
         lambda: stdio_client(parameters),
         startup_timeout=STARTUP_TIMEOUT_SECONDS,
         tool_filters={"allowed": list(ALLOWED_TOOLS)},
