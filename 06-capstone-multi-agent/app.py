@@ -160,8 +160,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
             question,
             calls_box,
             answer_box,
-            show_tool_calls,
-            describe=describe_specialist,
+            streamlit_chat.ToolCallView(show_tool_calls, describe=describe_specialist),
         )
     metrics = turn_metrics(agent.event_loop_metrics)
     turn = {"name": TURN, "input": {}, "result": asdict(metrics), "outcome": metrics.describe()}
