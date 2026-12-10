@@ -467,18 +467,26 @@ def test_memory_failing_after_the_model_answered_is_named_and_rolled_back(
     assert transcript == [] and agent.messages == []
 
 
-def test_an_error_that_is_not_from_valkey_is_shown_as_it_is(lab):
-    class Failing(FakeAgent):
-        async def stream_async(self, question):
-            raise ValueError("the model failed")
-            yield
+def test_an_error_that_is_not_from_valkey_is_shown_as_it_is(
+    lab, monkeypatch, flaky_cluster_client
+):
+    def refuse(*args, **options):
+        raise ValueError("not a Valkey error")
 
-    lab.app.st.session_state["cache"] = FakeCache(lab.far_miss)
+    class BreaksTheStore(AnsweringModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            monkeypatch.setattr(flaky_cluster_client, "execute_command", refuse)
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
 
-    lab.app.ask(Failing(), QUESTION, [])
+    monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: BreaksTheStore())
+    agent = lab.app.build_agent("s1", client=flaky_cluster_client)
+    lab.app.st.session_state["cache"] = FakeCache(lab.empty_miss)
+
+    lab.app.ask(agent, QUESTION, [])
 
     shown = lab.app.st.error.call_args.args[0]
-    assert shown == "The answer failed: the model failed. Ask the question again in a moment."
+    assert shown == "The answer failed: not a Valkey error. Ask the question again in a moment."
 
 
 SHORT_READ_TIMEOUT_SECONDS = 0.5

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from strands import tool
 from strands.models import Model
-from strands.types.exceptions import SessionException
+from strands.types.exceptions import EventLoopException, SessionException
 from strands.types.session import Session, SessionAgent, SessionMessage, SessionType
 
 LAB = "05-valkey-cache-memory"
@@ -528,12 +528,19 @@ def test_valkey_failing_during_the_turn_stops_the_command_with_the_endpoint(
 
 
 def test_a_failure_that_is_not_from_valkey_is_raised_as_it_is(lab_agent, flaky_valkey, monkeypatch):
-    class Broken(ScriptedModel):
+    def refuse(*args, **options):
+        raise ValueError("not a Valkey error")
+
+    class BreaksTheStore(ScriptedModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-            raise ValueError("the model failed")
-            yield
+            monkeypatch.setattr(flaky_valkey, "execute_command", refuse)
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
 
-    monkeypatch.setattr(lab_agent, "agent_model", lambda model_id: Broken([]))
+    model = BreaksTheStore([text_turn("Sydney has thermal spas.")])
+    monkeypatch.setattr(lab_agent, "agent_model", lambda model_id: model)
 
-    with pytest.raises(ValueError, match="the model failed"):
+    with pytest.raises(EventLoopException, match="not a Valkey error") as raised:
         run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    assert isinstance(raised.value.__cause__, ValueError)
