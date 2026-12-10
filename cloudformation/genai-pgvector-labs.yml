@@ -75,16 +75,16 @@ Parameters:
     Description: Workshop studio magic variable ParticipantRoleArn
 
   # Workshop Studio overrides both of these with its per-event regional bucket.
-  # The defaults are the public workshop assets bucket, which is in us-west-2 --
-  # the only deployable region, and a hard requirement because these values are
-  # used as Code.S3Bucket for Lambda layers, which must be same-region. Keeping
-  # defaults here is what makes a self-paced deployment possible.
+  # The defaults are the public workshop assets bucket in us-west-2, which holds
+  # the nested templates and prereq.sh. A self-paced stack in either supported
+  # Region reads them from there, so keeping these defaults is what makes a
+  # self-paced deployment possible.
   AssetsBucketName:
     Type: String
     Default: ws-assets-prod-iad-r-pdx-f3b3f9f1a7d6a3d0
     Description: >-
-      S3 bucket holding prereq.sh and the psycopg Lambda layer zips. Must be in
-      the same region as the stack. Workshop Studio supplies this automatically.
+      S3 bucket holding the nested templates and prereq.sh. Workshop Studio
+      supplies this automatically.
 
   AssetsBucketPrefix:
     Type: String
