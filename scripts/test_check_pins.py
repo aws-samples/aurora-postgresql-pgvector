@@ -313,6 +313,43 @@ def pinned_image():
     return pins.VALKEY_BUNDLE_IMAGE
 
 
+def service_names(workflow: str, job: str) -> list[str]:
+    """Return the keys under ``jobs.<job>.services`` (plain text, as this job has no PyYAML)."""
+    lines = workflow.splitlines()
+    in_job = in_services = False
+    names = []
+    for line in lines:
+        indent = len(line) - len(line.lstrip())
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if indent == 2:
+            in_job, in_services = text == f"{job}:", False
+        elif in_job and indent == 4:
+            in_services = text == "services:"
+        elif in_services and indent == 6 and text.endswith(":"):
+            names.append(text[:-1])
+    return names
+
+
+def test_the_service_parser_lists_the_services_of_one_job():
+    workflow = (
+        "jobs:\n  unit:\n    services:\n      postgres:\n        image: x\n"
+        "      valkey:\n        image: y\n    env:\n      A: 1\n"
+        "  other:\n    services:\n      redis:\n        image: z\n"
+    )
+
+    assert service_names(workflow, "unit") == ["postgres", "valkey"]
+    assert service_names(workflow, "other") == ["redis"]
+    assert service_names(workflow, "missing") == []
+
+
+def test_the_unit_job_has_no_valkey_service_container():
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+
+    assert service_names(workflow, "unit") == ["postgres"]
+
+
 def test_ci_starts_the_pinned_valkey_bundle_as_a_single_node_cluster():
     workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text()
 
@@ -324,7 +361,13 @@ def test_ci_starts_the_pinned_valkey_bundle_as_a_single_node_cluster():
     assert "VALKEY_HOST: localhost" in workflow
     assert "VALKEY_PORT: 6379" in workflow
     assert "valkey-bundle:latest" not in workflow
-    assert "valkey:" not in workflow.split("services:")[1].split("env:")[0]
+
+
+def test_ci_prints_the_valkey_log_when_the_container_never_answers_ping():
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+    wait = workflow.partition("valkey-cli ping")[2].partition("addslotsrange")[0]
+
+    assert "|| { docker logs valkey; exit 1; }" in wait
 
 
 def test_the_real_repository_passes_the_ci_image_check(checker):

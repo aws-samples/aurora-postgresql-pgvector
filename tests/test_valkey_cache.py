@@ -11,7 +11,9 @@ from pathlib import Path
 import fakeredis
 import numpy as np
 import pytest
+from valkey import Valkey
 from valkey.cluster import ValkeyCluster
+from conftest import wipe_valkey
 from valkey.exceptions import ResponseError
 
 LAB = "05-valkey-cache-memory"
@@ -231,11 +233,60 @@ def test_the_question_is_embedded_once_for_a_lookup_followed_by_a_store(cache_mo
     assert calls == [QUESTION]
 
 
+class DropIndexRefuses(fakeredis.FakeValkey):
+    def __init__(self, message):
+        super().__init__()
+        self.message = message
+
+    def execute_command(self, *args, **options):
+        if args[0] == "FT.DROPINDEX":
+            raise ResponseError(self.message)
+        return super().execute_command(*args, **options)
+
+
+def test_wiping_ignores_a_missing_index():
+    wipe_valkey(DropIndexRefuses("Index schema not found: semantic_cache"))
+
+
+def test_wiping_does_not_hide_a_server_without_search():
+    server = DropIndexRefuses("ERR unknown command 'FT.DROPINDEX', with args beginning with: ")
+
+    with pytest.raises(ResponseError, match="unknown command"):
+        wipe_valkey(server)
+
+
+CLUSTER_INFO_REPLY = (
+    b"cluster_state:ok\r\ncluster_slots_assigned:16384\r\ncluster_slots_ok:16384\r\n"
+    b"cluster_known_nodes:1\r\ncluster_size:1\r\n"
+)
+
+
+def cluster_state(client) -> str:
+    """Return ``cluster_state`` from ``CLUSTER INFO``, which the client parses into a dict."""
+    return client.execute_command("CLUSTER INFO")["cluster_state"]
+
+
+class ParsingClient:
+    """Answers ``CLUSTER INFO`` the way ``ValkeyCluster`` does: raw reply, then its callback."""
+
+    def execute_command(self, *args):
+        callback = Valkey().response_callbacks[" ".join(args)]
+        return callback(CLUSTER_INFO_REPLY)
+
+
+def test_cluster_info_comes_back_as_a_dict_so_the_state_is_read_by_key():
+    reply = ParsingClient().execute_command("CLUSTER INFO")
+
+    assert isinstance(reply, dict)
+    assert "cluster_state:ok" not in reply
+    assert cluster_state(ParsingClient()) == "ok"
+
+
 def test_the_server_runs_in_cluster_mode_and_the_client_speaks_the_cluster_protocol(
     valkey_server,
 ):
     assert isinstance(valkey_server, ValkeyCluster)
-    assert "cluster_state:ok" in valkey_server.execute_command("CLUSTER INFO")
+    assert cluster_state(valkey_server) == "ok"
     assert any(module[b"name"] == b"search" for module in valkey_server.module_list())
 
 

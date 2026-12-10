@@ -5,13 +5,11 @@ import json
 import sys
 from pathlib import Path
 
-import fakeredis
 import pytest
 from strands import tool
 from strands.models import Model
 from strands.types.exceptions import SessionException
 from strands.types.session import Session, SessionAgent, SessionMessage, SessionType
-from valkey.exceptions import ResponseError
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -31,30 +29,9 @@ TOOL_TURN = [
 ]
 
 
-class ClusterLikeClient(fakeredis.FakeValkey):
-    """A fakeredis client that refuses what ElastiCache Serverless refuses.
-
-    The repository's keys hash to different slots, so a command or transaction that names
-    more than one of them fails with CROSSSLOT on a cluster-mode endpoint.
-    """
-
-    def mget(self, keys, *args):
-        raise ResponseError("CROSSSLOT Keys in request don't hash to the same slot")
-
-    def delete(self, *names):
-        if len(names) > 1:
-            raise ResponseError("CROSSSLOT Keys in request don't hash to the same slot")
-        return super().delete(*names)
-
-    def pipeline(self, transaction=True, shard_hint=None):
-        if transaction:
-            raise ResponseError("CROSSSLOT Keys in request don't hash to the same slot")
-        return super().pipeline(transaction=False, shard_hint=shard_hint)
-
-
 @pytest.fixture
-def client():
-    return ClusterLikeClient()
+def client(cluster_like_client):
+    return cluster_like_client
 
 
 @pytest.fixture

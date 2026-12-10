@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+import fakeredis
 import psycopg
 import pytest
 from valkey.exceptions import ResponseError
@@ -12,6 +13,35 @@ from workshop_common.db import connect
 
 NEEDS_POSTGRES = "needs PostgreSQL: set PGHOST"
 NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
+INDEX_NOT_FOUND = "not found"
+CROSSSLOT = "CROSSSLOT Keys in request don't hash to the same slot"
+
+
+class ClusterLikeClient(fakeredis.FakeValkey):
+    """A fakeredis client that refuses what ElastiCache Serverless refuses.
+
+    The lab's keys hash to different slots, so a command or transaction that names more than
+    one of them fails with CROSSSLOT on a cluster-mode endpoint.
+    """
+
+    def mget(self, keys, *args):
+        raise ResponseError(CROSSSLOT)
+
+    def delete(self, *names):
+        if len(names) > 1:
+            raise ResponseError(CROSSSLOT)
+        return super().delete(*names)
+
+    def pipeline(self, transaction=True, shard_hint=None):
+        if transaction:
+            raise ResponseError(CROSSSLOT)
+        return super().pipeline(transaction=False, shard_hint=shard_hint)
+
+
+@pytest.fixture
+def cluster_like_client():
+    """Return a fake Valkey that refuses multi-key commands and transactions."""
+    return ClusterLikeClient()
 
 
 @pytest.fixture
@@ -69,8 +99,9 @@ def wipe_valkey(client):
     """Drop lab 5's search index and delete its cache and session keys."""
     try:
         client.execute_command("FT.DROPINDEX", "semantic_cache")
-    except ResponseError:
-        pass
+    except ResponseError as error:
+        if INDEX_NOT_FOUND not in str(error).lower():
+            raise
     for pattern in ("cache:*", "session:*"):
         for key in client.scan_iter(match=pattern):
             client.delete(key)

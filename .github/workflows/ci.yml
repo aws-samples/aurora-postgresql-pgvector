@@ -162,6 +162,8 @@ jobs:
             docker exec valkey valkey-cli ping 2>/dev/null | grep PONG >/dev/null && break
             sleep 1
           done
+          docker exec valkey valkey-cli ping | grep PONG >/dev/null \
+            || { docker logs valkey; exit 1; }
           docker exec valkey valkey-cli cluster addslotsrange 0 16383
           for attempt in $(seq 1 30); do
             docker exec valkey valkey-cli cluster info | grep cluster_state:ok >/dev/null && break
