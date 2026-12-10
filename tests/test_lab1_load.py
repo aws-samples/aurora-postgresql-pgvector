@@ -48,7 +48,10 @@ def synthetic_catalog(count: int) -> tuple[pd.DataFrame, np.ndarray]:
             "product_name": [f"Renamed product {number}" for number in range(count)],
             "category": ["Books"] * count,
             "category_path": ["Books | Fiction"] * count,
-            "price": [None if number == 3 else Decimal(number) + Decimal("12.50") for number in range(count)],
+            "price": [
+                None if number == 3 else Decimal(number) + Decimal("12.50")
+                for number in range(count)
+            ],
             "description": ["d"] * count,
             "specification": ["s"] * count,
             "image_url": [""] * count,
