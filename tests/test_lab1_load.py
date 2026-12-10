@@ -27,7 +27,7 @@ LATER_SECTIONS_DDL = (
     "(to_tsvector('english', coalesce(product_name, ''))) STORED",
     "CREATE INDEX products_search_vector_gin ON products USING gin (search_vector)",
 )
-VIEWS = ["customers", "order_items", "order_lines", "orders", "products"]
+VIEWS = ["customers", "order_items", "order_lines", "order_lines_history", "orders", "products"]
 
 
 def load_cell_source() -> str:
@@ -69,12 +69,12 @@ def run_cell(catalog: pd.DataFrame, embeddings: np.ndarray, capsys) -> str:
 
 
 @pytest.fixture
-def seeded_reader(catalog_db, load_lab_module, monkeypatch):
+def seeded_reader(catalog_db, load_lab_module, monkeypatch, seed_lab4):
     """Seed lab 4 over the 24 catalog products, with an existing ``mcp_reader`` role."""
     monkeypatch.syspath_prepend(str(LAB_DIR))
     with connect() as admin:
         admin.execute("CREATE ROLE mcp_reader LOGIN")
-    load_lab_module(LAB, "seed_orders").main()
+    seed_lab4(load_lab_module(LAB, "seed_orders"))
     yield
     with connect() as admin:
         admin.execute("DROP OWNED BY mcp_reader")

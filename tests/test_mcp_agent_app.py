@@ -64,6 +64,17 @@ def test_the_prompt_limits_the_agent_to_analytics_and_to_reading(lab):
     assert "synthetic" in prompt
 
 
+def test_the_prompt_sends_pre_2026_questions_to_the_lake_and_asks_for_a_union_and_sources(lab):
+    prompt = lab.agent.build_agent([run_query], CONNECTION).system_prompt
+
+    assert "before 2026-01-01" in prompt
+    assert "only in analytics.order_lines_history" in prompt
+    assert "Parquet in Amazon S3" in prompt and "aurora_analytics" in prompt
+    assert "from 2026-01-01" in prompt and "analytics.orders" in prompt
+    assert "UNION ALL" in prompt
+    assert "which source" in prompt.lower()
+
+
 def test_the_prompt_carries_the_connection_values_every_tool_call_needs(lab):
     prompt = lab.agent.build_agent([run_query], CONNECTION).system_prompt
 
@@ -129,10 +140,51 @@ def test_the_expander_shows_each_sql_statement_the_agent_sent(lab):
     lab.app.show_tool_calls(calls)
 
     labels = [call.args[0] for call in lab.app.st.expander.call_args_list]
-    assert labels[0].startswith("run_query: SELECT category, sum(line_revenue) FROM analytics")
+    start = "[live] run_query: SELECT category, sum(line_revenue) FROM analytics"
+    assert labels[0].startswith(start)
     assert labels[0].endswith("(1 row)")
     assert labels[1] == "get_table_schema: analytics.orders (0 rows)"
     lab.app.st.code.assert_called_once_with(sql, language="sql")
+
+
+def test_the_expander_title_says_whether_a_statement_read_live_or_lake_data(lab):
+    calls = [
+        {
+            "name": "run_query",
+            "input": {"sql": "SELECT count(*) FROM analytics.orders"},
+            "result": {},
+            "outcome": "1 row",
+        },
+        {
+            "name": "run_query",
+            "input": {"sql": "SELECT count(*) FROM analytics.order_lines_history"},
+            "result": {},
+            "outcome": "1 row",
+        },
+        {
+            "name": "run_query",
+            "input": {
+                "sql": "SELECT 1 FROM analytics.order_items UNION ALL "
+                "SELECT 1 FROM analytics.order_lines_history"
+            },
+            "result": {},
+            "outcome": "2 rows",
+        },
+        {
+            "name": "get_table_schema",
+            "input": {"table_name": "analytics.order_lines_history"},
+            "result": {},
+            "outcome": "7 rows",
+        },
+    ]
+
+    lab.app.show_tool_calls(calls)
+
+    labels = [call.args[0] for call in lab.app.st.expander.call_args_list]
+    assert labels[0].startswith("[live] run_query: ")
+    assert labels[1].startswith("[lake] run_query: ")
+    assert labels[2].startswith("[live + lake] run_query: ")
+    assert labels[3] == "get_table_schema: analytics.order_lines_history (7 rows)"
 
 
 def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):

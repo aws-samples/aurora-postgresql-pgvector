@@ -16,6 +16,7 @@ import streamlit as st
 from agent import start_agent
 from workshop_common import streamlit_chat
 from workshop_common.agent_events import describe_rows, parse_rows
+from workshop_common.lake import sql_sources
 
 LABEL_CHARS = 70
 
@@ -33,13 +34,19 @@ def current_agent():
 
 
 def call_label(call: dict) -> str:
-    """Return the expander title: the tool and a one-line view of its SQL or table."""
+    """Return the expander title: the data source, the tool and a one-line view of its SQL.
+
+    The source is ``live`` (Aurora tables), ``lake`` (Parquet in Amazon S3) or ``live + lake``,
+    from the views the statement reads.
+    """
     arguments = call["input"]
     subject = arguments.get("sql") or arguments.get("table_name", "")
     subject = re.sub(r"\s+", " ", subject).strip()
     if len(subject) > LABEL_CHARS:
         subject = subject[:LABEL_CHARS].rstrip() + "..."
-    return f"{call['name']}: {subject} ({call['outcome']})"
+    source = sql_sources(arguments["sql"]) if arguments.get("sql") else ""
+    prefix = f"[{source}] " if source else ""
+    return f"{prefix}{call['name']}: {subject} ({call['outcome']})"
 
 
 def show_tool_calls(calls: list[dict]) -> None:
@@ -71,6 +78,8 @@ def sidebar() -> None:
         st.write("It runs read-only SQL on the `analytics` views through the PostgreSQL MCP")
         st.write("server.")
         st.write("It logs in as `mcp_reader`: no writes, a 10 second timeout, views only.")
+        st.write("Orders from 2026-01-01 are live in Aurora. Earlier orders are Parquet files")
+        st.write("in Amazon S3, read in place by `aurora_analytics`.")
         st.caption("The orders are synthetic data.")
 
 

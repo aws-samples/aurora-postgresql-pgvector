@@ -82,3 +82,42 @@ def catalog_db(conn, monkeypatch):
         yield
     finally:
         conn.execute(f"DROP DATABASE IF EXISTS {CATALOG_DATABASE} WITH (FORCE)")
+
+
+STANDIN_LAKE_SQL = """
+    DROP SCHEMA IF EXISTS lake CASCADE;
+    CREATE SCHEMA lake;
+    CREATE TABLE lake.order_lines (
+        order_id    integer,
+        customer_id integer,
+        ordered_at  timestamptz,
+        status      text,
+        product_id  text,
+        quantity    integer,
+        unit_price  numeric(10, 2)
+    );
+"""
+
+
+@pytest.fixture
+def seed_lab4():
+    """Return a function that seeds lab 4 locally, with a plain ``lake.order_lines`` table.
+
+    Local PostgreSQL has no ``aurora_analytics`` (a foreign table cannot read Parquet), so a
+    plain table with the foreign table's columns stands in for it, filled with the order lines
+    before the cutoff. The history view is the one the real attach step creates.
+    """
+
+    def run(seed_module):
+        with connect() as db:
+            counts, lake_lines = seed_module.seed(db)
+            db.execute(STANDIN_LAKE_SQL)
+            with db.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO lake.order_lines VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    lake_lines,
+                )
+            seed_module.create_history_view(db)
+        return counts, lake_lines
+
+    return run

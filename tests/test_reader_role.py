@@ -14,11 +14,12 @@ from workshop_common.db import connect
 LAB = "04-mcp-data-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 SECRET_ARN = "arn:aws:secretsmanager:us-west-2:123456789012:secret:apgpg-mcp-reader-AbCdEf"
-VIEWS = ["customers", "order_items", "order_lines", "orders", "products"]
+VIEWS = ["customers", "order_items", "order_lines", "order_lines_history", "orders", "products"]
 FIRST_COLUMN = {
     "customers": "customer_id",
     "order_items": "order_id",
     "order_lines": "order_id",
+    "order_lines_history": "order_id",
     "orders": "order_id",
     "products": "id",
 }
@@ -66,9 +67,9 @@ def reader_connection(password: str) -> psycopg.Connection:
 
 
 @pytest.fixture
-def reader(modules, catalog_db):
+def reader(modules, catalog_db, seed_lab4):
     seed, setup_reader = modules
-    seed.main()
+    seed_lab4(seed)
     run_setup(setup_reader, "first-test-password")
     with reader_connection("first-test-password") as connection:
         yield connection
@@ -78,7 +79,7 @@ def reader(modules, catalog_db):
 
 
 def test_the_reader_selects_from_the_analytics_views(reader):
-    assert reader.execute("SELECT count(*) FROM analytics.orders").fetchone()[0] == 20000
+    assert reader.execute("SELECT count(*) FROM analytics.orders").fetchone()[0] > 5000
     assert reader.execute("SELECT count(*) FROM analytics.products").fetchone()[0] == 24
     top = reader.execute(
         "SELECT category FROM analytics.order_lines WHERE status <> 'cancelled' "
@@ -153,9 +154,11 @@ def test_running_it_again_updates_the_password_and_keeps_the_grants(modules, rea
     assert other == 0
 
 
-def test_each_grant_is_printed_and_the_password_never_is(modules, catalog_db, capsys):
+def test_each_grant_is_printed_and_the_password_never_is(
+    modules, catalog_db, seed_lab4, capsys
+):
     seed, setup_reader = modules
-    seed.main()
+    seed_lab4(seed)
     capsys.readouterr()
 
     try:
@@ -182,9 +185,9 @@ def test_without_the_analytics_views_it_says_to_seed_first_and_exits_1(modules, 
     assert "seed_orders.py" in capsys.readouterr().out
 
 
-def test_a_secret_for_another_user_is_refused(modules, catalog_db, capsys):
+def test_a_secret_for_another_user_is_refused(modules, catalog_db, seed_lab4, capsys):
     seed, setup_reader = modules
-    seed.main()
+    seed_lab4(seed)
 
     with pytest.raises(SystemExit) as stop:
         run_setup(setup_reader, "pw", username="postgres")
@@ -193,18 +196,27 @@ def test_a_secret_for_another_user_is_refused(modules, catalog_db, capsys):
     assert "mcp_reader" in capsys.readouterr().out
 
 
-def test_seeding_again_gives_the_reader_its_view_grants_back(modules, reader, capsys):
+def test_seeding_again_gives_the_reader_its_view_grants_back(
+    modules, reader, seed_lab4, capsys
+):
     seed, _ = modules
     capsys.readouterr()
 
-    seed.main()
+    counts, lake_lines = seed_lab4(seed)
+    with connect() as admin:
+        grants_given = seed.regrant_reader(admin)
+    seed.report(counts, 1, len(lake_lines), grants_given)
 
     printed = capsys.readouterr().out
     assert "GRANT USAGE ON SCHEMA analytics TO mcp_reader" in printed
     for view in VIEWS:
         assert f"GRANT SELECT ON analytics.{view} TO mcp_reader" in printed
     assert "first-test-password" not in printed
-    assert reader.execute("SELECT count(*) FROM analytics.orders").fetchone()[0] == 20000
+    assert reader.execute("SELECT count(*) FROM analytics.orders").fetchone()[0] == (
+        counts["orders"]
+    )
+    history = reader.execute("SELECT count(*) FROM analytics.order_lines_history").fetchone()[0]
+    assert history == len(lake_lines)
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
         reader.execute("SELECT * FROM shop.orders LIMIT 1")
     with reader_connection("first-test-password"):
@@ -217,11 +229,50 @@ def test_seeding_again_gives_the_reader_its_view_grants_back(modules, reader, ca
     assert grants == [("analytics", view, "SELECT") for view in VIEWS]
 
 
-def test_seeding_without_the_reader_role_points_to_setup_reader(modules, catalog_db, capsys):
+def test_seeding_without_the_reader_role_points_to_setup_reader(
+    modules, catalog_db, seed_lab4, capsys
+):
     seed, _ = modules
+    counts, lake_lines = seed_lab4(seed)
 
-    seed.main()
+    with connect() as admin:
+        grants = seed.regrant_reader(admin)
+    seed.report(counts, 1, len(lake_lines), grants)
 
     printed = capsys.readouterr().out
     assert "mcp_reader does not exist yet: setup_reader.py is the next step" in printed
     assert "GRANT" not in printed
+
+
+def test_the_reader_reads_the_history_view_but_not_the_lake_table(reader):
+    rows = reader.execute(
+        "SELECT status, sum(quantity * unit_price) FROM analytics.order_lines_history "
+        "WHERE ordered_at < '2026-01-01' GROUP BY status"
+    ).fetchall()
+
+    assert {row[0] for row in rows} == {"delivered", "shipped", "cancelled", "returned"}
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        reader.execute("SELECT * FROM lake.order_lines LIMIT 1")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        reader.execute("SELECT count(*) FROM lake.order_lines")
+
+
+def test_the_reader_has_nothing_on_the_lake_schema(reader):
+    with connect() as admin:
+        privileges = admin.execute(
+            "SELECT has_schema_privilege('mcp_reader', 'lake', 'USAGE'), "
+            "has_table_privilege('mcp_reader', 'lake.order_lines', 'SELECT'), "
+            "(SELECT count(*) FROM information_schema.role_table_grants "
+            " WHERE grantee = 'mcp_reader' AND table_schema = 'lake')"
+        ).fetchone()
+
+    assert privileges == (False, False, 0)
+
+
+def test_one_query_unions_live_orders_with_the_history_through_the_views(reader):
+    total = reader.execute(
+        "SELECT count(*) FROM (SELECT o.order_id, o.ordered_at FROM analytics.orders o "
+        "UNION ALL SELECT order_id, ordered_at FROM analytics.order_lines_history) u"
+    ).fetchone()[0]
+
+    assert total > 20000

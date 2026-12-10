@@ -1,0 +1,261 @@
+"""Tests for the lab 4 data lake: the split, the Parquet files, the upload and the SQL."""
+
+import io
+import random
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+
+import boto3
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from botocore.stub import ANY, Stubber
+
+from workshop_common import lake
+
+LAB_DIR = Path(__file__).resolve().parent.parent / "04-mcp-data-agent"
+BUCKET = "pgvector-lake-123456789012"
+UTC = timezone.utc
+CUTOFF = lake.HISTORY_CUTOFF
+KEYS = [f"lake/order_lines/order_lines_2025q{n}.parquet" for n in (1, 2, 3, 4)]
+
+
+@pytest.fixture(scope="module")
+def generated():
+    """Generate the full synthetic orders of lab 4 (no database needed)."""
+    import importlib.util
+    import sys
+
+    sys.path.insert(0, str(LAB_DIR))
+    try:
+        path = LAB_DIR / "seed_orders.py"
+        spec = importlib.util.spec_from_file_location("seed_orders_lake", path)
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+    finally:
+        sys.path.remove(str(LAB_DIR))
+    products = [(f"P{n:03d}", Decimal(f"{10 + n}.99")) for n in range(1, 25)]
+
+    def build():
+        rng = random.Random(seed.SEED)
+        customers = seed.generate_customers(rng)
+        return seed.generate_orders(rng, customers, products)
+
+    return build
+
+
+def order(order_id: int, placed: datetime) -> tuple:
+    return (order_id, 7, placed, "delivered")
+
+
+def item(order_id: int) -> tuple:
+    return (order_id, "P001", 2, Decimal("9.99"))
+
+
+def test_the_cutoff_is_the_start_of_2026_utc():
+    assert CUTOFF == datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_lines_before_the_cutoff_go_to_the_lake_and_a_line_at_the_cutoff_stays_local():
+    orders = [
+        order(1, CUTOFF - timedelta(seconds=1)),
+        order(2, CUTOFF),
+        order(3, CUTOFF + timedelta(days=3)),
+    ]
+    items = [item(1), item(2), item(2), item(3)]
+
+    split = lake.split_history(orders, items)
+
+    assert [line[0] for line in split.lake_lines] == [1]
+    assert [row[0] for row in split.orders] == [2, 3]
+    assert [row[0] for row in split.items] == [2, 2, 3]
+    assert split.lake_lines[0] == (1, 7, CUTOFF - timedelta(seconds=1), "delivered", "P001", 2,
+                                   Decimal("9.99"))
+
+
+def test_the_union_of_both_sides_equals_the_unsplit_lines(generated):
+    orders, items = generated()
+    split = lake.split_history(orders, items)
+
+    placed = {row[0]: row for row in orders}
+    unsplit = sorted(
+        (i[0], placed[i[0]][1], placed[i[0]][2], placed[i[0]][3], i[1], i[2], i[3]) for i in items
+    )
+    local = sorted(
+        (i[0], placed[i[0]][1], placed[i[0]][2], placed[i[0]][3], i[1], i[2], i[3])
+        for i in split.items
+    )
+
+    assert sorted(split.lake_lines + local) == unsplit
+    assert len(split.lake_lines) + len(split.items) == len(items)
+    assert len(split.orders) + len({line[0] for line in split.lake_lines}) == len(orders)
+    assert split.lake_lines and split.items
+
+
+def test_the_parquet_files_hold_the_rows_with_the_exact_schema(generated):
+    split = lake.split_history(*generated())
+
+    files = lake.parquet_files(split.lake_lines)
+
+    assert list(files) == KEYS
+    expected = pa.schema(
+        [
+            ("order_id", pa.int32()),
+            ("customer_id", pa.int32()),
+            ("ordered_at", pa.timestamp("us", tz="UTC")),
+            ("status", pa.string()),
+            ("product_id", pa.string()),
+            ("quantity", pa.int32()),
+            ("unit_price", pa.decimal128(10, 2)),
+        ]
+    )
+    rows = []
+    for key, data in files.items():
+        table = pq.read_table(io.BytesIO(data))
+        assert table.schema.equals(expected, check_metadata=False), key
+        rows.extend(tuple(row.values()) for row in table.to_pylist())
+    assert sorted(rows) == sorted(split.lake_lines)
+
+
+def test_the_timestamp_is_parquet_timestamp_micros_adjusted_to_utc(generated):
+    files = lake.parquet_files(lake.split_history(*generated()).lake_lines)
+
+    column = pq.ParquetFile(io.BytesIO(files[KEYS[0]])).schema.column(2)
+
+    assert column.physical_type == "INT64"
+    assert "isAdjustedToUTC=true" in str(column.logical_type)
+    assert "timeUnit=microseconds" in str(column.logical_type)
+
+
+def test_each_file_holds_one_quarter_sorted_by_ordered_at(generated):
+    files = lake.parquet_files(lake.split_history(*generated()).lake_lines)
+
+    for quarter, key in enumerate(KEYS):
+        times = pq.read_table(io.BytesIO(files[key]))["ordered_at"].to_pylist()
+        assert times == sorted(times)
+        assert times
+        assert {t.month for t in times} <= set(range(quarter * 3 + 1, quarter * 3 + 4))
+        assert {t.year for t in times} == {2025}
+
+
+def test_the_same_seed_gives_identical_bytes_twice(generated):
+    first = lake.parquet_files(lake.split_history(*generated()).lake_lines)
+    second = lake.parquet_files(lake.split_history(*generated()).lake_lines)
+
+    assert first == second
+
+
+def test_an_empty_quarter_still_gets_a_file():
+    lines = [(1, 7, datetime(2025, 2, 1, tzinfo=UTC), "delivered", "P001", 1, Decimal("1.00"))]
+
+    files = lake.parquet_files(lines)
+
+    assert list(files) == KEYS
+    assert pq.read_table(io.BytesIO(files[KEYS[3]])).num_rows == 0
+
+
+def test_a_line_outside_2025_is_refused_by_name():
+    lines = [(1, 7, datetime(2024, 12, 31, tzinfo=UTC), "delivered", "P001", 1, Decimal("1.00"))]
+
+    with pytest.raises(ValueError, match="2024-12-31"):
+        lake.parquet_files(lines)
+
+
+def s3_client():
+    return boto3.client(
+        "s3", region_name="us-west-2", aws_access_key_id="test", aws_secret_access_key="test"
+    )
+
+
+def test_upload_makes_four_put_object_calls_with_the_exact_bucket_and_keys():
+    files = {key: b"parquet-" + key.encode() for key in KEYS}
+    client = s3_client()
+    with Stubber(client) as stubber:
+        for key in KEYS:
+            stubber.add_response(
+                "put_object", {}, {"Bucket": BUCKET, "Key": key, "Body": files[key]}
+            )
+
+        assert lake.upload_history(client, BUCKET, files) is None
+        stubber.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize(
+    ("code", "fragment"),
+    [("AccessDenied", "s3:PutObject"), ("NoSuchBucket", "LakeBucket")],
+)
+def test_an_upload_error_names_the_bucket_and_the_fix(code, fragment):
+    client = s3_client()
+    with Stubber(client) as stubber:
+        stubber.add_client_error(
+            "put_object",
+            service_error_code=code,
+            http_status_code=403 if code == "AccessDenied" else 404,
+            expected_params={"Bucket": BUCKET, "Key": KEYS[0], "Body": ANY},
+        )
+
+        message = lake.upload_history(client, BUCKET, {key: b"x" for key in KEYS})
+
+    assert BUCKET in message and code in message and fragment in message
+
+
+@pytest.mark.parametrize(
+    "name", ["", "a", "Bad_Bucket", "a..b", "x'; DROP SCHEMA shop; --", "-abc", "abc-", "a" * 64]
+)
+def test_a_bad_bucket_name_is_refused(name):
+    with pytest.raises(ValueError, match="bucket"):
+        lake.validate_bucket_name(name)
+
+
+def test_a_valid_bucket_name_is_accepted():
+    assert lake.validate_bucket_name(BUCKET) == BUCKET
+
+
+def test_the_foreign_table_sql_states_the_location_format_region_and_every_column():
+    text = lake.foreign_table_sql(BUCKET, "us-west-2").as_string(None)
+
+    assert "CREATE FOREIGN TABLE lake.order_lines" in text
+    assert "SERVER aurora_analytics_server" in text
+    assert f"location 's3://{BUCKET}/lake/order_lines/'" in text
+    assert "format 'parquet'" in text
+    assert "region 'us-west-2'" in text
+    for column in (
+        "order_id integer",
+        "customer_id integer",
+        "ordered_at timestamptz",
+        "status text",
+        "product_id text",
+        "quantity integer",
+        "unit_price numeric(10,2)",
+    ):
+        assert column in text
+
+
+def test_the_foreign_table_sql_refuses_a_bad_bucket_before_composing():
+    with pytest.raises(ValueError, match="bucket"):
+        lake.foreign_table_sql("x'; DROP SCHEMA shop; --", "us-west-2")
+
+
+def test_a_region_with_a_quote_is_a_literal_not_sql():
+    text = lake.foreign_table_sql(BUCKET, "us'-west").as_string(None)
+
+    assert "region 'us''-west'" in text
+
+
+@pytest.mark.parametrize(
+    ("sql", "label"),
+    [
+        ("SELECT count(*) FROM analytics.orders", "live"),
+        ("select * from analytics.order_lines where status = 'x'", "live"),
+        ("SELECT sum(quantity) FROM analytics.order_lines_history", "lake"),
+        (
+            "SELECT 1 FROM analytics.order_items UNION ALL "
+            "SELECT 1 FROM analytics.order_lines_history",
+            "live + lake",
+        ),
+        ("SELECT 1", ""),
+    ],
+)
+def test_sql_sources_labels_the_views_a_statement_reads(sql, label):
+    assert lake.sql_sources(sql) == label

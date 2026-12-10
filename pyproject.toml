@@ -23,6 +23,7 @@ dependencies = [
     "strands-agents==1.48.0",
     "tqdm==4.70.1",
     "valkey==6.2.0",
+    "pyarrow==26.0.1",
 ]
 
 [dependency-groups]
