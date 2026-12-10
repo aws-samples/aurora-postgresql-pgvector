@@ -262,6 +262,29 @@ with analytics.stopping_on_ctrl_c():
     client.stop(None, None, None)
 print("stop returned and the Ctrl-C handler never ran")
 """
+CTRL_C_WITH_A_BROKEN_STDERR = """
+import os
+import signal
+import sys
+import threading
+import time
+
+from workshop_common.tools import analytics
+
+PIDFILE = sys.argv[1]
+analytics.server_command = lambda arguments: [sys.executable, "-c", %(server)r, PIDFILE]
+client = analytics.launch_client([])
+threading.Thread(target=client.start, daemon=True).start()
+while not os.path.exists(PIDFILE):
+    time.sleep(0.05)
+reader, writer = os.pipe()
+os.close(reader)
+os.dup2(writer, sys.stderr.fileno())
+with analytics.stopping_on_ctrl_c():
+    os.kill(os.getpid(), signal.SIGINT)
+    time.sleep(%(seconds)d)
+print("the Ctrl-C handler returned")
+"""
 
 
 def test_the_message_names_the_server_the_log_line_and_the_three_usual_causes():
@@ -524,3 +547,32 @@ def test_ctrl_c_while_the_main_thread_is_inside_stop_still_stops_the_server_and_
     assert output.count(analytics.CTRL_C_LINE) == 1, output
     for noise in (*NOISE, "did not stop cleanly", "stop returned"):
         assert noise not in output, output
+
+
+def test_ctrl_c_with_a_stderr_nobody_reads_still_stops_the_server_and_exits_130(
+    tmp_path, monkeypatch
+):
+    pidfile, runner = tmp_path / "server.pid", tmp_path / "cli.py"
+    runner.write_text(
+        CTRL_C_WITH_A_BROKEN_STDERR % {"server": SILENT_SERVER, "seconds": CTRL_C_SECONDS}
+    )
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))
+    process = subprocess.Popen(
+        [sys.executable, str(runner), str(pidfile)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=ROOT,
+    )
+    try:
+        output, _ = process.communicate(timeout=CTRL_C_SECONDS * 2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        kill_if_running(pidfile)  # The server shares the CLI's stdout pipe and holds it open.
+        pytest.fail(f"still running after Ctrl-C:\n{process.communicate()[0]}")
+    finally:
+        survived = kill_if_running(pidfile)
+
+    assert process.returncode == 130, output
+    assert pidfile.exists() and not survived, output
+    assert "the Ctrl-C handler returned" not in output, output

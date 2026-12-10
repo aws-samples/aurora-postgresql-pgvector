@@ -369,17 +369,34 @@ def stopping_on_ctrl_c() -> Iterator[None]:
 
 
 def _stop_servers_and_exit(signum: int, frame: FrameType | None) -> None:
+    """Print ``CTRL_C_LINE``, stop every client and exit, even if printing fails.
+
+    A print raises when nobody reads stderr (``BrokenPipeError``) or when the signal landed
+    while the main thread was writing to the same stream. Nothing can report that, so the
+    clients still stop and the process still exits with ``CTRL_C_EXIT_STATUS``.
+    """
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    print(CTRL_C_LINE, file=sys.stderr, flush=True)
+    try:
+        print(CTRL_C_LINE, file=sys.stderr, flush=True)
+    finally:
+        try:
+            _stop_clients()
+        finally:
+            os._exit(CTRL_C_EXIT_STATUS)
+
+
+def _stop_clients() -> None:
     for name in STRANDS_START_LOGGERS:
         logging.getLogger(name).addFilter(_CTRL_C_LOGS)
+    failures = []
     for client in list(_CLIENTS):
         try:
             client.stop(None, None, None)
         except Exception as error:
-            print(f"The MCP client did not stop cleanly: {error}", file=sys.stderr, flush=True)
+            failures.append(error)
+    for error in failures:
+        print(f"The MCP client did not stop cleanly: {error}", file=sys.stderr, flush=True)
     sys.stdout.flush()
-    os._exit(CTRL_C_EXIT_STATUS)
 
 
 def launch_client(arguments: list[str]) -> MCPClient:
