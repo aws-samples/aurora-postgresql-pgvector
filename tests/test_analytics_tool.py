@@ -592,6 +592,45 @@ def test_a_stop_before_the_background_loop_exists_still_ends_the_start(serve, mo
     assert not starting.is_alive() and len(failures) == 1
 
 
+def test_two_stops_at_once_take_turns_and_both_return(serve):
+    client = serve(FAKE_SERVER)
+    start(client)
+    pid = server_pid(client)
+    join = client._background_thread.join
+    inside, first_in, overlapped, errors = [], threading.Event(), threading.Event(), []
+
+    def join_after_giving_the_other_stop_a_second(timeout=None) -> None:
+        inside.append(threading.current_thread().name)
+        if len(inside) > 1:
+            overlapped.set()
+        if not first_in.is_set():
+            first_in.set()
+            overlapped.wait(1.0)
+        try:
+            join(timeout)
+        finally:
+            inside.remove(threading.current_thread().name)
+
+    def stop_and_keep_the_error() -> None:
+        try:
+            client.stop(None, None, None)
+        except BaseException as error:
+            errors.append(error)
+
+    client._background_thread.join = join_after_giving_the_other_stop_a_second
+    first = threading.Thread(target=stop_and_keep_the_error, name="first", daemon=True)
+    second = threading.Thread(target=stop_and_keep_the_error, name="second", daemon=True)
+    first.start()
+    assert first_in.wait(STOP_SECONDS)
+    second.start()
+    first.join(STOP_SECONDS)
+    second.join(STOP_SECONDS)
+
+    assert not overlapped.is_set()
+    assert not first.is_alive() and not second.is_alive() and errors == []
+    assert is_gone(pid)
+
+
 @pytest.fixture
 def ctrl_c_handler_undone():
     """Undo what the Ctrl-C handler changes in the process, since its ``os._exit`` is patched."""
