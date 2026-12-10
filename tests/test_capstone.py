@@ -22,9 +22,7 @@ from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 
 LAB = "06-capstone-multi-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
-MODULES = (
-    "orchestrator", "specialists", "app", "lab_modules", "lab4_agent", "lab5_agent", "memory"
-)
+MODULES = ("orchestrator", "specialists", "app")
 USAGE = {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
 UNREADABLE_PORT = "1"
 
@@ -544,9 +542,7 @@ def test_valkey_failing_during_a_question_exits_with_3(
     lab, monkeypatch, flaky_cluster_client, capsys
 ):
     monkeypatch.setenv("VALKEY_HOST", "cache.example")
-    lab5 = sys.modules["lab5_agent"] if "lab5_agent" in sys.modules else None
-    lab5 = lab5 or importlib.import_module("lab_modules").lab5_agent()
-    monkeypatch.setattr(lab5, "valkey_client", lambda: flaky_cluster_client)
+    monkeypatch.setattr(lab.orchestrator, "valkey_client", lambda: flaky_cluster_client)
 
     def lose_valkey():
         flaky_cluster_client.down = True

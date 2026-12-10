@@ -23,19 +23,19 @@ from strands.hooks import MessageAddedEvent
 from strands.types.exceptions import EventLoopException, SessionException
 from valkey.exceptions import ResponseError
 
-from agent import (
+from agent import build_agent
+from cache import LookupResult, SemanticCache
+from workshop_common import streamlit_chat
+from workshop_common.pins import VALKEY_MAJOR_VERSION
+from workshop_common.valkey_connection import (
     VALKEY_ERRORS,
     ValkeySettingError,
-    build_agent,
     endpoint,
     valkey_cause,
     valkey_client,
     valkey_problem,
     valkey_reason,
 )
-from cache import LookupResult, SemanticCache
-from workshop_common import streamlit_chat
-from workshop_common.pins import VALKEY_MAJOR_VERSION
 
 CACHE_CALL = "semantic_cache"
 # The settings worked until the connection was lost, so the hint names what can change mid-turn.

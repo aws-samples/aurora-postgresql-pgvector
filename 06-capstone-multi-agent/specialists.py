@@ -15,7 +15,6 @@ import os
 import threading
 from typing import Any
 
-from lab_modules import lab4_agent
 from strands import Agent, tool
 from strands.tools.mcp import MCPClient
 
@@ -37,6 +36,7 @@ from workshop_common.tools.analytics import (
     reporting_a_failed_start,
     server_start_problem,
 )
+from workshop_common.tools.analytics_prompt import CONNECTION_PROMPT, SYSTEM_PROMPT
 from workshop_common.tools.kb import retrieve_from_knowledge_base
 from workshop_common.tools.products import search_products
 from workshop_common.tools.rag import search_documents
@@ -316,8 +316,7 @@ def analytics_agent() -> Agent | dict[str, str]:
         if isinstance(prepared, dict):
             return with_prerequisite(prepared, ANALYTICS_PREREQUISITE)
         client, connection = prepared
-        lab4 = lab4_agent()
-        prompt = lab4.SYSTEM_PROMPT + lab4.CONNECTION_PROMPT.format(**connection)
+        prompt = SYSTEM_PROMPT + CONNECTION_PROMPT.format(**connection)
         try:
             with reporting_a_failed_start():
                 agent = Agent(

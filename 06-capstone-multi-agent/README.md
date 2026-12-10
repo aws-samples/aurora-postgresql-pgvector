@@ -32,13 +32,12 @@ flowchart LR
 | `specialists.py` | The three specialist tools: `ask_catalog`, `ask_knowledge` and `ask_analytics` |
 | `orchestrator.py` | `build_orchestrator(session_id)`, the memory fallback, the trace helpers and a command-line entry point |
 | `app.py` | Streamlit chat with the trace panel |
-| `lab_modules.py` | Loads the lab 4 prompts and the lab 5 Valkey code from their own folders |
 | `env.example` | The environment variables the lab reads |
 
 The tools and the memory come from the earlier labs and are not copied:
 `workshop_common/tools/products.py` (lab 1), `workshop_common/tools/rag.py` and `kb.py` (lab 2),
-`workshop_common/tools/analytics.py` and the prompts of `04-mcp-data-agent/agent.py` (lab 4),
-and `05-valkey-cache-memory/memory.py` and `agent.py` (lab 5).
+`workshop_common/tools/analytics.py` and `analytics_prompt.py` (lab 4), and
+`workshop_common/valkey_memory.py` and `valkey_connection.py` (lab 5).
 
 ## What you need from the earlier labs
 

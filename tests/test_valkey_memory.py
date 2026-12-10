@@ -3,7 +3,6 @@
 import copy
 import json
 import sys
-from pathlib import Path
 
 import pytest
 from strands import tool
@@ -12,8 +11,9 @@ from strands.types.exceptions import EventLoopException, SessionException
 from strands.types.session import Session, SessionAgent, SessionMessage, SessionType
 from valkey.exceptions import ValkeyClusterException
 
+from workshop_common import valkey_connection, valkey_memory
+
 LAB = "05-valkey-cache-memory"
-LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 DAY_SECONDS = 24 * 60 * 60
 
 TOOL_USE = {"toolUseId": "t1", "name": "search_travel_knowledge", "input": {"query": "Sydney"}}
@@ -36,9 +36,8 @@ def client(cluster_like_client):
 
 
 @pytest.fixture
-def memory(load_lab_module, monkeypatch):
-    monkeypatch.syspath_prepend(str(LAB_DIR))
-    return load_lab_module(LAB, "memory")
+def memory():
+    return valkey_memory
 
 
 @pytest.fixture
@@ -277,13 +276,9 @@ def search_travel_knowledge(query: str, k: int = 5) -> dict:
 
 @pytest.fixture
 def lab_agent(load_lab_module, monkeypatch):
-    monkeypatch.syspath_prepend(str(LAB_DIR))
-    for name in ("agent", "memory"):
-        sys.modules.pop(name, None)
     module = load_lab_module(LAB, "agent")
     monkeypatch.setattr(module, "search_travel_knowledge", search_travel_knowledge)
-    yield module
-    sys.modules.pop("memory", None)
+    return module
 
 
 def role_and_content(messages):
@@ -420,7 +415,9 @@ def test_on_a_real_cluster_a_new_agent_in_the_same_session_sees_the_tool_turn(
 def recorded_cluster(lab_agent, monkeypatch):
     """Replace ``ValkeyCluster`` with a recorder, so no server is needed."""
     made = []
-    monkeypatch.setattr(lab_agent, "ValkeyCluster", lambda **kwargs: made.append(kwargs) or "c")
+    monkeypatch.setattr(
+        valkey_connection, "ValkeyCluster", lambda **kwargs: made.append(kwargs) or "c"
+    )
     monkeypatch.setenv("VALKEY_HOST", "cache.example")
     monkeypatch.delenv("VALKEY_PORT", raising=False)
     return made

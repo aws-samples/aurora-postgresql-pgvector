@@ -19,6 +19,8 @@ from valkey import Valkey
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
 from valkey.exceptions import ResponseError, ValkeyClusterException
 
+from workshop_common import valkey_connection
+
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 QUESTION = "How do I get from the airport to Sydney city?"
@@ -84,7 +86,7 @@ class FakeAgent:
 def lab(load_lab_module, monkeypatch):
     """Load lab 5's ``cache``, ``agent`` and ``app`` with a recording Streamlit double."""
     monkeypatch.syspath_prepend(str(LAB_DIR))
-    for name in ("agent", "memory", "cache"):
+    for name in ("agent", "cache"):
         sys.modules.pop(name, None)
     try:
         cache = load_lab_module(LAB, "cache")
@@ -102,7 +104,7 @@ def lab(load_lab_module, monkeypatch):
             empty_miss=result(False, None, None, None),
         )
     finally:
-        for name in ("agent", "memory", "cache"):
+        for name in ("agent", "cache"):
             sys.modules.pop(name, None)
 
 
@@ -627,7 +629,7 @@ def real_app(lab, valkey_server, monkeypatch):
     client, which wipes the server afterwards. Embeddings and the model are scripted.
     """
     agent_module = sys.modules["agent"]
-    monkeypatch.setattr(agent_module, "READ_TIMEOUT_SECONDS", SHORT_READ_TIMEOUT_SECONDS)
+    monkeypatch.setattr(valkey_connection, "READ_TIMEOUT_SECONDS", SHORT_READ_TIMEOUT_SECONDS)
     monkeypatch.setattr(lab.app, "valkey_client", lambda: agent_module.valkey_client(tls=False))
     monkeypatch.setattr(agent_module, "agent_model", lambda model_id: AnsweringModel())
     monkeypatch.setattr(lab.cache, "embed", VECTORS.__getitem__)

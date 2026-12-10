@@ -20,7 +20,6 @@ from dataclasses import asdict
 
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
-from lab_modules import lab5_agent
 from orchestrator import (
     build_orchestrator,
     describe_specialist,
@@ -30,6 +29,7 @@ from orchestrator import (
 from strands.types.exceptions import EventLoopException, SessionException
 
 from workshop_common import streamlit_chat
+from workshop_common.valkey_connection import VALKEY_ERRORS, valkey_cause, valkey_problem
 
 TURN = "turn"
 LABEL_CHARS = 70
@@ -44,9 +44,8 @@ logger = logging.getLogger(__name__)
 
 def startup_error(error: Exception) -> str:
     """Return the message to show for an error that stops the orchestrator from starting."""
-    lab5 = lab5_agent()
-    if isinstance(error, lab5.VALKEY_ERRORS):
-        return lab5.valkey_problem(error)
+    if isinstance(error, VALKEY_ERRORS):
+        return valkey_problem(error)
     if isinstance(error, SessionException):
         return (
             f"The saved conversation cannot be loaded: {error}. Choose New conversation in the "
@@ -65,12 +64,11 @@ def current_agent():
     agent = st.session_state.get("agent")
     if agent is not None:
         return agent
-    lab5 = lab5_agent()
     session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
     try:
         memory = open_memory(session_id)
         agent = build_orchestrator(session_id, memory=memory)
-    except (*lab5.VALKEY_ERRORS, SessionException, BotoCoreError, ClientError) as error:
+    except (*VALKEY_ERRORS, SessionException, BotoCoreError, ClientError) as error:
         st.error(startup_error(error))
         return None
     st.session_state["agent"] = agent
@@ -141,15 +139,14 @@ def memory_errors() -> Iterator[None]:
     Raises:
         RuntimeError: Saying that Valkey failed and what to check; the Valkey error is its cause.
     """
-    lab5 = lab5_agent()
     try:
         yield
-    except (*lab5.VALKEY_ERRORS, EventLoopException) as error:
-        cause = lab5.valkey_cause(error)
+    except (*VALKEY_ERRORS, EventLoopException) as error:
+        cause = valkey_cause(error)
         if cause is None:
             raise
         logger.warning("The answer failed: %s", cause, exc_info=error)
-        raise RuntimeError(f"{lab5.valkey_problem(cause)} The turn was not saved.") from error
+        raise RuntimeError(f"{valkey_problem(cause)} The turn was not saved.") from error
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:

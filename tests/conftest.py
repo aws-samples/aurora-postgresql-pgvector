@@ -15,6 +15,7 @@ from valkey.exceptions import ResponseError, ValkeyClusterException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
 from workshop_common.db import connect
+from workshop_common.valkey_connection import valkey_client
 
 NEEDS_POSTGRES = "needs PostgreSQL: set PGHOST"
 NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
@@ -134,7 +135,7 @@ def wipe_valkey(load_lab_module):
 
 
 @pytest.fixture
-def valkey_server(load_lab_module, wipe_valkey, monkeypatch):
+def valkey_server(wipe_valkey):
     """Yield lab 5's cluster client for the Valkey in ``VALKEY_HOST`` with nothing stored.
 
     The server must run in cluster mode with the search module (CI starts one). TLS is off
@@ -143,12 +144,7 @@ def valkey_server(load_lab_module, wipe_valkey, monkeypatch):
     """
     if not os.environ.get("VALKEY_HOST"):
         pytest.skip(NEEDS_VALKEY)
-    lab_dir = Path(__file__).resolve().parent.parent / "05-valkey-cache-memory"
-    monkeypatch.syspath_prepend(str(lab_dir))
-    try:
-        client = load_lab_module("05-valkey-cache-memory", "agent").valkey_client(tls=False)
-    finally:
-        sys.modules.pop("memory", None)
+    client = valkey_client(tls=False)
     wipe_valkey(client)
     yield client
     wipe_valkey(client)

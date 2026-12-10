@@ -21,7 +21,6 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from lab_modules import lab5_agent
 from specialists import (
     ask_analytics,
     ask_catalog,
@@ -37,6 +36,15 @@ from strands.types.exceptions import EventLoopException, SessionException
 
 from workshop_common.bedrock import agent_model
 from workshop_common.tools.analytics import stopping_on_ctrl_c
+from workshop_common.valkey_connection import (
+    VALKEY_ERRORS,
+    ValkeySettingError,
+    command_line_failure,
+    endpoint,
+    valkey_client,
+    valkey_problem,
+)
+from workshop_common.valkey_memory import ValkeySessionRepository
 
 AGENT_ID = "capstone-orchestrator"
 WINDOW_SIZE = 20
@@ -91,20 +99,19 @@ def open_memory(session_id: str, *, client: Any = None) -> Memory:
         session_id: The conversation to continue, or a new one to start.
         client: The Valkey client; by default one made from ``VALKEY_HOST``.
     """
-    lab5 = lab5_agent()
     try:
-        client = client or lab5.valkey_client()
+        client = client or valkey_client()
         manager = RepositorySessionManager(
-            session_id=session_id, session_repository=lab5.ValkeySessionRepository(client)
+            session_id=session_id, session_repository=ValkeySessionRepository(client)
         )
-    except lab5.ValkeySettingError as error:
+    except ValkeySettingError as error:
         reason = str(error)
-    except lab5.VALKEY_ERRORS as error:
-        reason = lab5.valkey_problem(error)
+    except VALKEY_ERRORS as error:
+        reason = valkey_problem(error)
     else:
         return Memory(
             VALKEY_MEMORY,
-            f"Memory: Valkey at {lab5.endpoint()}. The conversation survives a restart and "
+            f"Memory: Valkey at {endpoint()}. The conversation survives a restart and "
             "is kept for 24 hours.",
             manager,
         )
@@ -250,12 +257,11 @@ def main() -> None:
     parser.add_argument("question")
     parser.add_argument("--session", default="capstone-demo", help="the conversation to continue")
     arguments = parser.parse_args()
-    lab5 = lab5_agent()
     try:
         with stopping_on_ctrl_c():
             ask_once(arguments.session, arguments.question)
-    except (SessionException, *lab5.VALKEY_ERRORS, EventLoopException) as error:
-        failure = lab5.command_line_failure(error)
+    except (SessionException, *VALKEY_ERRORS, EventLoopException) as error:
+        failure = command_line_failure(error)
         if failure is None:
             raise
         message, code = failure

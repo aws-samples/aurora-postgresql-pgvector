@@ -17,12 +17,13 @@ sentences stored in Amazon Aurora PostgreSQL with pgvector.
 |------|---------|
 | `load_travel_knowledge_base.py` | Creates `travel_knowledge_base`, embeds the CSV sentences with Titan V2 and loads them |
 | `cache.py` | `SemanticCache`: the `semantic_cache` vector index, `lookup` and `store` |
-| `memory.py` | `ValkeySessionRepository`: stores a Strands session in Valkey |
 | `agent.py` | `build_agent(session_id)` and a command-line entry point |
 | `app.py` | Streamlit chat with the cache in front of the agent |
 | `travel_knowledge_base.csv` | The 500 sentences and their categories |
 | `env.example` | The environment variables the lab reads |
 | `../workshop_common/tools/travel.py` | The `search_travel_knowledge` tool |
+| `../workshop_common/valkey_memory.py` | `ValkeySessionRepository`: stores a Strands session in Valkey |
+| `../workshop_common/valkey_connection.py` | `valkey_client`, the settings errors and the messages and exit codes for a Valkey failure |
 
 ## Create the cache
 
@@ -161,9 +162,9 @@ app still adds the question and the stored answer to the agent's memory, so a fo
 
 ## How the memory works
 
-`ValkeySessionRepository` implements every abstract method of the Strands `SessionRepository`
-and is used through `RepositorySessionManager`. Every value is JSON, and every key expires 24
-hours after the conversation's last write.
+`ValkeySessionRepository` (in `workshop_common/valkey_memory.py`) implements every abstract
+method of the Strands `SessionRepository` and is used through `RepositorySessionManager`. Every
+value is JSON, and every key expires 24 hours after the conversation's last write.
 
 | Key | Value | Written by |
 |-----|-------|------------|

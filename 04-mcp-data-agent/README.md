@@ -276,3 +276,4 @@ Code Editor instance role. It needs:
 | `env.example` | The environment variables the lab reads |
 | `../workshop_common/lake.py` | The split, the Parquet files, the upload and the foreign table SQL |
 | `../workshop_common/tools/analytics.py` | Starts the server and builds the `MCPClient` |
+| `../workshop_common/tools/analytics_prompt.py` | The agent's `SYSTEM_PROMPT` and `CONNECTION_PROMPT` |
