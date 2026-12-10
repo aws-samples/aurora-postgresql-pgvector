@@ -22,6 +22,7 @@ from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off s
     AURORA_ENGINE_VERSION,
     POSTGRES_MCP_SERVER_VERSION,
     STRANDS_VERSION,
+    VALKEY_BUNDLE_IMAGE,
     VALKEY_MAJOR_VERSION,
 )
 
@@ -125,6 +126,33 @@ def valkey_major_problems(where, line):
     ]
 
 
+VALKEY_IMAGE_REFERENCE = re.compile(r"valkey/valkey-bundle:[\w.-]+")
+CI_WORKFLOW = ".github/workflows/ci.yml"
+
+
+def valkey_image_problems(where, line):
+    """Return a problem for each Valkey bundle image reference other than the pinned image."""
+    return [
+        f"{where}: Valkey image must be {VALKEY_BUNDLE_IMAGE}"
+        for found in VALKEY_IMAGE_REFERENCE.finditer(line)
+        if found.group(0) != VALKEY_BUNDLE_IMAGE
+    ]
+
+
+def check_ci_workflow():
+    """Return problems unless the CI workflow runs exactly the pinned Valkey bundle image."""
+    path = ROOT / CI_WORKFLOW
+    if not path.is_file():
+        return [f"{CI_WORKFLOW}:1: CI workflow missing"]
+    text = path.read_text(encoding="utf-8")
+    problems = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        problems.extend(valkey_image_problems(f"{CI_WORKFLOW}:{number}", line))
+    if VALKEY_BUNDLE_IMAGE not in text:
+        problems.append(f"{CI_WORKFLOW}:1: no step runs the pinned Valkey image")
+    return problems
+
+
 def aurora_prose_rule():
     """Return the pattern for PostgreSQL versions other than the pinned engine."""
     pinned = re.escape(AURORA_ENGINE_VERSION)
@@ -204,6 +232,7 @@ def check_line(where, relative, line):
     if aurora_prose_rule().search(line):
         problems.append(f"{where}: Aurora version prose")
     problems.extend(valkey_major_problems(where, line))
+    problems.extend(valkey_image_problems(where, line))
     return problems + sdk_problems(where, relative, line)
 
 
@@ -318,7 +347,7 @@ def collect_problems():
 
 def main():
     """Run every check and report."""
-    problems = collect_problems()
+    problems = collect_problems() + check_ci_workflow()
     for problem in problems:
         print(problem)
     print(f"check_pins: {len(problems)} problem(s)")

@@ -2,17 +2,37 @@
 
 import asyncio
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import fakeredis
 import pytest
+from botocore.exceptions import NoCredentialsError
+from strands.models import Model
+from strands.types.exceptions import SessionException
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
-from valkey.exceptions import ResponseError
+from valkey.exceptions import ResponseError, ValkeyClusterException
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 QUESTION = "How do I get from the airport to Sydney city?"
+
+
+@dataclass(frozen=True)
+class LookupResult:
+    """The fields of the cache's ``LookupResult``, which the app reads."""
+
+    hit: bool
+    similarity: float | None
+    question: str | None
+    answer: str | None
+
+
+HIT = LookupResult(True, 0.97, "Airport to Sydney?", "Take the airport train.")
+FAR_MISS = LookupResult(False, 0.85, "Is Sydney airport busy?", None)
+EMPTY_MISS = LookupResult(False, None, None, None)
 
 
 class Box:
@@ -34,14 +54,14 @@ class Box:
 class FakeCache:
     threshold = 0.9
 
-    def __init__(self, hit=None, lookup_error=None, store_error=None):
-        self.hit, self.lookup_error, self.store_error = hit, lookup_error, store_error
+    def __init__(self, result=None, lookup_error=None, store_error=None):
+        self.result, self.lookup_error, self.store_error = result, lookup_error, store_error
         self.stored = []
 
     def lookup(self, question):
         if self.lookup_error:
             raise self.lookup_error
-        return self.hit
+        return self.result or FAR_MISS
 
     def store(self, question, answer):
         if self.store_error:
@@ -56,6 +76,11 @@ class FakeAgent:
     def __init__(self, result_text='{"results": [1]}'):
         self.result_text = result_text
         self.questions = []
+        self.messages = []
+        self.hooks = SimpleNamespace(invoke_callbacks_async=self.ignore_event)
+
+    async def ignore_event(self, event):
+        return None
 
     async def stream_async(self, question):
         self.questions.append(question)
@@ -94,9 +119,7 @@ def run(lab, cache, agent=None):
 
 
 def test_a_hit_answers_from_the_cache_without_calling_the_agent(lab):
-    hit = lab.cache.CachedAnswer("Airport to Sydney?", "Take the airport train.", 0.97)
-
-    outcome = run(lab, FakeCache(hit=hit))
+    outcome = run(lab, FakeCache(HIT))
 
     assert outcome.text == "Take the airport train."
     assert outcome.agent.questions == []
@@ -116,8 +139,59 @@ def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
     assert cache.stored == [(QUESTION, "Take the train.")]
     assert [call["name"] for call in outcome.calls] == [
         "semantic_cache", "search_travel_knowledge", "agent"]
-    assert outcome.calls[0]["outcome"].startswith("miss, no stored question at similarity 0.90")
     assert outcome.calls[2]["outcome"].startswith("answered in ")
+
+
+def test_a_miss_shows_the_nearest_similarity_and_the_threshold(lab):
+    outcome = run(lab, FakeCache(FAR_MISS))
+
+    label = outcome.calls[0]["outcome"]
+    assert label.startswith("miss, nearest stored question at similarity 0.85 (needs 0.90), ")
+    assert label.endswith(" ms")
+    assert outcome.calls[0]["result"]["similarity"] == 0.85
+    assert outcome.calls[0]["result"]["hit"] is False
+    assert outcome.calls[0]["result"]["lookup_ms"] >= 0
+
+
+def test_a_miss_on_an_empty_cache_says_there_is_nothing_to_compare(lab):
+    outcome = run(lab, FakeCache(EMPTY_MISS))
+
+    assert outcome.calls[0]["outcome"].startswith("miss, the cache holds no question yet, ")
+    assert outcome.calls[0]["result"]["similarity"] is None
+
+
+class StubModel(Model):
+    """A model that must not be called: the cache answers in these tests."""
+
+    def update_config(self, **model_config):
+        return None
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+        raise AssertionError("the model was called")
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        raise AssertionError("the model was called")
+        yield
+
+
+def test_a_hit_is_written_to_the_agents_memory_so_a_follow_up_sees_it(lab, monkeypatch):
+    monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: StubModel())
+    server = fakeredis.FakeValkey()
+    agent = lab.app.build_agent("s1", client=server)
+
+    run(lab, FakeCache(HIT), agent)
+
+    turn = [
+        {"role": "user", "content": [{"text": QUESTION}]},
+        {"role": "assistant", "content": [{"text": "Take the airport train."}]},
+    ]
+    restored = lab.app.build_agent("s1", client=server)
+    for messages in (agent.messages, restored.messages):
+        assert [{"role": m["role"], "content": m["content"]} for m in messages] == turn
 
 
 def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
@@ -158,18 +232,68 @@ def test_a_missing_valkey_host_is_shown_with_its_fix_and_builds_no_agent(lab, mo
     assert "agent" not in lab.app.st.session_state
 
 
-def test_a_valkey_without_search_is_shown_with_its_fix(lab, monkeypatch):
+def fail_startup(lab, monkeypatch, error, *, where="SemanticCache"):
+    """Make the cache (or the agent) raise ``error`` at startup and return the shown message."""
     def refuse(*args, **kwargs):
-        raise ResponseError("unknown command 'FT.INFO'")
+        raise error
 
     monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setenv("VALKEY_PORT", "6379")
     monkeypatch.setattr(lab.app, "valkey_client", lambda: object())
-    monkeypatch.setattr(lab.app, "SemanticCache", refuse)
+    monkeypatch.setattr(lab.app, "SemanticCache", lambda client: "cache")
+    monkeypatch.setattr(lab.app, where, refuse)
 
     assert lab.app.current_agent() is None
+    assert "agent" not in lab.app.st.session_state
+    return lab.app.st.error.call_args.args[0]
 
-    message = lab.app.st.error.call_args.args[0]
+
+@pytest.mark.parametrize("where", ["SemanticCache", "build_agent"])
+def test_a_valkey_without_search_is_shown_with_its_fix(lab, monkeypatch, where):
+    error = ResponseError("ERR unknown command 'FT.INFO', with args beginning with: 'x'")
+
+    message = fail_startup(lab, monkeypatch, error, where=where)
+
     assert "vector search" in message and "--major-engine-version 9" in message
+
+
+@pytest.mark.parametrize("text", [
+    "MOVED 3999 10.0.1.5:6379",
+    "CROSSSLOT Keys in request don't hash to the same slot",
+    "WRONGTYPE Operation against a key holding the wrong kind of value",
+    "READONLY You can't write against a read only replica.",
+    "ERR Index with name 'semantic_cache' not found",
+])
+def test_any_other_server_error_is_shown_as_it_is_with_the_endpoint(lab, monkeypatch, text):
+    message = fail_startup(lab, monkeypatch, ResponseError(text))
+
+    assert text in message and "cache.example:6379" in message
+    assert "VALKEY_HOST" in message and "TLS" in message
+    assert "vector search" not in message and "--major-engine-version" not in message
+
+
+@pytest.mark.parametrize("error", [
+    ValkeyConnectionError("refused"),
+    ValkeyClusterException("Valkey Cluster cannot be connected."),
+])
+def test_an_unreachable_valkey_is_shown_with_the_endpoint_and_a_hint(lab, monkeypatch, error):
+    message = fail_startup(lab, monkeypatch, error)
+
+    assert str(error) in message and "cache.example:6379" in message and "TLS" in message
+
+
+def test_a_session_error_is_shown_with_the_fix_not_a_traceback(lab, monkeypatch):
+    error = SessionException("Message 2 of agent travel-agent in session s1 is missing")
+
+    message = fail_startup(lab, monkeypatch, error, where="build_agent")
+
+    assert str(error) in message and "New conversation" in message
+
+
+def test_an_aws_error_is_shown_with_the_fix_not_a_traceback(lab, monkeypatch):
+    message = fail_startup(lab, monkeypatch, NoCredentialsError(), where="build_agent")
+
+    assert "Unable to locate credentials" in message and "AWS_REGION" in message
 
 
 def test_the_agent_and_cache_are_built_once_per_session_and_share_one_session_id(

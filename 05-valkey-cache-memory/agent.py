@@ -13,10 +13,10 @@ import argparse
 import json
 import os
 
-import valkey
 from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 from strands.session import RepositorySessionManager
+from valkey.cluster import ValkeyCluster
 
 from memory import ValkeySessionRepository
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
@@ -28,6 +28,7 @@ AGENT_ID = "travel-agent"
 WINDOW_SIZE = 20
 DEFAULT_PORT = 6379
 CONNECT_TIMEOUT_SECONDS = 5
+READ_TIMEOUT_SECONDS = 10
 
 SYSTEM_PROMPT = """You are the AZFlights travel assistant. You answer questions about
 destinations, food, history, transportation and travel tips.
@@ -42,10 +43,15 @@ destinations, food, history, transportation and travel tips.
 - When a tool returns an `error` and a `fix`, tell the user both."""
 
 
-def valkey_client() -> valkey.Valkey:
-    """Connect to Valkey with ``VALKEY_HOST`` and ``VALKEY_PORT``.
+def valkey_client(*, tls: bool = True) -> ValkeyCluster:
+    """Connect to Valkey with ``VALKEY_HOST`` and ``VALKEY_PORT`` through the cluster client.
 
-    ElastiCache Serverless requires TLS, so TLS is on unless ``VALKEY_TLS`` is ``false``.
+    ElastiCache Serverless always runs in cluster mode and always requires TLS, so this uses
+    ``ValkeyCluster`` with TLS on. Both timeouts keep a stalled connection or read from hanging
+    the app. Only the tests pass ``tls=False``, for a local container without TLS.
+
+    Args:
+        tls: Connect over TLS.
 
     Raises:
         RuntimeError: If ``VALKEY_HOST`` is not set.
@@ -56,15 +62,16 @@ def valkey_client() -> valkey.Valkey:
             "VALKEY_HOST is not set. Set it to the cache endpoint from module 6, "
             "step 'Create the cache', for example: export VALKEY_HOST=<endpoint>."
         )
-    return valkey.Valkey(
+    return ValkeyCluster(
         host=host,
         port=int(os.environ.get("VALKEY_PORT", DEFAULT_PORT)),
-        ssl=os.environ.get("VALKEY_TLS", "true").lower() != "false",
+        ssl=tls,
         socket_connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        socket_timeout=READ_TIMEOUT_SECONDS,
     )
 
 
-def build_agent(session_id: str, *, client: valkey.Valkey | None = None) -> Agent:
+def build_agent(session_id: str, *, client: ValkeyCluster | None = None) -> Agent:
     """Build the lab 5 agent with its conversation stored in Valkey under ``session_id``.
 
     Building another agent with the same ``session_id`` restores the earlier messages.
@@ -104,7 +111,8 @@ def main() -> None:
     }
     for message in agent.messages[first_new:]:
         for use in tool_uses(message):
-            outcome = describe_result(parse_result(results_by_id[use["toolUseId"]]))
+            answered = results_by_id.get(use["toolUseId"])
+            outcome = describe_result(parse_result(answered)) if answered else "no result"
             print(f"tool: {use['name']}({json.dumps(use['input'])}) -> {outcome}")
     print()
     print(result)

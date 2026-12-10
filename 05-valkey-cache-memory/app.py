@@ -11,18 +11,63 @@ Every turn lists the cache check with its outcome, similarity and latency. The a
 conversation in Valkey under the session ID shown in the sidebar.
 """
 
+import os
 import time
 import uuid
 
 import streamlit as st
-from valkey.exceptions import ResponseError, ValkeyError
+from botocore.exceptions import BotoCoreError, ClientError
+from strands.hooks import MessageAddedEvent
+from strands.types.exceptions import SessionException
+from valkey.exceptions import ResponseError, ValkeyClusterException, ValkeyError
 
-from agent import build_agent, valkey_client
-from cache import CachedAnswer, SemanticCache
+from agent import DEFAULT_PORT, build_agent, valkey_client
+from cache import LookupResult, SemanticCache
 from workshop_common import streamlit_chat
 from workshop_common.pins import VALKEY_MAJOR_VERSION
 
 CACHE_CALL = "semantic_cache"
+NETWORK_HINT = (
+    "Check VALKEY_HOST and VALKEY_PORT, and run this app from a host inside the cache's VPC: "
+    "the cache has no public endpoint and requires TLS."
+)
+
+
+def endpoint() -> str:
+    """Return ``host:port`` of the Valkey endpoint the app was told to use."""
+    port = os.environ.get("VALKEY_PORT", DEFAULT_PORT)
+    return f"{os.environ.get('VALKEY_HOST', '<unset>')}:{port}"
+
+
+def lacks_vector_search(error: ResponseError) -> bool:
+    """Return True when the server does not know the ``FT.*`` search commands."""
+    text = str(error).lower()
+    return "unknown command" in text and "ft." in text
+
+
+def startup_error(error: Exception) -> str:
+    """Return the message to show for an error that stops the app from starting."""
+    if isinstance(error, ResponseError) and lacks_vector_search(error):
+        return (
+            f"This Valkey does not support vector search ({error}). Create the cache with "
+            f"`--engine valkey --major-engine-version {VALKEY_MAJOR_VERSION}` (module 6, "
+            "'Create the cache'): vector search needs Valkey 9.0 or later."
+        )
+    if isinstance(error, ResponseError):
+        return f"Valkey at {endpoint()} returned an error: {error}. {NETWORK_HINT}"
+    if isinstance(error, (ValkeyError, ValkeyClusterException)):
+        return f"Could not reach Valkey at {endpoint()}: {error}. {NETWORK_HINT}"
+    if isinstance(error, SessionException):
+        return (
+            f"The saved conversation cannot be loaded: {error}. Choose New conversation in the "
+            "sidebar to start a new session."
+        )
+    if isinstance(error, (BotoCoreError, ClientError)):
+        return (
+            f"The agent could not start: {error}. Check your AWS credentials and that "
+            "AWS_REGION is set to a Region where the Bedrock models are enabled."
+        )
+    return str(error)
 
 
 def current_agent():
@@ -38,18 +83,8 @@ def current_agent():
     except RuntimeError as error:
         st.error(str(error))
         return None
-    except ResponseError as error:
-        st.error(
-            f"This Valkey does not support vector search ({error}). Create the cache with "
-            f"`--engine valkey --major-engine-version {VALKEY_MAJOR_VERSION}` (module 6, "
-            "'Create the cache'): vector search needs Valkey 9.0 or later."
-        )
-        return None
-    except ValkeyError as error:
-        st.error(
-            f"Could not reach Valkey: {error}. Check VALKEY_HOST and VALKEY_PORT, and run this "
-            "app from a host inside the cache's VPC: the cache has no public endpoint."
-        )
+    except (ValkeyError, ValkeyClusterException, SessionException, BotoCoreError, ClientError) as e:
+        st.error(startup_error(e))
         return None
     st.session_state["agent"] = agent
     return agent
@@ -85,27 +120,28 @@ def _milliseconds(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
 
 
-def check_cache(cache, question: str) -> tuple[CachedAnswer | None, dict]:
-    """Look the question up and return the hit (or None) and the call to show for it."""
+def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
+    """Look the question up and return the result (None on an error) and the call to show."""
     started = time.perf_counter()
     try:
-        hit = cache.lookup(question)
+        found = cache.lookup(question)
     except ValkeyError as error:
         outcome = f"error: {error}; asked the agent instead"
         return None, _cache_call(question, {"error": str(error)}, outcome)
     milliseconds = _milliseconds(started)
-    if hit is None:
-        outcome = f"miss, no stored question at similarity {cache.threshold:.2f} or more, "
-        outcome += f"{milliseconds} ms"
-        return None, _cache_call(question, {"hit": False, "lookup_ms": milliseconds}, outcome)
-    result = {
-        "hit": True,
-        "similarity": hit.similarity,
-        "lookup_ms": milliseconds,
-        "matched_question": hit.question,
-    }
-    outcome = f"hit, similarity {hit.similarity:.2f}, {milliseconds} ms"
-    return hit, _cache_call(question, result, outcome)
+    result = {"hit": found.hit, "similarity": found.similarity, "lookup_ms": milliseconds}
+    if found.hit:
+        result["matched_question"] = found.question
+        outcome = f"hit, similarity {found.similarity:.2f}, {milliseconds} ms"
+    elif found.similarity is None:
+        outcome = f"miss, the cache holds no question yet, {milliseconds} ms"
+    else:
+        result["nearest_question"] = found.question
+        outcome = (
+            f"miss, nearest stored question at similarity {found.similarity:.2f} "
+            f"(needs {cache.threshold:.2f}), {milliseconds} ms"
+        )
+    return found, _cache_call(question, result, outcome)
 
 
 def _cache_call(question: str, result: dict, outcome: str) -> dict:
@@ -123,15 +159,24 @@ def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
     return "stored in the cache"
 
 
+async def remember_turn(agent, question: str, answer: str) -> None:
+    """Add a cached turn to the agent's conversation and, through its hooks, to its memory."""
+    for role, text in (("user", question), ("assistant", answer)):
+        message = {"role": role, "content": [{"text": text}]}
+        agent.messages.append(message)
+        await agent.hooks.invoke_callbacks_async(MessageAddedEvent(agent=agent, message=message))
+
+
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
     """Answer from the cache on a hit, else stream the agent's answer and store it."""
     cache = st.session_state["cache"]
-    hit, cache_call = check_cache(cache, question)
+    found, cache_call = check_cache(cache, question)
     with calls_box:
         show_tool_calls([cache_call])
-    if hit is not None:
-        answer_box.markdown(hit.answer)
-        return hit.answer, [cache_call]
+    if found is not None and found.hit:
+        answer_box.markdown(found.answer)
+        await remember_turn(agent, question, found.answer)
+        return found.answer, [cache_call]
     started = time.perf_counter()
     text, calls = await streamlit_chat.stream_answer(
         agent, question, calls_box, answer_box, show_tool_calls

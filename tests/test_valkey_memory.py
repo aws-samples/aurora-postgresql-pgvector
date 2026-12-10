@@ -364,3 +364,133 @@ def test_a_different_session_starts_empty(lab_agent, client, monkeypatch):
     other = lab_agent.build_agent("s2", client=client)
 
     assert other.messages == []
+
+
+# --- a conversation with a message missing ----------------------------------------------------
+
+def test_listing_a_conversation_with_a_missing_message_names_the_gap(repository, client):
+    store_conversation(repository)
+    client.delete("session:s1:agent:travel-agent:message:2")
+
+    with pytest.raises(SessionException, match=r"Message 2 of agent travel-agent in session s1"):
+        repository.list_messages("s1", "travel-agent")
+
+
+def test_a_page_that_misses_the_gap_still_lists(repository, client):
+    store_conversation(repository)
+    client.delete("session:s1:agent:travel-agent:message:3")
+
+    page = repository.list_messages("s1", "travel-agent", limit=2)
+
+    assert [item.message_id for item in page] == [0, 1]
+
+
+# --- the same repository on a real cluster-mode Valkey (CI only) ------------------------------
+
+def test_on_a_real_cluster_a_tool_use_conversation_round_trips_in_order(memory, valkey_server):
+    repository = memory.ValkeySessionRepository(valkey_server)
+    turns = TOOL_TURN * 3
+    store_conversation(repository, turns)
+
+    listed = repository.list_messages("s1", "travel-agent")
+
+    assert [item.message_id for item in listed] == list(range(12))
+    assert [item.to_message() for item in listed] == turns
+    page = repository.list_messages("s1", "travel-agent", limit=2, offset=10)
+    assert [item.message_id for item in page] == [10, 11]
+
+
+def test_on_a_real_cluster_every_key_of_a_conversation_expires_within_a_day(memory, valkey_server):
+    repository = memory.ValkeySessionRepository(valkey_server, ttl_seconds=600)
+    store_conversation(repository)
+
+    keys = list(valkey_server.scan_iter(match="session:s1*"))
+
+    assert len(keys) == 7
+    assert all(0 < valkey_server.ttl(key) <= 600 for key in keys)
+
+
+def test_on_a_real_cluster_a_missing_message_is_an_error(memory, valkey_server):
+    repository = memory.ValkeySessionRepository(valkey_server)
+    store_conversation(repository)
+    valkey_server.delete("session:s1:agent:travel-agent:message:1")
+
+    with pytest.raises(SessionException, match="Message 1 of agent"):
+        repository.list_messages("s1", "travel-agent")
+
+
+def test_on_a_real_cluster_a_new_agent_in_the_same_session_sees_the_tool_turn(
+    lab_agent, valkey_server, monkeypatch
+):
+    use_model(
+        lab_agent, monkeypatch,
+        tool_turn(TOOL_USE), text_turn("Sydney has thermal spas."), text_turn("It is warm."),
+    )
+    first = lab_agent.build_agent("s1", client=valkey_server)
+    first("Tell me about Sydney")
+    saved = copy.deepcopy(first.messages)
+
+    second = lab_agent.build_agent("s1", client=valkey_server)
+
+    assert second.messages == saved
+    assert "toolUse" in saved[1]["content"][-1] and "toolResult" in saved[2]["content"][0]
+
+
+# --- the cluster client and the command line --------------------------------------------------
+
+@pytest.fixture
+def recorded_cluster(lab_agent, monkeypatch):
+    """Replace ``ValkeyCluster`` with a recorder, so no server is needed."""
+    made = []
+    monkeypatch.setattr(lab_agent, "ValkeyCluster", lambda **kwargs: made.append(kwargs) or "c")
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.delenv("VALKEY_PORT", raising=False)
+    return made
+
+
+def test_the_client_is_a_cluster_client_with_tls_and_both_timeouts(lab_agent, recorded_cluster):
+    assert lab_agent.valkey_client() == "c"
+
+    assert recorded_cluster == [{
+        "host": "cache.example", "port": 6379, "ssl": True,
+        "socket_connect_timeout": 5, "socket_timeout": 10,
+    }]
+
+
+def test_only_the_keyword_turns_tls_off_not_the_environment(
+    lab_agent, recorded_cluster, monkeypatch
+):
+    monkeypatch.setenv("VALKEY_TLS", "false")
+    monkeypatch.setenv("VALKEY_PORT", "6380")
+
+    lab_agent.valkey_client()
+    lab_agent.valkey_client(tls=False)
+
+    calls = [(call["ssl"], call["port"]) for call in recorded_cluster]
+    assert calls == [(True, 6380), (False, 6380)]
+
+
+def test_a_missing_valkey_host_is_an_error_with_its_fix(lab_agent, monkeypatch):
+    monkeypatch.delenv("VALKEY_HOST", raising=False)
+
+    with pytest.raises(RuntimeError, match="VALKEY_HOST is not set"):
+        lab_agent.valkey_client()
+
+
+def test_a_turn_that_ends_on_an_unanswered_tool_use_prints_no_result(
+    lab_agent, monkeypatch, capsys
+):
+    class StoppedAgent:
+        messages = []
+
+        def __call__(self, question):
+            self.messages.append({"role": "assistant", "content": [{"toolUse": TOOL_USE}]})
+            return "stopped"
+
+    monkeypatch.setattr(lab_agent, "build_agent", lambda session: StoppedAgent())
+    monkeypatch.setattr(sys, "argv", ["agent.py", "Tell me about Sydney"])
+
+    lab_agent.main()
+
+    printed = capsys.readouterr().out
+    assert 'tool: search_travel_knowledge({"query": "Sydney"}) -> no result' in printed

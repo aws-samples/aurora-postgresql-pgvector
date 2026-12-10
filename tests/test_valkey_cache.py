@@ -1,22 +1,21 @@
 """Tests for lab 5's semantic cache.
 
-The search behavior needs a Valkey with the search module, so those tests run against
-``VALKEY_HOST`` (CI starts a ``valkey/valkey-bundle`` service) and skip when it is unset. The
-module imports nothing that needs a server; the tests that use a recording client run anywhere.
+The search behavior needs a Valkey with the search module in cluster mode, so those tests run
+against ``VALKEY_HOST`` through the lab's ``ValkeyCluster`` client (CI starts a
+``valkey/valkey-bundle`` container as a single-node cluster) and skip when it is unset. The
+tests that use a recording client run anywhere.
 """
 
-import os
 from pathlib import Path
 
 import fakeredis
 import numpy as np
 import pytest
-import valkey
+from valkey.cluster import ValkeyCluster
 from valkey.exceptions import ResponseError
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
-NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
 DIMENSIONS = 1024
 INDEX = "semantic_cache"
 
@@ -93,10 +92,25 @@ def test_the_index_is_created_with_the_documented_schema(cache_module):
     create = [command for command in client.search_commands if command[0] == "FT.CREATE"]
     assert create == [(
         "FT.CREATE", INDEX, "ON", "HASH", "PREFIX", "1", "cache:", "SCHEMA",
-        "question", "TEXT", "answer", "TEXT",
+        "question", "TEXT",
         "embedding", "VECTOR", "HNSW", "6", "TYPE", "FLOAT32", "DIM", "1024",
         "DISTANCE_METRIC", "COSINE",
     )]
+
+
+def test_the_answer_is_stored_in_the_hash_and_returned_but_is_not_an_index_field(cache_module):
+    client = ScriptedSearchClient()
+    cache = cache_module.SemanticCache(client)
+
+    key = cache.store(QUESTION, "Take the train.")
+    cache.lookup(QUESTION)
+
+    created = [command for command in client.search_commands if command[0] == "FT.CREATE"][0]
+    searched = client.search_commands[-1]
+    assert "answer" not in created
+    assert client.hget(key, "answer") == b"Take the train."
+    returned = searched[searched.index("RETURN"):][:5]
+    assert returned == ("RETURN", "3", "question", "answer", "distance")
 
 
 def test_an_existing_index_is_not_created_again(cache_module):
@@ -132,7 +146,7 @@ def test_any_other_index_error_is_raised(cache_module):
 def test_lookup_sends_a_one_nearest_search_on_the_question_embedding(cache_module):
     client = ScriptedSearchClient(index_exists=True)
 
-    assert cache_module.SemanticCache(client).lookup(PARAPHRASE) is None
+    cache_module.SemanticCache(client).lookup(PARAPHRASE)
 
     command = client.search_commands[-1]
     assert command[:3] == ("FT.SEARCH", INDEX, "*=>[KNN 1 @embedding $vec AS distance]")
@@ -150,10 +164,16 @@ def test_a_result_is_a_hit_when_similarity_reaches_the_threshold(cache_module, d
 
     found = cache.lookup(PARAPHRASE)
 
-    assert (found is not None) is hit
-    if hit:
-        assert found.question == QUESTION and found.answer == "Take the train."
-        assert found.similarity == pytest.approx(1 - distance)
+    assert found.hit is hit
+    assert found.similarity == pytest.approx(1 - distance)
+    assert found.question == QUESTION
+    assert found.answer == ("Take the train." if hit else None)
+
+
+def test_an_empty_cache_is_a_miss_with_no_similarity(cache_module):
+    found = cache_module.SemanticCache(ScriptedSearchClient(index_exists=True)).lookup(PARAPHRASE)
+
+    assert (found.hit, found.similarity, found.question, found.answer) == (False, None, None, None)
 
 
 def test_a_threshold_outside_zero_to_one_is_rejected(cache_module):
@@ -211,74 +231,66 @@ def test_the_question_is_embedded_once_for_a_lookup_followed_by_a_store(cache_mo
     assert calls == [QUESTION]
 
 
-@pytest.fixture
-def server():
-    """Return a client for the search-enabled Valkey in ``VALKEY_HOST`` with a clean cache."""
-    host = os.environ.get("VALKEY_HOST")
-    if not host:
-        pytest.skip(NEEDS_VALKEY)
-    client = valkey.Valkey(host=host, port=int(os.environ.get("VALKEY_PORT", "6379")))
-    clean(client)
-    yield client
-    clean(client)
-    client.close()
+def test_the_server_runs_in_cluster_mode_and_the_client_speaks_the_cluster_protocol(
+    valkey_server,
+):
+    assert isinstance(valkey_server, ValkeyCluster)
+    assert "cluster_state:ok" in valkey_server.execute_command("CLUSTER INFO")
+    assert any(module[b"name"] == b"search" for module in valkey_server.module_list())
 
 
-def clean(client):
-    try:
-        client.execute_command("FT.DROPINDEX", INDEX)
-    except ResponseError:
-        pass
-    for key in client.scan_iter("cache:*"):
-        client.delete(key)
-
-
-def test_a_paraphrase_above_the_threshold_hits(cache_module, server):
-    cache = cache_module.SemanticCache(server)
+def test_a_paraphrase_above_the_threshold_hits(cache_module, valkey_server):
+    cache = cache_module.SemanticCache(valkey_server)
     cache.store(QUESTION, "Take the airport train to Central.")
 
     found = cache.lookup(PARAPHRASE)
 
-    assert found is not None
+    assert found.hit
     assert found.answer == "Take the airport train to Central."
     assert found.question == QUESTION
     assert found.similarity == pytest.approx(0.97, abs=0.01)
 
 
-def test_an_unrelated_question_misses(cache_module, server):
-    cache = cache_module.SemanticCache(server)
+def test_an_unrelated_question_misses_and_reports_how_far_it_was(cache_module, valkey_server):
+    cache = cache_module.SemanticCache(valkey_server)
     cache.store(QUESTION, "Take the airport train to Central.")
 
-    assert cache.lookup(UNRELATED) is None
+    found = cache.lookup(UNRELATED)
+
+    assert not found.hit and found.answer is None
+    assert found.similarity == pytest.approx(0.0, abs=0.01)
 
 
-def test_the_threshold_decides_between_hit_and_miss(cache_module, server):
-    strict = cache_module.SemanticCache(server)
-    loose = cache_module.SemanticCache(server, threshold=0.8)
+def test_the_threshold_decides_between_hit_and_miss(cache_module, valkey_server):
+    strict = cache_module.SemanticCache(valkey_server)
+    loose = cache_module.SemanticCache(valkey_server, threshold=0.8)
     strict.store(QUESTION, "Take the airport train to Central.")
 
-    assert strict.lookup(FAINTLY_RELATED) is None
+    assert not strict.lookup(FAINTLY_RELATED).hit
+    assert loose.lookup(FAINTLY_RELATED).hit
     assert loose.lookup(FAINTLY_RELATED).similarity == pytest.approx(0.85, abs=0.01)
 
 
-def test_a_stored_answer_has_a_time_to_live(cache_module, server):
-    key = cache_module.SemanticCache(server, ttl_seconds=600).store(QUESTION, "Take the train.")
+def test_a_stored_answer_has_a_time_to_live(cache_module, valkey_server):
+    cache = cache_module.SemanticCache(valkey_server, ttl_seconds=600)
 
-    assert 0 < server.ttl(key) <= 600
+    key = cache.store(QUESTION, "Take the train.")
+
+    assert 0 < valkey_server.ttl(key) <= 600
 
 
-def test_the_index_is_created_once(cache_module, server):
+def test_the_index_is_created_once(cache_module, valkey_server):
     commands = []
-    original = server.execute_command
+    original = valkey_server.execute_command
 
     def spy(*args, **options):
         commands.append(str(args[0]))
         return original(*args, **options)
 
-    server.execute_command = spy
-    cache_module.SemanticCache(server)
-    cache_module.SemanticCache(server)
-    del server.execute_command
+    valkey_server.execute_command = spy
+    cache_module.SemanticCache(valkey_server)
+    cache_module.SemanticCache(valkey_server)
+    del valkey_server.execute_command
 
     assert commands.count("FT.CREATE") == 1
-    assert [name.decode() for name in server.execute_command("FT._LIST")] == [INDEX]
+    assert [name.decode() for name in valkey_server.execute_command("FT._LIST")] == [INDEX]

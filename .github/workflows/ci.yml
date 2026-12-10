@@ -137,15 +137,6 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      valkey:
-        image: valkey/valkey-bundle:9.1.6
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "valkey-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       VALKEY_HOST: localhost
       VALKEY_PORT: 6379
@@ -159,6 +150,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      # A service container cannot take server arguments, so the cluster-mode server starts
+      # here. ElastiCache Serverless only speaks the cluster protocol, so the tests must too.
+      # The image's entrypoint adds --loadmodule for every bundled module, search included.
+      - name: Start Valkey with search as a single-node cluster
+        timeout-minutes: 2
+        run: |
+          docker run -d --name valkey -p 6379:6379 valkey/valkey-bundle:9.1.6 valkey-server \
+            --cluster-enabled yes --cluster-announce-ip 127.0.0.1
+          for attempt in $(seq 1 30); do
+            docker exec valkey valkey-cli ping 2>/dev/null | grep PONG >/dev/null && break
+            sleep 1
+          done
+          docker exec valkey valkey-cli cluster addslotsrange 0 16383
+          for attempt in $(seq 1 30); do
+            docker exec valkey valkey-cli cluster info | grep cluster_state:ok >/dev/null && break
+            sleep 1
+          done
+          docker exec valkey valkey-cli cluster info | grep cluster_state:ok \
+            || { docker logs valkey; exit 1; }
+          docker exec valkey valkey-cli module list | grep search >/dev/null \
+            || { docker logs valkey; exit 1; }
+          docker exec valkey valkey-cli FT._LIST
       - name: Install uv
         run: python3 -m pip install uv==0.11.21
       - name: Install locked dependencies

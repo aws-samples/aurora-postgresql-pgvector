@@ -1,13 +1,17 @@
 """Shared fixtures: a pgvector-enabled connection that skips when no database is configured."""
 
 import os
+import sys
+from pathlib import Path
 
 import psycopg
 import pytest
+from valkey.exceptions import ResponseError
 
 from workshop_common.db import connect
 
 NEEDS_POSTGRES = "needs PostgreSQL: set PGHOST"
+NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
 
 
 @pytest.fixture
@@ -37,6 +41,39 @@ def load_lab_module():
         return module
 
     return load
+
+
+@pytest.fixture
+def valkey_server(load_lab_module, monkeypatch):
+    """Yield lab 5's cluster client for the Valkey in ``VALKEY_HOST`` with nothing stored.
+
+    The server must run in cluster mode with the search module (CI starts one). TLS is off
+    because that container has none; the lab's own constructor turns it on everywhere else.
+    Skips when ``VALKEY_HOST`` is unset.
+    """
+    if not os.environ.get("VALKEY_HOST"):
+        pytest.skip(NEEDS_VALKEY)
+    lab_dir = Path(__file__).resolve().parent.parent / "05-valkey-cache-memory"
+    monkeypatch.syspath_prepend(str(lab_dir))
+    try:
+        client = load_lab_module("05-valkey-cache-memory", "agent").valkey_client(tls=False)
+    finally:
+        sys.modules.pop("memory", None)
+    wipe_valkey(client)
+    yield client
+    wipe_valkey(client)
+    client.close()
+
+
+def wipe_valkey(client):
+    """Drop lab 5's search index and delete its cache and session keys."""
+    try:
+        client.execute_command("FT.DROPINDEX", "semantic_cache")
+    except ResponseError:
+        pass
+    for pattern in ("cache:*", "session:*"):
+        for key in client.scan_iter(match=pattern):
+            client.delete(key)
 
 
 CATALOG_DATABASE = "mcp_lab_test"

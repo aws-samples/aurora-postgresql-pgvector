@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -277,7 +278,8 @@ def test_valkey_pins_are_an_exact_bundle_tag_of_the_pinned_major():
 
     image, tag = pins.VALKEY_BUNDLE_IMAGE.split(":")
     assert image == "valkey/valkey-bundle"
-    assert tag == "9.1.6" and tag.split(".")[0] == pins.VALKEY_MAJOR_VERSION == "9"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", tag)
+    assert tag.split(".")[0] == pins.VALKEY_MAJOR_VERSION == "9"
 
 
 def test_valkey_major_comes_from_pins(checker):
@@ -304,16 +306,75 @@ def test_the_pinned_valkey_major_passes(checker, tmp_path):
     assert problems_for(checker, tmp_path, "a.md", text) == []
 
 
-def test_ci_runs_the_pinned_valkey_bundle_and_points_the_tests_at_it():
+def pinned_image():
     sys.path.insert(0, str(REPO))
     from workshop_common import pins
 
+    return pins.VALKEY_BUNDLE_IMAGE
+
+
+def test_ci_starts_the_pinned_valkey_bundle_as_a_single_node_cluster():
     workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text()
 
-    assert f"image: {pins.VALKEY_BUNDLE_IMAGE}\n" in workflow
+    assert f"docker run -d --name valkey -p 6379:6379 {pinned_image()} valkey-server" in workflow
+    assert "--cluster-enabled yes" in workflow
+    assert "cluster addslotsrange 0 16383" in workflow
+    assert "cluster_state:ok" in workflow
+    assert "FT._LIST" in workflow
     assert "VALKEY_HOST: localhost" in workflow
     assert "VALKEY_PORT: 6379" in workflow
     assert "valkey-bundle:latest" not in workflow
+    assert "valkey:" not in workflow.split("services:")[1].split("env:")[0]
+
+
+def test_the_real_repository_passes_the_ci_image_check(checker):
+    assert load_checker().check_ci_workflow() == []
+
+
+def test_a_ci_workflow_without_the_pinned_image_is_flagged(checker, tmp_path):
+    write(tmp_path, ".github/workflows/ci.yml", "run: docker run valkey/valkey-bundle:9.0.0\n")
+
+    found = checker.check_ci_workflow()
+
+    assert found == [
+        f".github/workflows/ci.yml:1: Valkey image must be {pinned_image()}",
+        ".github/workflows/ci.yml:1: no step runs the pinned Valkey image",
+    ]
+
+
+def test_a_ci_workflow_that_never_runs_valkey_is_flagged(checker, tmp_path):
+    write(tmp_path, ".github/workflows/ci.yml", "name: CI\n")
+
+    assert checker.check_ci_workflow() == [
+        ".github/workflows/ci.yml:1: no step runs the pinned Valkey image"
+    ]
+
+
+def test_a_missing_ci_workflow_is_flagged(checker):
+    assert checker.check_ci_workflow() == [".github/workflows/ci.yml:1: CI workflow missing"]
+
+
+@pytest.mark.parametrize("text", [
+    "a `valkey/valkey-bundle:9.0.1` container\n",
+    "image: valkey/valkey-bundle:latest\n",
+])
+def test_a_valkey_image_other_than_the_pin_is_flagged_anywhere(checker, tmp_path, text):
+    found = problems_for(checker, tmp_path, "a.md", text)
+
+    assert found == [f"{LAB}/a.md:1: Valkey image must be {pinned_image()}"]
+
+
+def test_the_pinned_valkey_image_passes_wherever_it_is_written(checker, tmp_path):
+    assert problems_for(checker, tmp_path, "a.md", f"a `{pinned_image()}` container\n") == []
+
+
+def test_the_lab_readme_does_not_drift_from_the_pinned_image():
+    checker = load_checker()
+    readme = REPO / "05-valkey-cache-memory" / "README.md"
+
+    assert [
+        problem for problem in checker.check_file(readme) if "Valkey image" in problem
+    ] == []
 
 
 # --- Strands pin ------------------------------------------------------------------------------
@@ -449,6 +510,7 @@ def test_tests_directories_are_not_scanned(checker, tmp_path):
 
 
 def test_main_prints_summary_and_exit_code(checker, tmp_path, capsys):
+    write(tmp_path, ".github/workflows/ci.yml", f"run: docker run {pinned_image()}\n")
     write(tmp_path, f"{LAB}/a.py", "temperature = 0.5\n")
     assert checker.main() == 1
     out = capsys.readouterr().out.splitlines()

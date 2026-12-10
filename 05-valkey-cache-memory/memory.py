@@ -64,7 +64,7 @@ class ValkeySessionRepository(SessionRepository):
     """A Strands session repository whose storage is a Valkey (or Redis OSS) client.
 
     Args:
-        client: A ``valkey.Valkey`` client. Values are read as bytes or text.
+        client: A ``valkey.cluster.ValkeyCluster`` client. Values are read as bytes or text.
         ttl_seconds: How long a conversation lives after its last write.
     """
 
@@ -161,7 +161,15 @@ class ValkeySessionRepository(SessionRepository):
         pipeline = self.client.pipeline(transaction=False)
         for number in numbers:
             pipeline.get(message_key(session_id, agent_id, int(number)))
-        return [SessionMessage.from_dict(json.loads(raw)) for raw in pipeline.execute() if raw]
+        messages = []
+        for number, raw in zip(numbers, pipeline.execute(), strict=True):
+            if raw is None:
+                raise SessionException(
+                    f"Message {int(number)} of agent {agent_id} in session {session_id} is "
+                    "missing (expired or deleted); start a new conversation"
+                )
+            messages.append(SessionMessage.from_dict(json.loads(raw)))
+        return messages
 
     def _renew(self, session_id: str, agent_id: str) -> None:
         """Restart the 24 hour expiry of the session, the agent, its index and every message."""

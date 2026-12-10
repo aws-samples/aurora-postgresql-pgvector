@@ -86,10 +86,12 @@ Run every command from the repository root, in a terminal where you have run
 
    Ask a question, then ask it again in other words. Every turn lists the cache check:
 
-   - `miss`: no stored question was similar enough. The agent answers (a few seconds) and its
-     final text is stored for one hour.
-   - `hit, similarity 0.97, 41 ms`: a stored question matched. The stored answer appears at once
-     and the model is not called.
+   - `miss, nearest stored question at similarity <n> (needs 0.90), <t> ms`: no stored question
+     was similar enough. The agent answers (a few seconds) and its final text is stored for one
+     hour.
+   - `hit, similarity <n>, <t> ms`: a stored question matched. The stored answer appears at once
+     and the model is not called. For a paraphrase, look for a hit with a similarity at or above
+     0.90; the value depends on the wording.
 
    The sidebar shows the session ID. "New conversation" starts a new session.
 
@@ -99,7 +101,7 @@ Run every command from the repository root, in a terminal where you have run
 
 ```text
 FT.CREATE semantic_cache ON HASH PREFIX 1 cache: SCHEMA
-  question TEXT answer TEXT
+  question TEXT
   embedding VECTOR HNSW 6 TYPE FLOAT32 DIM 1024 DISTANCE_METRIC COSINE
 ```
 
@@ -107,7 +109,8 @@ FT.CREATE semantic_cache ON HASH PREFIX 1 cache: SCHEMA
   `cache:<sha-256 of the question>` with an expiry. Storing the same question again replaces it.
 - `lookup(question)` embeds the question and runs a one-nearest-neighbor search. Similarity is
   `1 - cosine distance`. The result is a hit when similarity is at least the threshold, and
-  `None` otherwise.
+  a miss otherwise. Either way the result carries the nearest stored question's similarity, so the
+  app can show how close a miss was. The answer is stored in the hash but is not an index field.
 
 Choose the threshold by what a wrong hit costs. At 0.90 a paraphrase hits and a different
 question misses. A lower threshold hits more often and sometimes returns the answer to a
@@ -116,8 +119,9 @@ different question.
 The cache is keyed by the text of the question and is shared by every session. It suits
 self-contained questions. A follow-up such as "What food should I try there?" depends on the
 conversation, so another session that asks it in the same words would get that stored answer.
-The app does not store an answer when a tool returned an error. A cache hit skips the agent, so
-the agent's memory does not contain that turn.
+The app does not store an answer when a tool returned an error. A cache hit skips the model, but the
+app still adds the question and the stored answer to the agent's memory, so a follow-up such as
+"And how do I get around?" sees that turn.
 
 ## How the memory works
 
@@ -136,25 +140,27 @@ hours after the conversation's last write.
 sorted set by rank for `offset` and `limit`, then the message keys. Tool calls and results are
 stored as they are: an assistant `toolUse` message and the user `toolResult` message that answers
 it. ElastiCache Serverless is a cluster and these keys hash to different slots, so every command
-names one key and no pipeline is a transaction. IDs may hold only letters, digits, `_`, `.` and `-`, so one ID can never reach another
-session's keys.
+names one key and no pipeline is a transaction. IDs may hold only letters, digits, `_`, `.` and
+`-`, so one ID can never reach another session's keys. `list_messages` raises a `SessionException`
+that names the message number when a message in the sorted set has expired or been deleted.
 
 ## Run it locally
 
 You need Python 3.13, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
-pgvector 0.8 or later, a Valkey 9 with the search module (for example the
-`valkey/valkey-bundle:9.1.6` container), and AWS credentials that can call
-`amazon.titan-embed-text-v2:0` and `global.anthropic.claude-haiku-5-5` in your Region.
+pgvector 0.8 or later, a Valkey 9 endpoint in cluster mode with the search module and TLS (the
+cache from module 6), and AWS credentials that can call `amazon.titan-embed-text-v2:0` and
+`global.anthropic.claude-haiku-5-5` in your Region.
 
 ```bash
 uv sync --locked
 export AWS_REGION=us-west-2
 export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
-export VALKEY_HOST=localhost VALKEY_PORT=6379 VALKEY_TLS=false
+export VALKEY_HOST=<endpoint> VALKEY_PORT=6379
 ```
 
-`env.example` lists these variables. Set `PGSSLMODE=disable` only for a local database without
-TLS; the default is `require`.
+The app connects with `valkey.cluster.ValkeyCluster` over TLS, the only client ElastiCache
+Serverless supports. `env.example` lists these variables. Set `PGSSLMODE=disable` only for a
+local database without TLS; the default is `require`.
 
 ## Tool contract
 
@@ -174,5 +180,7 @@ uv run pytest tests/test_valkey_memory.py tests/test_travel_tool.py tests/test_v
 ```
 
 These run without Valkey: the memory tests use `fakeredis`, and the travel tests need
-PostgreSQL (`PGHOST`). `tests/test_valkey_cache.py` runs its search tests against the Valkey in
-`VALKEY_HOST` and skips them when it is unset.
+PostgreSQL (`PGHOST`). `tests/test_valkey_cache.py` and a few memory tests also run against a
+real Valkey with the search module in cluster mode, through `ValkeyCluster`, when `VALKEY_HOST`
+is set; they skip without it. CI starts the container pinned in `workshop_common/pins.py` as a
+single-node cluster (see `.github/workflows/ci.yml`).

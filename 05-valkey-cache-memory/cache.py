@@ -28,12 +28,21 @@ KNN_QUERY = "*=>[KNN 1 @embedding $vec AS distance]"
 
 
 @dataclass(frozen=True)
-class CachedAnswer:
-    """A cache hit: the stored question and answer, and how close the new question was."""
+class LookupResult:
+    """The outcome of a cache lookup.
 
-    question: str
-    answer: str
-    similarity: float
+    Attributes:
+        hit: True when the nearest stored question reached the threshold.
+        similarity: Cosine similarity of the nearest stored question, hit or miss; None when
+            the cache holds no question at all.
+        question: The nearest stored question, or None when the cache is empty.
+        answer: Its stored answer on a hit; None on a miss, so a miss cannot be shown as one.
+    """
+
+    hit: bool
+    similarity: float | None
+    question: str | None
+    answer: str | None
 
 
 def _vector_bytes(vector: list[float]) -> bytes:
@@ -50,7 +59,8 @@ class SemanticCache:
     Creating the cache creates the ``semantic_cache`` index when it does not exist yet.
 
     Args:
-        client: A ``valkey.Valkey`` client (not ``decode_responses=True``: vectors are bytes).
+        client: A ``valkey.cluster.ValkeyCluster`` client (not ``decode_responses=True``: vectors
+            are bytes). Every command names one key, so any cluster-mode endpoint works.
         threshold: The lowest cosine similarity, above 0 and at most 1, that counts as a hit.
         ttl_seconds: How long a stored answer lives.
 
@@ -73,8 +83,8 @@ class SemanticCache:
         self._last_embedding: tuple[str, bytes] | None = None
         self._ensure_index()
 
-    def lookup(self, question: str) -> CachedAnswer | None:
-        """Return the stored answer to the most similar question, or None for a miss.
+    def lookup(self, question: str) -> LookupResult:
+        """Find the most similar stored question and say whether it is close enough to answer.
 
         Raises:
             ValueError: If ``question`` is blank.
@@ -95,10 +105,7 @@ class SemanticCache:
             "DIALECT",
             "2",
         )
-        found = self._nearest(reply)
-        if found is None or found.similarity < self.threshold:
-            return None
-        return found
+        return self._nearest(reply)
 
     def store(self, question: str, answer: str) -> str:
         """Store an answer for ``question`` and return its key.
@@ -130,14 +137,15 @@ class SemanticCache:
         self._last_embedding = (question, vector)
         return vector
 
-    def _nearest(self, reply: list) -> CachedAnswer | None:
-        """Turn an ``FT.SEARCH`` reply (count, key, fields, ...) into the nearest hit."""
+    def _nearest(self, reply: list) -> LookupResult:
+        """Turn an ``FT.SEARCH`` reply (count, key, fields, ...) into a lookup result."""
         if not reply or reply[0] == 0:
-            return None
+            return LookupResult(False, None, None, None)
         fields = reply[2]
         values = {_text(fields[n]): _text(fields[n + 1]) for n in range(0, len(fields), 2)}
         similarity = min(1.0, round(1.0 - float(values["distance"]), 6))
-        return CachedAnswer(values["question"], values["answer"], similarity)
+        hit = similarity >= self.threshold
+        return LookupResult(hit, similarity, values["question"], values["answer"] if hit else None)
 
     def _ensure_index(self) -> None:
         """Create the vector index unless it exists."""
@@ -150,7 +158,7 @@ class SemanticCache:
         try:
             self.client.execute_command(
                 "FT.CREATE", INDEX_NAME, "ON", "HASH", "PREFIX", "1", KEY_PREFIX,
-                "SCHEMA", "question", "TEXT", "answer", "TEXT",
+                "SCHEMA", "question", "TEXT",
                 "embedding", "VECTOR", "HNSW", "6", "TYPE", "FLOAT32",
                 "DIM", str(EMBEDDING_DIMENSIONS), "DISTANCE_METRIC", "COSINE",
             )
