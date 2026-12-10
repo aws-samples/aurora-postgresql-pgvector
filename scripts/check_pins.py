@@ -36,8 +36,9 @@ SCANNED_PATHS = (
 )
 SCANNED_SUFFIXES = frozenset(
     {".py", ".sql", ".md", ".yml", ".yaml", ".ipynb", ".txt", ".sh", ".toml", ".lock"})
-SKIPPED_DIR_NAMES = frozenset(
-    {"data", "datasets", ".venv", "venv", "__pycache__", "tests", "scripts"})
+SKIPPED_DIR_NAMES = frozenset({".venv", "venv", "__pycache__", "tests", "scripts"})
+DATA_DIR_NAMES = frozenset({"data", "datasets"})
+CODE_SUFFIXES = frozenset({".py", ".sql", ".ipynb"})
 REMOVED_LAB_DIRS = (
     "01-semantic-search",
     "02-product-recommendations",
@@ -102,14 +103,20 @@ def aurora_prose_rule():
 
 
 def scanned_files():
-    """Yield every file under the existing SCANNED_PATHS whose suffix is scanned."""
+    """Yield every file under the existing SCANNED_PATHS whose suffix is scanned.
+
+    Under ``data`` directories only code files (``.py``, ``.sql``, ``.ipynb``) are scanned.
+    """
     for name in SCANNED_PATHS:
         path = ROOT / name
         candidates = [path] if path.is_file() else sorted(path.rglob("*"))
         for file in candidates:
             if not file.is_file() or file.suffix not in SCANNED_SUFFIXES:
                 continue
-            if SKIPPED_DIR_NAMES.intersection(file.relative_to(ROOT).parts):
+            parts = file.relative_to(ROOT).parts
+            if SKIPPED_DIR_NAMES.intersection(parts):
+                continue
+            if DATA_DIR_NAMES.intersection(parts) and file.suffix not in CODE_SUFFIXES:
                 continue
             yield file
 

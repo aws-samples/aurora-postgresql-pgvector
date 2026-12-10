@@ -222,6 +222,37 @@ def test_scanned_paths_cover_python_project_files():
         assert name not in module.SCANNED_PATHS
 
 
+# --- data directories -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["data", "datasets"])
+@pytest.mark.parametrize("relative, text, reason", [
+    ("f.sql", "model_id := 'us.anthropic.claude-haiku-4-5-20251001-v1:0'",
+     "model ID us.anthropic.claude-haiku-4-5-20251001-v1:0 is not allowed"),
+    ("f.sql", "SELECT jsonb_build_object('temperature', 0.5);",
+     "sampling parameter on a Claude call"),
+    ("f.py", "temperature = 0.5", "sampling parameter on a Claude call"),
+])
+def test_code_files_under_data_directories_are_scanned(
+        checker, tmp_path, name, relative, text, reason):
+    found = problems_for(checker, tmp_path, f"{name}/{relative}", text + "\n")
+    assert f"{LAB}/{name}/{relative}:1: {reason}" in found
+
+
+def test_notebooks_under_data_directories_are_scanned(checker, tmp_path):
+    found = problems_for(
+        checker, tmp_path, "data/n.ipynb", notebook('m = "us.anthropic.claude-3-haiku"'))
+    assert any("data/n.ipynb:cell 0:line 1: model ID" in item for item in found)
+
+
+@pytest.mark.parametrize("relative", [
+    "data/products.csv", "data/movies.sql.gz", "data/dump.json", "data/notes.txt",
+    "data/readme.md", "data/guide.pdf", "data/image.png",
+])
+def test_data_files_under_data_directories_stay_skipped(checker, tmp_path, relative):
+    text = "us.anthropic.claude-3-haiku temperature = 0.5\n"
+    assert problems_for(checker, tmp_path, relative, text) == []
+
+
 # --- Aurora version ---------------------------------------------------------------------------
 
 def test_aurora_version_comes_from_pins(checker):
