@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import warnings
+from unittest.mock import MagicMock
 
 import boto3
 import pytest
@@ -533,3 +534,69 @@ def test_a_server_that_answered_is_not_cut_off_when_the_startup_deadline_passes(
         stop(client)
 
     assert answer["status"] == "success" and answer["content"][0]["text"] == "SELECT 1"
+
+
+def test_a_stop_while_the_start_waits_for_an_answer_ends_the_start_and_the_server(
+    serve, tmp_path
+):
+    pidfile = tmp_path / "server.pid"
+    client = serve(NOTIFY_THEN_STALL % {"pidfile": str(pidfile)})
+    failures = []
+
+    def start_and_keep_the_error() -> None:
+        try:
+            client.start()
+        except MCPClientInitializationError as error:
+            failures.append(error)
+
+    starting = threading.Thread(target=start_and_keep_the_error, daemon=True)
+    starting.start()
+    try:
+        wait_for(pidfile)
+        stop(client)
+        starting.join(STOP_SECONDS)
+    finally:
+        survived = kill_if_running(pidfile)
+
+    assert not starting.is_alive() and len(failures) == 1
+    assert not survived
+
+
+@pytest.fixture
+def ctrl_c_handler_undone():
+    """Undo what the Ctrl-C handler changes in the process, since its ``os._exit`` is patched."""
+    previous = signal.getsignal(signal.SIGINT)
+    yield
+    signal.signal(signal.SIGINT, previous)
+    for name in analytics.STRANDS_START_LOGGERS:
+        logging.getLogger(name).removeFilter(analytics._CTRL_C_LOGS)
+
+
+def test_ctrl_c_stops_every_client_reports_one_that_fails_and_exits_130(
+    monkeypatch, capsys, ctrl_c_handler_undone
+):
+    exits = []
+    monkeypatch.setattr(analytics.os, "_exit", exits.append)
+    failing, stopping = MagicMock(), MagicMock()
+    failing.stop.side_effect = RuntimeError("Connection to the MCP server was closed")
+    monkeypatch.setattr(analytics, "_CLIENTS", [failing, stopping])
+
+    analytics._stop_servers_and_exit(signal.SIGINT, None)
+
+    assert exits == [analytics.CTRL_C_EXIT_STATUS] == [130]
+    stopping.stop.assert_called_once_with(None, None, None)
+    assert capsys.readouterr().err == (
+        f"{analytics.CTRL_C_LINE}\n"
+        "The MCP client did not stop cleanly: Connection to the MCP server was closed\n"
+    )
+    assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+
+
+def test_stopping_on_ctrl_c_handles_sigint_only_inside_the_block():
+    before = signal.getsignal(signal.SIGINT)
+
+    with analytics.stopping_on_ctrl_c():
+        inside = signal.getsignal(signal.SIGINT)
+
+    assert inside is analytics._stop_servers_and_exit
+    assert signal.getsignal(signal.SIGINT) is before

@@ -23,6 +23,7 @@ from workshop_common.tools.analytics import (
     mcp_client,
     reporting_a_failed_start,
     server_start_problem,
+    stopping_on_ctrl_c,
 )
 
 WINDOW_SIZE = 20
@@ -116,25 +117,31 @@ def start_agent() -> Agent | dict[str, str]:
 
 
 def main() -> None:
-    """Ask one question and print the SQL the agent ran and the answer."""
+    """Ask one question and print the SQL the agent ran and the answer.
+
+    Ctrl-C stops the MCP server and exits with status 130 (see ``stopping_on_ctrl_c``).
+    """
     parser = argparse.ArgumentParser(description="Ask the lab 4 agent one question.")
     parser.add_argument("question")
     arguments = parser.parse_args()
-    agent = start_agent()
-    if isinstance(agent, dict):
-        raise SystemExit(f"{agent['error']}\n{agent['fix']}")
-    result = agent(arguments.question)
-    results_by_id = {
-        found["toolUseId"]: found for message in agent.messages for found in tool_results(message)
-    }
-    for message in agent.messages:
-        for use in tool_uses(message):
-            found = results_by_id.get(use["toolUseId"])
-            outcome = describe_rows(parse_rows(found)) if found else "no result"
-            shown = use["input"].get("sql") or use["input"].get("table_name", "")
-            print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
-    print()
-    print(result)
+    with stopping_on_ctrl_c():
+        agent = start_agent()
+        if isinstance(agent, dict):
+            raise SystemExit(f"{agent['error']}\n{agent['fix']}")
+        result = agent(arguments.question)
+        results_by_id = {
+            found["toolUseId"]: found
+            for message in agent.messages
+            for found in tool_results(message)
+        }
+        for message in agent.messages:
+            for use in tool_uses(message):
+                found = results_by_id.get(use["toolUseId"])
+                outcome = describe_rows(parse_rows(found)) if found else "no result"
+                shown = use["input"].get("sql") or use["input"].get("table_name", "")
+                print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
+        print()
+        print(result)
 
 
 if __name__ == "__main__":

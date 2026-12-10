@@ -11,13 +11,17 @@ Read-only comes in layers: the ``mcp_reader`` database role (``setup_reader.py``
 """
 
 import logging
+import math
 import os
 import re
+import signal
 import sys
-from collections.abc import AsyncIterator, Callable, Iterator
+import threading
+import weakref
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from types import TracebackType
+from types import FrameType, TracebackType
 from typing import Any
 
 import anyio
@@ -44,6 +48,9 @@ STRANDS_START_FAILURES = (
     "failed to start MCP client",
     "failed to load tool",
 )
+STRANDS_ENDED_CALL = "tool execution failed"
+CTRL_C_LINE = "Ctrl-C: stopping the MCP server and exiting."
+CTRL_C_EXIT_STATUS = 130
 CLUSTER_ARN = re.compile(
     r"^arn:aws[\w-]*:rds:(?P<region>[a-z0-9-]+):\d{12}:cluster:(?P<id>[\w-]+)$"
 )
@@ -116,6 +123,7 @@ class _MessageFilter(logging.Filter):
 
 
 _START_FAILURE_LOGS = _MessageFilter(STRANDS_START_FAILURES)
+_CTRL_C_LOGS = _MessageFilter((*STRANDS_START_FAILURES, STRANDS_ENDED_CALL))
 
 
 class _PlainStopClient(MCPClient):
@@ -131,19 +139,29 @@ class _PlainStopClient(MCPClient):
     it is pending", as on macOS. Lab code cannot skip that ``stop`` call, so this ``stop`` sends
     the same signal as a plain function, which nothing warns about when it does not run. It then
     waits for the thread, closes the loop and leaves the rest of the cleanup to Strands.
+
+    The client opens the server's stdio itself, so ``stop`` can also end a start that is still
+    waiting for the server's answer, as the start-up deadline would (see ``_AnswerDeadline``).
+    ``stop`` runs once at a time: a Ctrl-C stops the client on the main thread while a failed
+    start stops it on Strands' worker thread, and only one of them may close the loop.
     """
 
-    def __init__(self, transport_callable: Callable[[], Any], **settings: Any) -> None:
+    def __init__(self, parameters: StdioServerParameters, seconds: float, **settings: Any) -> None:
         """Build the client and check that Strands still has the state ``stop`` uses.
 
         Args:
-            transport_callable: Returns the transport, as for ``MCPClient``.
+            parameters: The command that starts the server, and its environment.
+            seconds: How long the server has to answer ``initialize`` before it is ended.
             **settings: The other ``MCPClient`` settings.
 
         Raises:
             RuntimeError: This Strands version lacks one of ``STRANDS_STOP_STATE``.
         """
-        super().__init__(transport_callable, **settings)
+        self._parameters, self._seconds = parameters, seconds
+        self._answers: _AnswerDeadline | None = None
+        self._stop_requested = False
+        self._stopping = threading.Lock()
+        super().__init__(self._open_stdio, startup_timeout=seconds, **settings)
         missing = [name for name in STRANDS_STOP_STATE if not hasattr(self, name)]
         if missing:
             raise RuntimeError(
@@ -152,6 +170,19 @@ class _PlainStopClient(MCPClient):
                 "for this Strands version, or delete it if MCPClient.stop no longer leaves "
                 "_set_close_event unawaited."
             )
+        _CLIENTS.add(self)
+
+    @asynccontextmanager
+    async def _open_stdio(
+        self,
+    ) -> AsyncIterator[tuple["_AnswerDeadline", ObjectSendStream[SessionMessage]]]:
+        """Start the server over stdio; its messages end if it has not answered in time."""
+        deadline = anyio.current_time() + self._seconds
+        async with stdio_client(self._parameters) as (read_stream, write_stream):
+            self._answers = _AnswerDeadline(read_stream, deadline)
+            if self._stop_requested:
+                self._answers.give_up()
+            yield self._answers, write_stream
 
     def stop(
         self,
@@ -159,9 +190,10 @@ class _PlainStopClient(MCPClient):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Close the session and end the background thread, then reset the client for reuse.
+        """End a pending start or close the session, end the thread, then reset for reuse.
 
-        Strands skips the cleanup while the interpreter exits, and so does this method.
+        Strands skips the cleanup while the interpreter exits, and so does this method. A call
+        from another thread waits for one in progress, then finds the client stopped.
 
         Args:
             exc_type: The exception type, when a ``with`` block exits with an exception.
@@ -171,22 +203,27 @@ class _PlainStopClient(MCPClient):
         Raises:
             RuntimeError: The connection to the server failed after it started (from Strands).
         """
-        thread, loop = self._background_thread, self._background_thread_event_loop
-        if thread is not None and loop is not None and not sys.is_finalizing():
-            loop.call_soon_threadsafe(self._resolve_close_future)
-            thread.join()
-            loop.close()
-            self._background_thread_event_loop = None
-        super().stop(exc_type, exc_val, exc_tb)
+        with self._stopping:
+            thread, loop = self._background_thread, self._background_thread_event_loop
+            if thread is not None and loop is not None and not sys.is_finalizing():
+                loop.call_soon_threadsafe(self._end_start_or_session)
+                thread.join()
+                loop.close()
+                self._background_thread_event_loop = None
+                self._answers, self._stop_requested = None, False
+            super().stop(exc_type, exc_val, exc_tb)
 
-    def _resolve_close_future(self) -> None:
+    def _end_start_or_session(self) -> None:
         """Release the background thread's wait; runs on that thread's event loop.
 
-        It needs ``_close_future`` to exist, and the background coroutine creates it in its
-        first step. That holds whenever ``stop`` runs after ``start`` has waited for the server,
-        which is the only way Strands and lab 4 call it. If the future did not exist yet, the
-        signal would be lost and ``stop`` would wait for the thread forever.
+        A start still waiting for the server's answer ends as at the deadline, and a session
+        ends when ``_close_future`` is resolved. The background coroutine creates that future in
+        its first step and opens stdio after it, so if this runs before the first step,
+        ``_open_stdio`` sees ``_stop_requested`` and ends the start instead.
         """
+        self._stop_requested = True
+        if self._answers is not None:
+            self._answers.give_up()
         if self._close_future is not None and not self._close_future.done():
             self._close_future.set_result(None)
 
@@ -273,17 +310,25 @@ class _AnswerDeadline(ObjectReceiveStream[SessionMessage | Exception]):
     ) -> None:
         self._stream = stream
         self._deadline: float | None = deadline
+        self._scope: anyio.CancelScope | None = None
 
     async def receive(self) -> SessionMessage | Exception:
         """Return the server's next message, or end the stream once the deadline has passed."""
         if self._deadline is None:
             return await self._stream.receive()
-        with anyio.CancelScope(deadline=self._deadline):
+        with anyio.CancelScope(deadline=self._deadline) as self._scope:
             message = await self._stream.receive()
             if _is_answer(message):
                 self._deadline = None
             return message
         raise anyio.EndOfStream
+
+    def give_up(self) -> None:
+        """End the wait for an answer now, as the deadline would; call it on the loop's thread."""
+        if self._deadline is not None:
+            self._deadline = -math.inf
+            if self._scope is not None:
+                self._scope.cancel()
 
     async def aclose(self) -> None:
         await self._stream.aclose()
@@ -295,14 +340,39 @@ def _is_answer(message: SessionMessage | Exception) -> bool:
     )
 
 
-@asynccontextmanager
-async def _stdio_answering_within(
-    parameters: StdioServerParameters, seconds: float
-) -> AsyncIterator[tuple[_AnswerDeadline, ObjectSendStream[SessionMessage]]]:
-    """Start the server over stdio and end its messages if it has not answered in ``seconds``."""
-    deadline = anyio.current_time() + seconds
-    async with stdio_client(parameters) as (read_stream, write_stream):
-        yield _AnswerDeadline(read_stream, deadline), write_stream
+_CLIENTS: weakref.WeakSet[_PlainStopClient] = weakref.WeakSet()
+
+
+@contextmanager
+def stopping_on_ctrl_c() -> Iterator[None]:
+    """While the block runs, Ctrl-C stops lab 4's MCP servers, prints one line and exits 130.
+
+    A ``KeyboardInterrupt`` would wait for the rest of the question: Strands runs each question
+    and each client start on a worker thread, ``BedrockModel`` reads its stream on another, and
+    Python joins both before it exits. So the handler prints ``CTRL_C_LINE``, stops every client
+    through ``stop``, which ends a pending start or an in-flight tool call and then the server's
+    process, and exits with ``os._exit`` without waiting for the model's current response. A
+    second Ctrl-C is ignored while the servers stop, which takes a few seconds at most.
+    """
+    previous = signal.signal(signal.SIGINT, _stop_servers_and_exit)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def _stop_servers_and_exit(signum: int, frame: FrameType | None) -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    print(CTRL_C_LINE, file=sys.stderr, flush=True)
+    for name in STRANDS_START_LOGGERS:
+        logging.getLogger(name).addFilter(_CTRL_C_LOGS)
+    for client in list(_CLIENTS):
+        try:
+            client.stop(None, None, None)
+        except Exception as error:
+            print(f"The MCP client did not stop cleanly: {error}", file=sys.stderr, flush=True)
+    sys.stdout.flush()
+    os._exit(CTRL_C_EXIT_STATUS)
 
 
 def launch_client(arguments: list[str]) -> MCPClient:
@@ -319,11 +389,8 @@ def launch_client(arguments: list[str]) -> MCPClient:
     parameters = StdioServerParameters(
         command=command[0], args=command[1:], env=server_environment()
     )
-    seconds = STARTUP_TIMEOUT_SECONDS
     return _PlainStopClient(
-        lambda: _stdio_answering_within(parameters, seconds),
-        startup_timeout=seconds,
-        tool_filters={"allowed": list(ALLOWED_TOOLS)},
+        parameters, STARTUP_TIMEOUT_SECONDS, tool_filters={"allowed": list(ALLOWED_TOOLS)}
     )
 
 

@@ -1,4 +1,4 @@
-"""A PostgreSQL MCP server that does not start: one clear message, no traceback (lab 4).
+"""A PostgreSQL MCP server that does not start, or a Ctrl-C: one clear line, no traceback (lab 4).
 
 The command-line tests run the lab in a subprocess, as a participant does. Strands cleans up a
 failed start on two threads that race, so the tests also force each order: the event loop ends
@@ -120,6 +120,109 @@ problem = agent.start_agent()
 print(f"start_agent returned after {time.monotonic() - began:.1f} s")
 print(problem["error"])
 print(problem["fix"])
+"""
+
+CTRL_C_SECONDS = 10
+CTRL_C_PHASES = ["while the server starts", "while the model answers", "during a tool call"]
+ANSWERING_SERVER = '''
+import json
+import os
+import sys
+
+import anyio
+from mcp.server.fastmcp import FastMCP
+
+open(sys.argv[1], "w").write(str(os.getpid()))
+server = FastMCP("stand-in", log_level="WARNING")
+
+
+@server.tool()
+async def run_query(sql: str) -> str:
+    """Return one row, or create the file named after "sleep " and wait."""
+    if sql.startswith("sleep "):
+        open(sql.removeprefix("sleep "), "w").close()
+        await anyio.sleep(3600)
+    return json.dumps([{"orders": 42}])
+
+
+@server.tool()
+def get_table_schema(table_name: str) -> str:
+    """Return no columns."""
+    return json.dumps([])
+
+
+server.run()
+'''
+
+ASK_AND_WAIT_FOR_CTRL_C = """
+import asyncio
+import json
+import runpy
+import sys
+import time
+
+from strands.models import Model
+
+from workshop_common import bedrock
+from workshop_common.tools import analytics
+
+PHASE, PIDFILE, MARKER = sys.argv[1:4]
+
+
+class BlockingStreamModel(Model):
+    '''Streams as BedrockModel does: a blocking reader on a worker thread feeds a queue.
+
+    The first turn waits, or calls run_query with a statement that makes the server wait; later
+    turns answer in text.
+    '''
+
+    turns = 0
+
+    def update_config(self, **model_config):
+        return None
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+        raise NotImplementedError
+        yield
+
+    def read(self, put):
+        put({"messageStart": {"role": "assistant"}})
+        if self.turns > 1:
+            put({"contentBlockDelta": {"delta": {"text": "The query did not finish."}}})
+            put({"contentBlockStop": {}})
+            put({"messageStop": {"stopReason": "end_turn"}})
+        elif PHASE == "while the model answers":
+            open(MARKER, "w").close()
+            time.sleep(3600)
+        else:
+            tool_use = {"toolUseId": "t1", "name": "run_query"}
+            put({"contentBlockStart": {"start": {"toolUse": tool_use}}})
+            sql = json.dumps({"sql": f"sleep {MARKER}"})
+            put({"contentBlockDelta": {"delta": {"toolUse": {"input": sql}}}})
+            put({"contentBlockStop": {}})
+            put({"messageStop": {"stopReason": "tool_use"}})
+        put(None)
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.turns += 1
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue()
+        put = lambda event: loop.call_soon_threadsafe(queue.put_nowait, event)
+        reader = asyncio.create_task(asyncio.to_thread(self.read, put))
+        while (event := await queue.get()) is not None:
+            yield event
+        await reader
+
+
+SERVER = %(silent)r if PHASE == "while the server starts" else %(answering)r
+analytics.server_command = lambda arguments: [sys.executable, "-c", SERVER, PIDFILE]
+analytics.connection_details = lambda rds_client=None: %(connection)r
+bedrock.agent_model = BlockingStreamModel
+sys.argv = ["agent.py", "How many orders are there?"]
+runpy.run_path(%(agent)r, run_name="__main__")
 """
 
 
@@ -295,5 +398,61 @@ def test_a_server_that_never_answers_or_exits_is_ended_at_the_startup_timeout(
     assert took < SILENT_START_SECONDS, output
     assert "The PostgreSQL MCP server did not start." in output
     assert "did not answer within 2 seconds" in output
+    for noise in NOISE:
+        assert noise not in output, output
+
+
+def wait_for(path: Path, process: subprocess.Popen, seconds: float) -> None:
+    """Wait until ``path`` exists, failing if ``process`` exits first or ``seconds`` pass."""
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        assert process.poll() is None, process.communicate()[0]
+        assert time.monotonic() < deadline, f"no {path.name} after {seconds} seconds"
+        time.sleep(0.05)
+
+
+@pytest.mark.parametrize("phase", CTRL_C_PHASES)
+def test_ctrl_c_pressed_twice_stops_the_server_and_exits_130_with_one_line_and_no_traceback(
+    tmp_path, monkeypatch, phase
+):
+    pidfile, marker, runner = tmp_path / "server.pid", tmp_path / "marker", tmp_path / "cli.py"
+    runner.write_text(
+        ASK_AND_WAIT_FOR_CTRL_C
+        % {
+            "silent": SILENT_SERVER,
+            "answering": ANSWERING_SERVER,
+            "connection": CONNECTION,
+            "agent": str(LAB_DIR / "agent.py"),
+        }
+    )
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", READER_SECRET)
+    monkeypatch.setenv("PYTHONPATH", f"{ROOT}:{LAB_DIR}")
+    process = subprocess.Popen(
+        [sys.executable, str(runner), phase, str(pidfile), str(marker)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=ROOT,
+    )
+    try:
+        wait_for(pidfile if phase == "while the server starts" else marker, process, 30)
+        process.send_signal(signal.SIGINT)
+        sent = time.monotonic()
+        time.sleep(0.2)
+        process.send_signal(signal.SIGINT)
+        output, _ = process.communicate(timeout=CTRL_C_SECONDS * 2)
+        took = time.monotonic() - sent
+    except subprocess.TimeoutExpired:
+        process.kill()
+        kill_if_running(pidfile)  # The server shares the CLI's stderr pipe and holds it open.
+        pytest.fail(f"still running after Ctrl-C:\n{process.communicate()[0]}")
+    finally:
+        survived = kill_if_running(pidfile)
+
+    assert process.returncode == 130, output
+    assert not survived, output
+    assert took < CTRL_C_SECONDS, output
+    assert output.count(analytics.CTRL_C_LINE) == 1, output
     for noise in NOISE:
         assert noise not in output, output
