@@ -82,8 +82,8 @@ Run every command from the repository root, in a terminal where you have run
    The second run prints `2 earlier messages restored` or more, and answers "there" from the
    first question. Each run is a new process, so the memory comes from Valkey, not from Python.
 
-   When `agent.py` cannot answer, it prints the cause and the fix instead of a traceback, and
-   its exit code says which:
+   When `agent.py` cannot answer, its exit code says why. For 2, 3 and 4 it prints the cause and
+   the fix instead of a traceback:
 
    - 2: the command or its settings are wrong, for example no question (argparse's usage
      error) or `VALKEY_HOST` not set.
