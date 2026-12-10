@@ -20,7 +20,14 @@ import time
 import psycopg
 
 from workshop_common.bedrock import region
-from workshop_common.catalog import add_search_column, embed_all, load_products, read_catalog
+from workshop_common.catalog import (
+    NotLab1TableError,
+    add_search_column,
+    embed_all,
+    load_products,
+    read_catalog,
+    require_lab_1_table,
+)
 from workshop_common.db import checked_connect, in_this_terminal
 from workshop_common.tools.products import ProductsState, embedding_problem, products_state
 
@@ -29,10 +36,6 @@ ALREADY_LOADED = (
     "embedded, loaded or dropped."
 )
 SEARCH_COLUMN_ADDED = "Added the full-text column that search_products reads."
-NOT_LAB_1_TABLE = (
-    "products exists but has no embedding column, so it is not the table Lab 1 builds. "
-    "Nothing was embedded or changed. Rename or drop that table, then run this script again."
-)
 INDEXES_NOT_BUILT = (
     "The Lab 1 vector indexes are not built: Lab 1, task 2 builds products_embedding_hnsw "
     "(notebook section 3), and Lab 1, task 3 builds products_embedding_halfvec (notebook section "
@@ -63,8 +66,10 @@ def main() -> None:
     started = time.perf_counter()
     with conn:
         state = products_state(conn)
-        if state.exists and not state.has_embedding:
-            print(NOT_LAB_1_TABLE)
+        try:
+            require_lab_1_table(state)
+        except NotLab1TableError as error:
+            print(error)
             sys.exit(1)
         catalog = read_catalog()
         if embedding_problem(state) is None and state.rows == len(catalog):

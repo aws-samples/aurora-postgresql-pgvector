@@ -27,6 +27,10 @@ PRODUCTS_FIX = (
     "Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or "
     "run the Lab 1 notebook to the end (Lab 1, task 3)."
 )
+NOT_LAB_1_FIX = (
+    "It is not the table Lab 1 builds, so the Lab 1 load stops without changing it. Rename or "
+    f"drop that table first. {PRODUCTS_FIX}"
+)
 PRODUCTS_SQL = """
     SELECT to_regclass('products') IS NOT NULL,
            EXISTS (
@@ -182,6 +186,11 @@ class ProductsState(NamedTuple):
     rows: int
     unembedded: int
 
+    @property
+    def not_lab_1_table(self) -> bool:
+        """Whether ``products`` exists without an embedding column, so Lab 1 did not build it."""
+        return self.exists and not self.has_embedding
+
 
 def products_state(conn: psycopg.Connection) -> ProductsState:
     """Read the ``products`` table's columns, its row count and its rows without an embedding."""
@@ -200,7 +209,7 @@ def embedding_problem(state: ProductsState) -> str | None:
     """
     if not state.exists:
         return "the products table does not exist"
-    if not state.has_embedding:
+    if state.not_lab_1_table:
         return "the products table has no embedding column"
     if state.rows == 0:
         return "the products table is empty"
@@ -222,7 +231,7 @@ def products_problem(conn: psycopg.Connection) -> dict[str, str] | None:
         error = "the products table has no search_vector column"
     if error is None:
         return None
-    return {"error": error, "fix": PRODUCTS_FIX}
+    return {"error": error, "fix": NOT_LAB_1_FIX if state.not_lab_1_table else PRODUCTS_FIX}
 
 
 def _category_hint(conn: psycopg.Connection, category: str | None) -> str | None:

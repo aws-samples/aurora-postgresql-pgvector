@@ -97,8 +97,11 @@ A `products` table with no `embedding` column is not the one Lab 1 builds. The s
 before it embeds anything, changes nothing and exits with 1:
 
 ```text
-products exists but has no embedding column, so it is not the table Lab 1 builds. Nothing was embedded or changed. Rename or drop that table, then run this script again.
+products exists but has no embedding column, so it is not the table Lab 1 builds. The load stopped before it changed anything. Rename or drop that table, then load the catalog again.
 ```
+
+The notebook's load cell stops the same way, before it changes the table: it raises
+`NotLab1TableError` with the same message.
 
 ## How it works
 
@@ -139,7 +142,8 @@ search_products(query: str, max_results: int = 5, category: str | None = None) -
 - It returns `{"error", "fix"}` instead when the query is blank, the database settings are
   missing or the database does not answer, or the `products` table is missing, empty, has a
   row without an embedding or has no full-text column. The fix names `load_products.py` and
-  Lab 1, or the settings command.
+  Lab 1, or the settings command. A `products` table with no `embedding` column is not the one
+  Lab 1 builds, so its fix says to rename or drop that table first.
 
 ### The dataset
 

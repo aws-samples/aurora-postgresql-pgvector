@@ -163,13 +163,14 @@ and "New conversation" starts a new session.
 
 ### If something goes wrong
 
-Each message below is what the lab prints. The first seven come from a specialist or the memory
+Each message below is what the lab prints. The first eight come from a specialist or the memory
 and appear in the trace or the sidebar; the orchestrator relays them.
 
 | What you see | Why | What to do |
 |--------------|-----|------------|
 | `PGHOST is not set, so the database settings are missing` | The terminal has no database settings | Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent. Then start the app again |
-| `the products table does not exist` (or is empty, has no `embedding` or `search_vector` column, or has rows with no embedding) | Lab 1 did not finish | Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run the Lab 1 notebook to the end (Lab 1, task 3) |
+| `the products table does not exist` (or is empty, has no `search_vector` column, or has rows with no embedding) | Lab 1 did not finish | Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run the Lab 1 notebook to the end (Lab 1, task 3) |
+| `the products table has no embedding column` | A `products` table that Lab 1 did not build is in the way | Rename or drop that table first. Then run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run the Lab 1 notebook to the end (Lab 1, task 3) |
 | `the rag.documents table does not exist` | The documents are not loaded | Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` from the repository root. |
 | `DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are not set, so the MCP server has no cluster to use.` (or one of them is not set) | The analytics specialist has no cluster or reader secret | The workshop stack creates the cluster and the reader secret. Run `workshop-refresh-env`, then `source ~/.workshop/pg-env.sh` |
 | `The PostgreSQL MCP server did not start. The server's error line in the terminal, if there is one, gives the reason.` | The server did not answer within 120 seconds, or refused to start | The `fix` lists the causes: an admin secret instead of the `mcp_reader` secret, an unreadable secret, a wrong `DB_CLUSTER_ARN`, or a first start that was still installing packages. Fix the one it names and ask again |

@@ -19,6 +19,7 @@ from pgvector.psycopg import register_vector
 from tqdm import tqdm
 
 from workshop_common.bedrock import embed
+from workshop_common.tools.products import ProductsState, products_state
 
 CATALOG_CSV = (
     Path(__file__).resolve().parent.parent / "01-pgvector-fundamentals" / "data" / "amazon.csv"
@@ -55,6 +56,11 @@ SEARCH_COLUMN_SQL = """
                     || coalesce(specification, ''))
     ) STORED
 """
+NOT_LAB_1_TABLE = (
+    "products exists but has no embedding column, so it is not the table Lab 1 builds. The "
+    "load stopped before it changed anything. Rename or drop that table, then load the catalog "
+    "again."
+)
 SEARCH_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS products_search_vector_gin ON products USING gin (search_vector)"
 )
@@ -129,6 +135,20 @@ def embed_all(texts: list[str]) -> np.ndarray:
     return np.asarray(vectors, dtype=np.float32)
 
 
+class NotLab1TableError(RuntimeError):
+    """``products`` exists but has no embedding column, so it is not the table Lab 1 builds."""
+
+
+def require_lab_1_table(state: ProductsState) -> None:
+    """Raise ``NotLab1TableError`` when ``products`` exists but Lab 1 did not build it.
+
+    A load into that table would drop its full-text column and then fail, so the load stops
+    before it changes anything.
+    """
+    if state.not_lab_1_table:
+        raise NotLab1TableError(NOT_LAB_1_TABLE)
+
+
 def load_products(
     conn: psycopg.Connection, catalog: pd.DataFrame, embeddings: np.ndarray
 ) -> Loaded:
@@ -143,7 +163,12 @@ def load_products(
         conn: An autocommit connection to the workshop database.
         catalog: The rows from ``read_catalog``.
         embeddings: One vector per catalog row, in the same order.
+
+    Raises:
+        NotLab1TableError: If ``products`` exists without an embedding column. Nothing is
+            changed.
     """
+    require_lab_1_table(products_state(conn))
     conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
     register_vector(conn)
     conn.execute(TABLE_SQL)

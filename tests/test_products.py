@@ -162,10 +162,6 @@ def test_missing_products_table_returns_the_error_dict(conn, monkeypatch):
             "the products table has no search_vector column",
         ),
         ("TRUNCATE products", "the products table is empty"),
-        (
-            "ALTER TABLE products DROP COLUMN embedding",
-            "the products table has no embedding column",
-        ),
     ],
 )
 def test_a_products_table_search_cannot_use_returns_the_load_command(catalog, change, error):
@@ -175,6 +171,21 @@ def test_a_products_table_search_cannot_use_returns_the_load_command(catalog, ch
 
     assert result == {"error": error, "fix": products.PRODUCTS_FIX}
     assert "`uv run python 01-pgvector-fundamentals/load_products.py`" in result["fix"]
+
+
+def test_a_products_table_lab_1_did_not_build_says_to_rename_or_drop_it(catalog):
+    catalog.execute("ALTER TABLE products DROP COLUMN embedding")
+
+    result = search_products("anything")
+
+    assert result == {
+        "error": "the products table has no embedding column",
+        "fix": products.NOT_LAB_1_FIX,
+    }
+    assert result["fix"] == (
+        "It is not the table Lab 1 builds, so the Lab 1 load stops without changing it. "
+        f"Rename or drop that table first. {products.PRODUCTS_FIX}"
+    )
 
 
 def test_a_row_without_an_embedding_returns_the_load_command(catalog):

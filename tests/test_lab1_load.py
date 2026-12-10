@@ -349,8 +349,9 @@ def test_a_loaded_catalog_without_the_full_text_column_gets_only_that_column(
 
 
 NOT_LAB_1_TABLE = (
-    "products exists but has no embedding column, so it is not the table Lab 1 builds. "
-    "Nothing was embedded or changed. Rename or drop that table, then run this script again."
+    "products exists but has no embedding column, so it is not the table Lab 1 builds. The "
+    "load stopped before it changed anything. Rename or drop that table, then load the catalog "
+    "again."
 )
 
 
@@ -377,6 +378,22 @@ def test_a_products_table_without_embeddings_stops_the_script_before_it_embeds(
 
     assert stop.value.code == 1
     assert capsys.readouterr().out == f"{NOT_LAB_1_TABLE}\n"
+    assert any_products_table() == table
+
+
+def test_the_load_cell_stops_before_it_changes_a_products_table_without_embeddings(
+    catalog_db, capsys
+):
+    with connect() as db:
+        db.execute("ALTER TABLE products DROP COLUMN embedding")
+        db.execute(shared.SEARCH_INDEX_SQL)
+    table = any_products_table()
+    catalog, embeddings = synthetic_catalog(5)
+
+    with pytest.raises(shared.NotLab1TableError) as stop:
+        run_cell(catalog, embeddings, capsys)
+
+    assert str(stop.value) == NOT_LAB_1_TABLE
     assert any_products_table() == table
 
 
