@@ -313,6 +313,12 @@ def test_the_message_names_both_causes_of_a_silent_start_and_the_check_for_each(
     assert "If it reports nothing wrong" in fix and "execute-statement" in fix
     assert "start it again from a terminal where you ran `workshop-refresh-env`" in fix
     assert "keeps the environment it started with" in fix
+    for outcome in (
+        '`"longValue": 1`',
+        "An error says what failed, such as a missing permission",
+        '"Connect timeout on endpoint URL" or "Read timeout on endpoint URL"',
+    ):
+        assert outcome in fix
 
 
 def data_api_check(fix: str) -> str:
@@ -366,6 +372,8 @@ def test_the_data_api_check_uses_the_cluster_secret_database_and_region_the_serv
         "--database": server["--database"],
         "--sql": "SELECT 1",
         "--region": server["--region"],
+        "--cli-connect-timeout": "10",
+        "--cli-read-timeout": "30",
     }
 
 

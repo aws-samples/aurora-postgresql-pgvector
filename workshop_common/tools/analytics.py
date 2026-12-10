@@ -285,9 +285,12 @@ def server_start_problem() -> dict[str, str]:
         "wrong, run a query the way the server does: `aws rds-data execute-statement "
         '--resource-arn "$DB_CLUSTER_ARN" --secret-arn "$MCP_READER_SECRET_ARN" '
         f'--database {DATABASE} --sql "SELECT 1" '
-        '--region "$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)"`. The command prints a '
-        "record with the value 1 when the query works, and an error when it does not. Fix what "
-        "either command reports, then start the agent again. If you use the app, stop it and "
+        '--region "$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)" '
+        "--cli-connect-timeout 10 --cli-read-timeout 30`. When the query works, it prints JSON "
+        'with `"longValue": 1`. An error says what failed, such as a missing permission or a '
+        'secret it cannot read. "Connect timeout on endpoint URL" or "Read timeout on endpoint '
+        'URL" means the Data API did not answer this host in time. Fix what either command '
+        "reports, then start the agent again. If you use the app, stop it and "
         "start it again from a terminal where you ran `workshop-refresh-env`, because the "
         "running app keeps the environment it started with.",
     )
