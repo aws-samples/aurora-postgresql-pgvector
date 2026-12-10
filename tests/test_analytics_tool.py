@@ -88,6 +88,17 @@ def test_only_aws_variables_reach_the_server_process(monkeypatch):
     assert "PGPASSWORD" not in forwarded
 
 
+def test_the_server_logs_at_warning_so_the_terminal_shows_only_problems(monkeypatch):
+    monkeypatch.setenv("AWS_PROFILE", "workshop")
+    monkeypatch.setenv("PGPASSWORD", "do-not-forward")
+    monkeypatch.setenv("LOGURU_LEVEL", "DEBUG")
+
+    forwarded = analytics.server_environment()
+
+    assert forwarded["LOGURU_LEVEL"] == "WARNING"
+    assert set(forwarded) == {"AWS_PROFILE", "LOGURU_LEVEL"}
+
+
 def stubbed_rds(response=None, error=None):
     client = boto3.client(
         "rds", region_name="us-east-2", aws_access_key_id="t", aws_secret_access_key="t"

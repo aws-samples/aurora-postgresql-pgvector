@@ -102,6 +102,26 @@ def test_the_app_shows_the_error_and_the_fix_and_builds_no_agent(lab, monkeypatc
     assert "agent" not in lab.app.st.session_state
 
 
+def test_the_app_shows_a_refused_server_start_as_one_error_and_recovers_on_rerun(
+    lab, monkeypatch
+):
+    from workshop_common.tools.analytics import server_start_problem
+
+    monkeypatch.setattr(lab.app, "start_agent", server_start_problem)
+
+    assert lab.app.current_agent() is None
+    message = lab.app.st.error.call_args.args[0]
+    assert message.startswith("The PostgreSQL MCP server did not start.")
+    assert "\n\n- MCP_READER_SECRET_ARN" not in message and "\n\nThe usual causes:" in message
+    assert "agent" not in lab.app.st.session_state
+
+    fixed = object()
+    monkeypatch.setattr(lab.app, "start_agent", lambda: fixed)
+
+    assert lab.app.current_agent() is fixed
+    assert lab.app.st.session_state["agent"] is fixed
+
+
 def test_main_stops_after_the_error_without_drawing_the_chat(lab, monkeypatch):
     monkeypatch.setattr(lab.app, "start_agent", lambda: {"error": "x", "fix": "y"})
 

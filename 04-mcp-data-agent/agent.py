@@ -17,7 +17,13 @@ from strands.agent.conversation_manager import SlidingWindowConversationManager
 
 from workshop_common.agent_events import describe_rows, parse_rows, tool_results, tool_uses
 from workshop_common.bedrock import agent_model
-from workshop_common.tools.analytics import connection_details, mcp_client
+from workshop_common.tools.analytics import (
+    McpServerNotStarted,
+    connection_details,
+    mcp_client,
+    reporting_a_failed_start,
+    server_start_problem,
+)
 
 WINDOW_SIZE = 20
 
@@ -88,8 +94,8 @@ def start_agent() -> Agent | dict[str, str]:
     """Build the agent for the workshop cluster, or return ``{"error", "fix"}`` when it cannot.
 
     The error names what is missing (the cluster or the reader secret in the environment, or a
-    cluster that cannot be described), so the app and the command line show it instead of
-    failing with a traceback.
+    cluster that cannot be described, or an MCP server that does not start), so the app and the
+    command line show it instead of failing with a traceback.
     """
     client = mcp_client()
     if isinstance(client, dict):
@@ -97,7 +103,11 @@ def start_agent() -> Agent | dict[str, str]:
     connection = connection_details()
     if "error" in connection:
         return connection
-    return build_agent(client, connection)
+    try:
+        with reporting_a_failed_start():
+            return build_agent(client, connection)
+    except McpServerNotStarted:
+        return server_start_problem()
 
 
 def main() -> None:

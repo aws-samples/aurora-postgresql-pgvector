@@ -10,8 +10,12 @@ Read-only comes in layers: the ``mcp_reader`` database role (``setup_reader.py``
 ``--privilege_check enforce`` and no ``--allow_write_query``.
 """
 
+import logging
 import os
 import re
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +23,22 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 from mcp import StdioServerParameters, stdio_client
 from strands.tools.mcp import MCPClient
+from strands.types.exceptions import MCPClientInitializationError, ToolProviderException
 
 SERVER_DIR = Path(__file__).resolve().parents[2] / "04-mcp-data-agent" / "mcp-server"
 SERVER_PROGRAM = "awslabs.postgres-mcp-server"
 ALLOWED_TOOLS = ("run_query", "get_table_schema")
 DATABASE = "postgres"
 STARTUP_TIMEOUT_SECONDS = 120
+SERVER_LOG_LEVEL = "WARNING"
+STRANDS_START_LOGGERS = ("strands.tools.mcp.mcp_client", "strands.tools.registry")
+CLOSE_COROUTINE = "MCPClient.stop.<locals>._set_close_event"
+STRANDS_START_FAILURES = (
+    "client failed to initialize",
+    "client initialization timed out",
+    "failed to start MCP client",
+    "failed to load tool",
+)
 CLUSTER_ARN = re.compile(
     r"^arn:aws[\w-]*:rds:(?P<region>[a-z0-9-]+):\d{12}:cluster:(?P<id>[\w-]+)$"
 )
@@ -69,8 +83,99 @@ def server_command(arguments: list[str]) -> list[str]:
 
 
 def server_environment() -> dict[str, str]:
-    """Return the AWS settings the server process needs (the MCP SDK passes almost nothing)."""
-    return {name: value for name, value in os.environ.items() if name.startswith("AWS_")}
+    """Return the environment of the server process: the AWS settings and a quiet log level.
+
+    The MCP SDK passes almost nothing to the child process, so the ``AWS_*`` variables are
+    copied. The server logs with loguru, which defaults to DEBUG and prints the server
+    configuration, the cluster description and every SQL statement; ``LOGURU_LEVEL`` keeps
+    warnings and errors, such as the line that says why the server refused to start.
+    """
+    environment = {name: value for name, value in os.environ.items() if name.startswith("AWS_")}
+    environment["LOGURU_LEVEL"] = SERVER_LOG_LEVEL
+    return environment
+
+
+class McpServerNotStarted(Exception):
+    """The PostgreSQL MCP server process did not start or did not answer its first request."""
+
+
+class _MessageFilter(logging.Filter):
+    """Drop log records whose message contains any of ``texts``."""
+
+    def __init__(self, texts: tuple[str, ...]) -> None:
+        super().__init__()
+        self.texts = texts
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not any(text in record.getMessage() for text in self.texts)
+
+
+_START_FAILURE_LOGS = _MessageFilter(STRANDS_START_FAILURES)
+_ABANDONED_CLOSE_LOGS = _MessageFilter((CLOSE_COROUTINE,))
+
+
+def _hush_abandoned_close() -> None:
+    """Silence the leftover of Strands' failed-start cleanup, which would print at exit.
+
+    ``MCPClient.stop`` schedules a small coroutine on the background thread's event loop after
+    that loop has already ended, so Python later warns that it "was never awaited" and asyncio
+    logs "Task was destroyed but it is pending". Both name ``_set_close_event`` and are harmless.
+    """
+    warnings.filterwarnings(
+        "ignore", message=f".*{re.escape(CLOSE_COROUTINE)}.*", category=RuntimeWarning
+    )
+    logging.getLogger("asyncio").addFilter(_ABANDONED_CLOSE_LOGS)
+
+
+def _caused_by_failed_start(error: BaseException) -> bool:
+    """Return True when ``error`` or a cause is the exception Strands raises for a failed start.
+
+    ``Agent`` wraps it in a ``ValueError("Failed to load tool ...")``.
+    """
+    while error is not None:
+        if isinstance(error, (ToolProviderException, MCPClientInitializationError)):
+            return True
+        error = error.__cause__
+    return False
+
+
+def server_start_problem() -> dict[str, str]:
+    """Return the ``{"error", "fix"}`` message shown when the MCP server does not start."""
+    return _problem(
+        "The PostgreSQL MCP server did not start. Its own error line above gives the reason",
+        "The usual causes:\n"
+        "- MCP_READER_SECRET_ARN points at an admin secret: the server refuses roles in "
+        "rds_superuser, so use the mcp_reader secret (the McpReaderSecretArn output).\n"
+        "- The secret cannot be read: check MCP_READER_SECRET_ARN and your Secrets Manager "
+        "permissions.\n"
+        "- DB_CLUSTER_ARN is wrong: check it in ~/.workshop/pg-env.sh.",
+    )
+
+
+@contextmanager
+def reporting_a_failed_start() -> Iterator[None]:
+    """Turn a failed MCP server start into ``McpServerNotStarted`` and keep the traceback out.
+
+    Wrap the code that starts the client (building the ``Agent`` starts it). When the server
+    exits at startup, the MCP SDK raises an exception group from its background thread and
+    Strands logs it twice with ``logger.exception``, then raises ``ToolProviderException``.
+    Only those start-failure log records are dropped, and only inside this block; the server's
+    own stderr line and every other log record still reach the terminal. After a failed start it
+    also silences the cleanup leftover described in ``_hush_abandoned_close``.
+    """
+    loggers = [logging.getLogger(name) for name in STRANDS_START_LOGGERS]
+    for logger in loggers:
+        logger.addFilter(_START_FAILURE_LOGS)
+    try:
+        yield
+    except Exception as error:
+        if not _caused_by_failed_start(error):
+            raise
+        _hush_abandoned_close()
+        raise McpServerNotStarted(str(error)) from None
+    finally:
+        for logger in loggers:
+            logger.removeFilter(_START_FAILURE_LOGS)
 
 
 def launch_client(arguments: list[str]) -> MCPClient:
