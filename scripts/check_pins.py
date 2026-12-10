@@ -155,74 +155,110 @@ def check_ci_workflow():
 
 
 PYTHON_VERSION_FILE = ".python-version"
-PYTHON_PYPROJECTS = ("pyproject.toml", SERVER_PYPROJECT)
-IGNORED_PYTHON_VERSION_DIRS = frozenset({".git", ".local", ".venv", "venv", "node_modules"})
+REQUIRED_PYPROJECTS = ("pyproject.toml", SERVER_PYPROJECT)
+IGNORED_PYTHON_DIRS = frozenset({
+    ".git", ".local", ".venv", "venv", "node_modules", ".pytest_cache", "__pycache__"})
 REQUIRES_PYTHON = re.compile(r'^\s*requires-python\s*=\s*"([^"]*)"', re.MULTILINE)
 CI_PYTHON_VERSION = re.compile(r"^\s*python-version:\s*[\"']?([^\"'\s#]*)", re.MULTILINE)
+README_PYTHON_VERSION = re.compile(
+    r"\bPython (\d+\.\d+(?:\.\d+)?\+?)(?![\w.])"
+    r"|\bPython-(\d+(?:\.\d+)*)(?:%2B|\+)?(?![\d.])"
+    r"|^\|\s*Python\s*\|\s*([^|]*?)\s*\|",
+    re.MULTILINE,
+)
 
 
-def python_version_files():
-    """Return the root ``.python-version`` and every other copy in the repository."""
-    copies = [
-        path for path in ROOT.rglob(PYTHON_VERSION_FILE)
-        if not IGNORED_PYTHON_VERSION_DIRS.intersection(path.relative_to(ROOT).parts)
-    ]
-    return sorted(copies)
+def repository_files(pattern):
+    """Return the files under ROOT matching ``pattern``, outside caches and virtualenvs."""
+    return sorted(
+        path for path in ROOT.rglob(pattern)
+        if path.is_file() and not IGNORED_PYTHON_DIRS.intersection(path.relative_to(ROOT).parts)
+    )
+
+
+def relative_path(path):
+    """Return ``path`` relative to ROOT with forward slashes."""
+    return path.relative_to(ROOT).as_posix()
 
 
 def check_python_version_files():
     """Return problems unless the root and every other ``.python-version`` hold the pin."""
-    root_file = ROOT / PYTHON_VERSION_FILE
     problems = []
-    if not root_file.is_file():
+    if not (ROOT / PYTHON_VERSION_FILE).is_file():
         problems.append(f"{PYTHON_VERSION_FILE}:1: file missing, must contain {PYTHON_VERSION}")
-    for path in python_version_files():
+    for path in repository_files(PYTHON_VERSION_FILE):
         if path.read_text(encoding="utf-8").strip() != PYTHON_VERSION:
-            relative = path.relative_to(ROOT).as_posix()
-            problems.append(f"{relative}:1: must contain {PYTHON_VERSION}")
+            problems.append(f"{relative_path(path)}:1: must contain {PYTHON_VERSION}")
     return problems
 
 
 def check_requires_python():
-    """Return a problem for each project file whose ``requires-python`` is not the pinned minor."""
+    """Return problems for every ``pyproject.toml``: its Python range and its version file.
+
+    Each must say ``requires-python = "==<pinned minor>.*"`` and sit beside a
+    ``.python-version``, because uv stops looking for that file at a project's root. The
+    root and server projects must exist.
+    """
     major, minor, _ = PYTHON_VERSION.split(".")
     expected = f"=={major}.{minor}.*"
-    problems = []
-    for relative in PYTHON_PYPROJECTS:
-        path = ROOT / relative
-        if not path.is_file():
-            continue
+    problems = [f"{name}:1: file missing" for name in REQUIRED_PYPROJECTS
+                if not (ROOT / name).is_file()]
+    for path in repository_files("pyproject.toml"):
+        relative = relative_path(path)
         text = path.read_text(encoding="utf-8")
         found = REQUIRES_PYTHON.search(text)
-        if found and found.group(1) == expected:
-            continue
-        number = text.count("\n", 0, found.start()) + 1 if found else 1
-        problems.append(f'{relative}:{number}: requires-python must be "{expected}"')
+        if not (found and found.group(1) == expected):
+            number = text.count("\n", 0, found.start()) + 1 if found else 1
+            problems.append(f'{relative}:{number}: requires-python must be "{expected}"')
+        if path.parent != ROOT and not (path.parent / PYTHON_VERSION_FILE).is_file():
+            problems.append(
+                f"{relative}:1: no {PYTHON_VERSION_FILE} beside it, uv would pick its own Python")
     return problems
 
 
 def check_ci_python_version():
-    """Return a problem for each CI ``python-version`` other than the pin, or for none at all.
+    """Return a problem for each workflow ``python-version`` other than the pin.
 
-    A missing workflow is reported once, by ``check_ci_workflow``.
+    ``ci.yml`` must set one. A missing ``ci.yml`` is reported once, by ``check_ci_workflow``.
     """
-    path = ROOT / CI_WORKFLOW
-    if not path.is_file():
-        return []
-    text = path.read_text(encoding="utf-8")
-    found = list(CI_PYTHON_VERSION.finditer(text))
-    if not found:
-        return [f"{CI_WORKFLOW}:1: no setup-python step sets python-version {PYTHON_VERSION}"]
-    return [
-        f"{CI_WORKFLOW}:{text.count(chr(10), 0, match.start(1)) + 1}: "
-        f"python-version must be {PYTHON_VERSION}"
-        for match in found if match.group(1) != PYTHON_VERSION
-    ]
+    problems = []
+    workflows = ROOT / ".github" / "workflows"
+    files = sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml"))
+    for path in files:
+        relative = relative_path(path)
+        text = path.read_text(encoding="utf-8")
+        found = list(CI_PYTHON_VERSION.finditer(text))
+        if not found and relative == CI_WORKFLOW:
+            problems.append(f"{relative}:1: no setup-python step sets python-version {PYTHON_VERSION}")
+        problems.extend(
+            f"{relative}:{text.count(chr(10), 0, match.start(1)) + 1}: "
+            f"python-version must be {PYTHON_VERSION}"
+            for match in found if match.group(1) != PYTHON_VERSION
+        )
+    return problems
+
+
+def check_readme_python_version():
+    """Return a problem for each README line that states a Python version other than the pin.
+
+    It reads ``Python 3.x[.y]``, the ``Python-3.x.y`` badge and a ``| Python | ... |`` row.
+    """
+    problems = []
+    for path in repository_files("README.md"):
+        text = path.read_text(encoding="utf-8")
+        for match in README_PYTHON_VERSION.finditer(text):
+            stated = next(group for group in match.groups() if group is not None)
+            if stated != PYTHON_VERSION:
+                number = text.count("\n", 0, match.start()) + 1
+                problems.append(
+                    f"{relative_path(path)}:{number}: Python version must be {PYTHON_VERSION}")
+    return problems
 
 
 def check_python_version():
     """Return problems wherever the interpreter version drifts from ``PYTHON_VERSION``."""
-    return check_python_version_files() + check_requires_python() + check_ci_python_version()
+    return (check_python_version_files() + check_requires_python()
+            + check_ci_python_version() + check_readme_python_version())
 
 
 def aurora_prose_rule():

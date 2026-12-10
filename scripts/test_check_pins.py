@@ -786,6 +786,7 @@ def python_tree(tmp_path, version=None, requires="==3.14.*", ci_versions=None):
     """Write a repository tree that satisfies the Python rule, then let a test break one part."""
     version = version or python_pins()
     write(tmp_path, ".python-version", f"{version}\n")
+    write(tmp_path, "04-mcp-data-agent/mcp-server/.python-version", f"{version}\n")
     write(tmp_path, "pyproject.toml", f'[project]\nrequires-python = "{requires}"\n')
     write(tmp_path, SERVER_PYPROJECT_PATH, f'[project]\nrequires-python = "{requires}"\n')
     ci_versions = ci_versions or [version, version]
@@ -904,3 +905,120 @@ def test_main_runs_the_python_rule(checker, tmp_path, capsys):
 
     assert checker.main() == 1
     assert ".python-version:1: file missing" in capsys.readouterr().out
+
+
+# --- python version: discovered files and README mentions -------------------------------------
+
+def test_a_new_pyproject_with_another_python_is_flagged(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, "tools/pyproject.toml", '[project]\nrequires-python = ">=3.10"\n')
+    write(tmp_path, "tools/.python-version", f"{python_pins()}\n")
+
+    assert checker.check_python_version() == [
+        'tools/pyproject.toml:2: requires-python must be "==3.14.*"']
+
+
+def test_a_pyproject_without_a_python_version_beside_it_is_flagged(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, "tools/pyproject.toml", '[project]\nrequires-python = "==3.14.*"\n')
+
+    assert checker.check_python_version() == [
+        f"tools/pyproject.toml:1: no {'.python-version'} beside it, uv would pick its own Python"]
+
+
+def test_a_pyproject_inside_a_virtualenv_is_ignored(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, ".venv/lib/pkg/pyproject.toml", '[project]\nrequires-python = ">=3.8"\n')
+
+    assert checker.check_python_version() == []
+
+
+@pytest.mark.parametrize("relative", ["pyproject.toml", SERVER_PYPROJECT_PATH])
+def test_a_required_pyproject_that_has_gone_missing_is_flagged(checker, tmp_path, relative):
+    python_tree(tmp_path)
+    (tmp_path / relative).unlink()
+
+    assert checker.check_python_version() == [f"{relative}:1: file missing"]
+
+
+@pytest.mark.parametrize("name", ["release.yml", "deploy.yaml"])
+def test_every_workflow_python_version_is_checked(checker, tmp_path, name):
+    python_tree(tmp_path)
+    write(tmp_path, f".github/workflows/{name}", '  python-version: "3.12"\n')
+
+    assert checker.check_python_version() == [
+        f".github/workflows/{name}:1: python-version must be {python_pins()}"]
+
+
+def test_a_workflow_that_sets_no_python_is_fine_unless_it_is_ci(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, ".github/workflows/release.yml", "name: release\n")
+
+    assert checker.check_python_version() == []
+
+
+def readme_problems(checker, tmp_path, relative, text):
+    python_tree(tmp_path)
+    write(tmp_path, relative, text)
+    return checker.check_python_version()
+
+
+@pytest.mark.parametrize("relative", ["README.md", "02-agentic-rag/README.md"])
+@pytest.mark.parametrize("text", [
+    "You need Python 3.13, uv.\n",
+    "- Python 3.13+ and tools.\n",
+    "Needs Python 3.14 here.\n",
+    "Use Python 3.14.6 only.\n",
+])
+def test_a_readme_python_version_other_than_the_pin_is_flagged(
+        checker, tmp_path, relative, text):
+    found = readme_problems(checker, tmp_path, relative, text)
+
+    assert found == [f"{relative}:1: Python version must be {python_pins()}"]
+
+
+def test_a_readme_badge_and_table_row_are_held_by_the_pin(checker, tmp_path):
+    text = ("[![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB)](x)\n"
+            "| Python | 3.13+ |\n")
+
+    found = readme_problems(checker, tmp_path, "README.md", text)
+
+    assert found == [f"README.md:1: Python version must be {python_pins()}",
+                     f"README.md:2: Python version must be {python_pins()}"]
+
+
+def test_a_readme_that_states_the_pin_passes(checker, tmp_path):
+    text = (f"[![Python](https://img.shields.io/badge/Python-{python_pins()}-3776AB)](x)\n"
+            f"| Python | {python_pins()} |\nYou need Python {python_pins()} and uv.\n")
+
+    assert readme_problems(checker, tmp_path, "README.md", text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Install `pglast` 8.9 and psycopg 3.2.13.\n",
+    "pandas 3.0.1 needs Python-free wheels.\n",
+    "The Python SDK is not used. Python is great.\n",
+])
+def test_package_versions_in_a_readme_are_not_python_versions(checker, tmp_path, text):
+    assert readme_problems(checker, tmp_path, "README.md", text) == []
+
+
+def test_a_readme_inside_a_cache_directory_is_ignored(checker, tmp_path):
+    assert readme_problems(checker, tmp_path, ".pytest_cache/README.md", "Python 3.9\n") == []
+
+
+@pytest.mark.parametrize("version", ["3.14.10", "3.13"])
+def test_an_exact_labelled_badge_with_another_version_is_flagged(checker, tmp_path, version):
+    text = (f"[![Python](https://img.shields.io/badge/Python-{version}_%28exact%29-3776AB)]"
+            "(#development-environment)\n")
+
+    found = readme_problems(checker, tmp_path, "README.md", text)
+
+    assert found == [f"README.md:1: Python version must be {python_pins()}"]
+
+
+def test_an_exact_labelled_badge_with_the_pin_passes(checker, tmp_path):
+    text = (f"[![Python](https://img.shields.io/badge/Python-{python_pins()}_%28exact%29-3776AB)]"
+            "(#development-environment)\n")
+
+    assert readme_problems(checker, tmp_path, "README.md", text) == []
