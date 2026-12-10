@@ -33,6 +33,10 @@ FAIL = "❌"
 WARN = "⚠️"
 WAIT = "⏳"
 USAGE = "uv run python -m workshop_common.check LAB, where LAB is one of 1, 2, 3, 4, 5, 6"
+# The shared fixes name "the terminal that starts this agent". Labs 1 to 3 say "this
+# terminal", the one the check runs in.
+AGENT_TERMINAL = "the terminal that starts this agent"
+THIS_TERMINAL_LABS = frozenset({1, 2, 3})
 
 Problem = dict[str, str]
 
@@ -238,7 +242,10 @@ def main(argv: list[str] | None = None) -> int:
         if conn is not None:
             conn.close()
     for item, role, outcome in results:
-        print(line(item, role, outcome))
+        printed = line(item, role, outcome)
+        if lab in THIS_TERMINAL_LABS:
+            printed = printed.replace(AGENT_TERMINAL, "this terminal")
+        print(printed)
     missing = [role for _, role, outcome in results if not isinstance(outcome, str)]
     print(summary(lab, missing))
     return 1 if any(role.blocks for role in missing) else 0

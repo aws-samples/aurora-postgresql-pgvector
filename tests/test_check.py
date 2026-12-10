@@ -251,8 +251,7 @@ def test_a_waiting_line_without_the_database_gives_the_database_fix(
     assert code == 1
     assert lines[2] == (
         f"{WAIT} Lab 2 documents in rag.documents: PGHOST is not set, so the database settings "
-        "are missing. Fix: Run `source ~/.workshop/pg-env.sh` in the terminal that starts this "
-        "agent."
+        "are missing. Fix: Run `source ~/.workshop/pg-env.sh` in this terminal."
     )
     assert lines[3] == waiting(2, "Lab 2 Knowledge Base", 3)
     assert lines[-1] == f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
@@ -301,8 +300,10 @@ def test_a_multi_line_driver_error_still_prints_one_line_per_prerequisite(
     assert "?. Fix:" not in lines[0]
     assert ". Is the server" in lines[0]
     assert lines[0].endswith(
-        "? Fix: Run `workshop-refresh-env` to reload PGHOST, PGPORT, PGUSER and PGPASSWORD, then "
-        "check that the Aurora cluster is available."
+        "? Fix: On the workshop box, run `workshop-refresh-env` to reload PGHOST, PGPORT, "
+        "PGUSER and PGPASSWORD, then check that the Aurora cluster is available. On a laptop, "
+        "set PGHOST, PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the "
+        "repository's README.md shows."
     )
 
 
@@ -319,10 +320,29 @@ def test_no_pghost_and_no_region_are_crosses_with_commands(
     assert code == 1
     assert lines[0] == (
         f"{FAIL} Database: PGHOST is not set, so the database settings are missing. Fix: Run "
-        "`source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
+        "`source ~/.workshop/pg-env.sh` in this terminal."
     )
     assert lines[1].startswith(f"{FAIL} AWS Region: No AWS Region is set")
     assert all(NAMES_A_FIX.search(line) for line in lines[:2])
+
+
+@pytest.mark.parametrize(("lab", "terminal"), [
+    ("1", "this terminal"),
+    ("2", "this terminal"),
+    ("3", "this terminal"),
+    ("4", "the terminal that starts this agent"),
+    ("5", "the terminal that starts this agent"),
+    ("6", "the terminal that starts this agent"),
+])
+@pytest.mark.usefixtures("workshop_env", "no_outside_calls")
+def test_labs_1_to_3_say_this_terminal_and_the_agent_labs_name_the_agents_terminal(
+    monkeypatch, capsys, lab, terminal
+):
+    monkeypatch.delenv("PGHOST", raising=False)
+
+    _, lines = run(lab, capsys)
+
+    assert lines[0].endswith(f"Fix: Run `source ~/.workshop/pg-env.sh` in {terminal}.")
 
 
 @pytest.mark.parametrize("argv", [[], ["7"], ["one"]])
