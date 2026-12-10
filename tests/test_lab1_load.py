@@ -397,6 +397,24 @@ def test_the_load_cell_stops_before_it_changes_a_products_table_without_embeddin
     assert any_products_table() == table
 
 
+def test_the_notebook_stops_before_it_embeds_on_a_products_table_without_embeddings(
+    catalog_db, fake_catalog, monkeypatch, capsys
+):
+    with connect() as db:
+        db.execute("ALTER TABLE products DROP COLUMN embedding")
+    table = any_products_table()
+    embedded = []
+    unit = [1.0] + [0.0] * 1023
+    monkeypatch.setattr(shared, "embed", lambda text: embedded.append(text) or unit)
+
+    with pytest.raises(shared.NotLab1TableError) as stop:
+        run_notebook_load(capsys)
+
+    assert str(stop.value) == NOT_LAB_1_TABLE
+    assert embedded == []
+    assert any_products_table() == table
+
+
 def test_a_row_without_an_embedding_makes_the_script_load_again(
     catalog_db, fake_catalog, load_lab_module, capsys
 ):

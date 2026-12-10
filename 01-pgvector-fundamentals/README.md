@@ -100,7 +100,7 @@ before it embeds anything, changes nothing and exits with 1:
 products exists but has no embedding column, so it is not the table Lab 1 builds. The load stopped before it changed anything. Rename or drop that table, then load the catalog again.
 ```
 
-The notebook's load cell stops the same way, before it changes the table: it raises
+The notebook stops the same way before it embeds anything: the embed cell of section 1 raises
 `NotLab1TableError` with the same message.
 
 ## How it works
