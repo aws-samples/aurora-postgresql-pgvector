@@ -1,0 +1,70 @@
+"""Tests for the self-paced template mirror and its README.
+
+The template is a byte-identical copy of the workshop content repository's root template. A test
+cannot read that repository, so ``genai-pgvector-labs.source.json`` records the source commit and
+the copy's sha256, and these tests fail when the copy drifts from that record.
+"""
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+CLOUDFORMATION = Path(__file__).resolve().parent.parent / "cloudformation"
+TEMPLATE = CLOUDFORMATION / "genai-pgvector-labs.yml"
+RECORD = CLOUDFORMATION / "genai-pgvector-labs.source.json"
+README = CLOUDFORMATION / "README.md"
+REGIONS = ("us-west-2", "us-east-1")
+
+
+def record():
+    return json.loads(RECORD.read_text(encoding="utf-8"))
+
+
+def template_outputs():
+    """Return the output names: the two-space keys under the top-level ``Outputs:``."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    block = text.split("\nOutputs:\n", 1)[1]
+    return re.findall(r"^  ([A-Za-z0-9]+):$", block, re.MULTILINE)
+
+
+def test_the_template_is_the_recorded_copy():
+    digest = hashlib.sha256(TEMPLATE.read_bytes()).hexdigest()
+
+    assert digest == record()["sha256"]
+
+
+def test_the_record_names_the_source_file_and_a_full_commit():
+    source = record()
+
+    assert source["path"] == "static/genai-pgvector-labs.yml"
+    assert re.fullmatch(r"[0-9a-f]{40}", source["commit"])
+    assert re.fullmatch(r"[0-9a-f]{64}", source["sha256"])
+
+
+def test_the_template_refuses_every_region_but_the_two_supported():
+    text = TEMPLATE.read_text(encoding="utf-8")
+
+    assert "!Contains [['us-west-2', 'us-east-1'], !Ref 'AWS::Region']" in text
+
+
+def test_the_readme_lists_every_output():
+    text = README.read_text(encoding="utf-8")
+
+    assert {"KnowledgeBaseBucket", "KnowledgeBaseRoleArn"} <= set(template_outputs())
+    for name in template_outputs():
+        assert f"`{name}`" in text, name
+
+
+def test_the_readme_names_both_regions():
+    text = README.read_text(encoding="utf-8")
+
+    for region in REGIONS:
+        assert region in text
+
+
+@pytest.mark.parametrize("gone", ["CreateIDC", "Q Business", "Blaize", "incident", "SageMaker"])
+def test_the_readme_drops_what_the_template_no_longer_deploys(gone):
+    assert gone.lower() not in README.read_text(encoding="utf-8").lower()
