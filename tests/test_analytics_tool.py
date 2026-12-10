@@ -116,15 +116,16 @@ def test_a_client_is_built_from_the_environment(configured):
 
 
 @pytest.mark.parametrize("missing", ["DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN"])
-def test_a_missing_variable_returns_the_error_dict_naming_lab_4_task_1(
+def test_a_missing_variable_returns_the_error_dict_naming_the_stack_and_the_refresh(
     configured, monkeypatch, missing
 ):
     monkeypatch.delenv(missing)
 
     problem = analytics.mcp_client()
 
-    assert missing in problem["error"]
-    assert "Lab 4" in problem["fix"] and "task 1" in problem["fix"]
+    assert problem["error"].startswith(f"{missing} is not set, ")
+    assert problem["fix"].startswith("The workshop stack creates the cluster and the read-only")
+    assert "`workshop-refresh-env` writes their ARNs" in problem["fix"]
 
 
 def test_a_malformed_cluster_arn_returns_the_error_dict(configured, monkeypatch):
@@ -210,7 +211,8 @@ def test_the_connection_details_need_the_cluster_arn(monkeypatch):
 
     problem = analytics.connection_details()
 
-    assert "DB_CLUSTER_ARN" in problem["error"] and "Lab 4" in problem["fix"]
+    assert "DB_CLUSTER_ARN" in problem["error"]
+    assert "`workshop-refresh-env` writes their ARNs" in problem["fix"]
 
 
 @pytest.fixture

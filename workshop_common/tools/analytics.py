@@ -56,9 +56,10 @@ CLUSTER_ARN = re.compile(
     r"^arn:aws[\w-]*:rds:(?P<region>[a-z0-9-]+):\d{12}:cluster:(?P<id>[\w-]+)$"
 )
 SETUP_FIX = (
-    "Finish Lab 4, task 1. The workshop stack creates the read-only reader secret; run "
-    "`workshop-refresh-env` if DB_CLUSTER_ARN or MCP_READER_SECRET_ARN is missing, then run "
-    "`source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
+    "The workshop stack creates the cluster and the read-only reader secret, and "
+    "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. Run "
+    "`workshop-refresh-env`, then run `source ~/.workshop/pg-env.sh` in the terminal that "
+    "starts this agent."
 )
 
 READER_ROLE = "mcp_reader"
@@ -471,7 +472,10 @@ def settings_problem() -> dict[str, str] | None:
     """
     missing = _missing_variables()
     if missing:
-        return _problem(f"{' and '.join(missing)} not set, so the MCP server has no cluster to use")
+        verb = "is" if len(missing) == 1 else "are"
+        return _problem(
+            f"{' and '.join(missing)} {verb} not set, so the MCP server has no cluster to use"
+        )
     cluster_arn = os.environ["DB_CLUSTER_ARN"]
     if cluster_region(cluster_arn) is None:
         return _problem(

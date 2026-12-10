@@ -103,7 +103,8 @@ def test_a_missing_variable_surfaces_as_the_error_dict_not_an_exception(lab, mon
 
     problem = lab.agent.start_agent()
 
-    assert "DB_CLUSTER_ARN" in problem["error"] and "Lab 4" in problem["fix"]
+    assert "DB_CLUSTER_ARN" in problem["error"]
+    assert "`workshop-refresh-env` writes their ARNs" in problem["fix"]
 
 
 def test_the_app_shows_the_error_and_the_fix_and_builds_no_agent(lab, monkeypatch):

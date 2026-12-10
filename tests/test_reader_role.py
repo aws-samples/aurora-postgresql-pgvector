@@ -185,6 +185,24 @@ def test_without_the_analytics_views_it_says_to_seed_first_and_exits_1(modules, 
     assert "seed_orders.py" in capsys.readouterr().out
 
 
+def test_without_the_secret_variable_it_names_where_the_secret_comes_from(
+    modules, monkeypatch, capsys
+):
+    _, setup_reader = modules
+    monkeypatch.delenv("MCP_READER_SECRET_ARN", raising=False)
+
+    with pytest.raises(SystemExit) as stop:
+        setup_reader.main()
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out.strip() == (
+        "MCP_READER_SECRET_ARN is not set. The workshop stack creates the secret. Run "
+        "`workshop-refresh-env` if MCP_READER_SECRET_ARN is missing, then "
+        "`source ~/.workshop/pg-env.sh`. Your role needs secretsmanager:GetSecretValue on the "
+        "secret."
+    )
+
+
 NOT_SECRET_ARNS = {
     "the secret itself": "{sentinel}",
     "the secret's JSON": '{{"username": "mcp_reader", "password": "{sentinel}"}}',

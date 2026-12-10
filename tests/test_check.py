@@ -345,6 +345,38 @@ def test_labs_1_to_3_say_this_terminal_and_the_agent_labs_name_the_agents_termin
     assert lines[0].endswith(f"Fix: Run `source ~/.workshop/pg-env.sh` in {terminal}.")
 
 
+SETTINGS_FIX = (
+    "Fix: The workshop stack creates the cluster and the read-only reader secret, and "
+    "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. Run "
+    "`workshop-refresh-env`, then run `source ~/.workshop/pg-env.sh` in the terminal that "
+    "starts this agent."
+)
+
+
+@pytest.mark.parametrize(("unset", "error"), [
+    (
+        ["DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN"],
+        "DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are not set",
+    ),
+    (["DB_CLUSTER_ARN"], "DB_CLUSTER_ARN is not set"),
+    (["MCP_READER_SECRET_ARN"], "MCP_READER_SECRET_ARN is not set"),
+])
+@pytest.mark.usefixtures("catalog_db", "workshop_env", "no_outside_calls")
+def test_the_lab_4_settings_line_says_where_the_arns_come_from(
+    monkeypatch, capsys, unset, error
+):
+    for name in unset:
+        monkeypatch.delenv(name)
+
+    code, lines = run("4", capsys)
+
+    assert code == 1
+    assert lines[3] == (
+        f"{FAIL} Lab 4 MCP server settings: {error}, so the MCP server has no cluster to use. "
+        f"{SETTINGS_FIX}"
+    )
+
+
 @pytest.mark.parametrize("argv", [[], ["7"], ["one"]])
 def test_an_unknown_lab_is_a_usage_error(argv, capsys):
     with pytest.raises(SystemExit) as stop:
