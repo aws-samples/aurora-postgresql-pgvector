@@ -3,6 +3,12 @@
 # Build Agentic AI Applications with pgvector on Amazon Aurora PostgreSQL
 
 [![Python](https://img.shields.io/badge/Python-3.14.11_%28exact%29-3776AB?style=for-the-badge&logo=python&logoColor=white)](#set-up-once)
+[![Aurora PostgreSQL](https://img.shields.io/badge/Aurora_PostgreSQL-18.6-527FFF?style=for-the-badge&logo=amazonrds&logoColor=white)](https://aws.amazon.com/rds/aurora/)
+[![Amazon Bedrock](https://img.shields.io/badge/Amazon-Bedrock-FF9900?style=for-the-badge&logo=amazonwebservices&logoColor=white)](https://aws.amazon.com/bedrock/)
+[![Claude Sonnet 5.5](https://img.shields.io/badge/Claude-Sonnet_5.5-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://aws.amazon.com/bedrock/anthropic/)
+[![pgvector](https://img.shields.io/badge/pgvector-HNSW-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![Strands Agents](https://img.shields.io/badge/Strands-Agents-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)](https://strandsagents.com/)
+[![License](https://img.shields.io/badge/License-MIT--0-green?style=for-the-badge)](LICENSE)
 
 This repository holds the code for a workshop of six labs that takes 4 hours. You build Python
 agents with [Strands Agents](https://strandsagents.com/) and
@@ -203,6 +209,19 @@ file states another one.
 | Claude Haiku 5.5 | `global.anthropic.claude-haiku-5-5`, a global cross-Region inference profile |
 | Amazon Titan Text Embeddings V2 | `amazon.titan-embed-text-v2:0`, 1,024 dimensions |
 
+## How the labs are built
+
+- Every vector column in Aurora is `vector(1024)` and holds a Titan Text Embeddings V2 embedding.
+  Every vector index in Aurora is HNSW with cosine distance (`vector_cosine_ops`, queried with
+  `<=>`). Lab 1 also builds a `halfvec(1024)` index with `halfvec_cosine_ops`.
+- Python reaches PostgreSQL through psycopg 3.
+- Agents call Claude through the Strands Agents `BedrockModel`, which uses the Bedrock
+  ConverseStream API, and no agent sets sampling parameters. Python calls `InvokeModel` only to
+  embed text. In Lab 3 the database calls Bedrock itself, through the `aws_bedrock` functions of
+  the `aws_ml` extension.
+- Python takes its model IDs from `workshop_common/pins.py`, and Lab 3's SQL names the same IDs.
+  No environment variable overrides them, and `scripts/check_pins.py` fails on any other ID.
+
 ## Cost and cleanup
 
 At an AWS event, the account is closed when the event ends, so you have nothing to clean up.
@@ -251,6 +270,16 @@ Region where you created it.
 - If you find a security issue, follow
   [Security issue notifications](CONTRIBUTING.md#security-issue-notifications). Do not open a
   public GitHub issue.
+
+## Resources
+
+- [Workshop: Build Agentic AI Applications with pgvector on Amazon Aurora PostgreSQL](https://catalog.workshops.aws/pgvector/en-US)
+- [AWS Blog: Leverage pgvector and Aurora PostgreSQL for NLP, Chatbots and Sentiment Analysis](https://aws.amazon.com/blogs/database/leverage-pgvector-and-amazon-aurora-postgresql-for-natural-language-processing-chatbots-and-sentiment-analysis/)
+- [AWS Blog: Supercharging Vector Search with pgvector 0.8.0](https://aws.amazon.com/blogs/database/supercharging-vector-search-performance-and-relevance-with-pgvector-0-8-0-on-amazon-aurora-postgresql/)
+- [Amazon Bedrock Documentation](https://docs.aws.amazon.com/bedrock/)
+- [Amazon Bedrock Agents Documentation](https://docs.aws.amazon.com/bedrock/latest/userguide/agents.html)
+- [pgvector Official Repository](https://github.com/pgvector/pgvector)
+- [Amazon Aurora Documentation](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/)
 
 ## Contributing
 

@@ -40,8 +40,10 @@ ROOT_SECTIONS = [
     "Quick start",
     "Before you start",
     "Versions",
+    "How the labs are built",
     "Cost and cleanup",
     "Security",
+    "Resources",
     "Contributing",
     "License",
 ]
@@ -57,6 +59,7 @@ LAB_SECTIONS = [
 CHECK = re.compile(r"uv run python -m workshop_common\.check (\d)")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^```.*?^```", re.DOTALL | re.MULTILINE)
+BADGE = r"^\[!\[([^\]]+)\]\(https://img\.shields\.io/badge/([^?)]+)"
 
 
 def lab_readme(number):
@@ -95,6 +98,30 @@ def test_the_python_badge_follows_the_title():
 
     assert first.startswith("[![Python](https://img.shields.io/badge/Python-")
     assert first.endswith("](#set-up-once)")
+
+
+def test_the_badges_follow_the_title_and_state_the_pins():
+    text = README.read_text(encoding="utf-8")
+    header = text.split(f"# {TITLE}\n", 1)[1].lstrip("\n").split("\n\n", 1)[0]
+    badges = re.findall(BADGE, header, re.MULTILINE)
+    sonnet = ".".join(pins.CLAUDE_SONNET.rsplit("-", 2)[1:])
+
+    assert len(badges) == len(header.splitlines())
+    assert [alt for alt, _ in badges] == [
+        "Python",
+        "Aurora PostgreSQL",
+        "Amazon Bedrock",
+        f"Claude Sonnet {sonnet}",
+        "pgvector",
+        "Strands Agents",
+        "License",
+    ]
+    paths = dict(badges)
+    assert paths["Python"].startswith(f"Python-{pins.PYTHON_VERSION}_%28exact%29-")
+    assert paths["Aurora PostgreSQL"].startswith(
+        f"Aurora_PostgreSQL-{pins.AURORA_ENGINE_VERSION}-"
+    )
+    assert paths[f"Claude Sonnet {sonnet}"].startswith(f"Claude-Sonnet_{sonnet}-")
 
 
 def test_the_root_readme_has_its_sections_in_order():
