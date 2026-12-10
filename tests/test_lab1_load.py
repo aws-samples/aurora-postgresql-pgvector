@@ -95,16 +95,12 @@ def run_cell(catalog: pd.DataFrame, embeddings: np.ndarray, capsys) -> str:
 
 
 @pytest.fixture
-def seeded_reader(catalog_db, load_lab_module, monkeypatch, seed_lab4):
+def seeded_reader(owned_reader_role, load_lab_module, monkeypatch, seed_lab4):
     """Seed lab 4 over the 24 catalog products, with an existing ``mcp_reader`` role."""
     monkeypatch.syspath_prepend(str(LAB_DIR))
     with connect() as admin:
         admin.execute("CREATE ROLE mcp_reader LOGIN")
     seed_lab4(load_lab_module(LAB, "seed_orders"))
-    yield
-    with connect() as admin:
-        admin.execute("DROP OWNED BY mcp_reader")
-        admin.execute("DROP ROLE mcp_reader")
 
 
 def lab4_state() -> dict:

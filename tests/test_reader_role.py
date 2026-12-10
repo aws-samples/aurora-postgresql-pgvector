@@ -67,15 +67,12 @@ def reader_connection(password: str) -> psycopg.Connection:
 
 
 @pytest.fixture
-def reader(modules, catalog_db, seed_lab4):
+def reader(modules, owned_reader_role, seed_lab4):
     seed, setup_reader = modules
     seed_lab4(seed)
     run_setup(setup_reader, "first-test-password")
     with reader_connection("first-test-password") as connection:
         yield connection
-    with connect() as admin:
-        admin.execute("DROP OWNED BY mcp_reader")
-        admin.execute("DROP ROLE mcp_reader")
 
 
 def test_the_reader_selects_from_the_analytics_views(reader):
@@ -155,19 +152,14 @@ def test_running_it_again_updates_the_password_and_keeps_the_grants(modules, rea
 
 
 def test_each_grant_is_printed_and_the_password_never_is(
-    modules, catalog_db, seed_lab4, capsys
+    modules, owned_reader_role, seed_lab4, capsys
 ):
     seed, setup_reader = modules
     seed_lab4(seed)
     capsys.readouterr()
 
-    try:
-        run_setup(setup_reader, "a-very-secret-value")
-        captured = capsys.readouterr()
-    finally:
-        with connect() as admin:
-            admin.execute("DROP OWNED BY mcp_reader")
-            admin.execute("DROP ROLE mcp_reader")
+    run_setup(setup_reader, "a-very-secret-value")
+    captured = capsys.readouterr()
 
     assert "a-very-secret-value" not in captured.out + captured.err
     assert "GRANT USAGE ON SCHEMA analytics" in captured.out
@@ -318,7 +310,7 @@ def test_seeding_again_gives_the_reader_its_view_grants_back(
 
 
 def test_seeding_without_the_reader_role_points_to_setup_reader(
-    modules, catalog_db, seed_lab4, capsys
+    modules, owned_reader_role, seed_lab4, capsys
 ):
     seed, _ = modules
     counts, lake_lines = seed_lab4(seed)
@@ -364,3 +356,43 @@ def test_one_query_unions_live_orders_with_the_history_through_the_views(reader)
     ).fetchone()[0]
 
     assert total > 20000
+
+
+def reader_exists() -> bool:
+    with connect() as admin:
+        return admin.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader')"
+        ).fetchone()[0]
+
+
+def someone_elses_reader() -> None:
+    """Create ``mcp_reader`` as if it were already on the cluster, or skip if it really is."""
+    if reader_exists():
+        pytest.skip("mcp_reader already exists on this cluster, so this test cannot stand one in")
+    with connect() as admin:
+        admin.execute("CREATE ROLE mcp_reader")
+
+
+def drop_the_stand_in() -> None:
+    assert reader_exists(), "a fixture dropped a mcp_reader role it did not create"
+    with connect() as admin:
+        admin.execute("DROP ROLE mcp_reader")
+
+
+def test_a_test_that_owns_the_reader_skips_when_the_role_already_exists(catalog_db, request):
+    someone_elses_reader()
+    request.addfinalizer(drop_the_stand_in)
+
+    with pytest.raises(pytest.skip.Exception, match="already exists on this cluster"):
+        request.getfixturevalue("owned_reader_role")
+
+    assert reader_exists()
+
+
+def test_a_test_that_only_needs_the_reader_keeps_one_it_did_not_create(catalog_db, request):
+    someone_elses_reader()
+    request.addfinalizer(drop_the_stand_in)
+
+    request.getfixturevalue("reader_role")
+
+    assert reader_exists()

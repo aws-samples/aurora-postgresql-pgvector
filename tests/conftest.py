@@ -207,6 +207,52 @@ def catalog_db(conn, monkeypatch):
         conn.execute(f"DROP DATABASE IF EXISTS {CATALOG_DATABASE} WITH (FORCE)")
 
 
+READER_ROLE_SQL = "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader')"
+NOT_OUR_READER = (
+    "mcp_reader already exists on this cluster. This test creates, changes and drops that role, "
+    "so it does not run against one it did not create."
+)
+
+
+def reader_role_exists() -> bool:
+    """Return True when the cluster-wide ``mcp_reader`` role exists."""
+    with connect() as admin:
+        return admin.execute(READER_ROLE_SQL).fetchone()[0]
+
+
+def drop_reader_role() -> None:
+    """Drop ``mcp_reader``, with its grants and objects in the current database."""
+    with connect() as admin:
+        admin.execute("DROP OWNED BY mcp_reader")
+        admin.execute("DROP ROLE mcp_reader")
+
+
+@pytest.fixture
+def owned_reader_role(catalog_db):
+    """Skip unless ``mcp_reader`` is absent, then drop the role the test created.
+
+    The role is cluster-wide, so one that existed before the test belongs to someone else. A test
+    that creates, changes or drops the role does not run against it.
+    """
+    if reader_role_exists():
+        pytest.skip(NOT_OUR_READER)
+    yield
+    if reader_role_exists():
+        drop_reader_role()
+
+
+@pytest.fixture
+def reader_role(catalog_db):
+    """Make sure ``mcp_reader`` exists, and drop it afterwards only if this fixture created it."""
+    created = not reader_role_exists()
+    if created:
+        with connect() as admin:
+            admin.execute("CREATE ROLE mcp_reader")
+    yield
+    if created:
+        drop_reader_role()
+
+
 STANDIN_LAKE_SQL = """
     DROP SCHEMA IF EXISTS lake CASCADE;
     CREATE SCHEMA lake;

@@ -109,22 +109,17 @@ def no_outside_calls(monkeypatch):
 
 
 @pytest.fixture
-def every_lab_done(catalog_db, workshop_env, no_outside_calls):
+def every_lab_done(reader_role, workshop_env, no_outside_calls):
     """Give the scratch database what Labs 1, 2 and 4 leave behind."""
     with connect() as db:
         db.execute("CREATE SCHEMA rag")
         db.execute("CREATE TABLE rag.documents (id bigint)")
         db.execute("CREATE SCHEMA analytics")
         db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
-        if not db.execute("SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'").fetchone():
-            db.execute("CREATE ROLE mcp_reader")
-    yield
-    with connect() as db:
-        db.execute("DROP ROLE IF EXISTS mcp_reader")
 
 
 @pytest.fixture
-def labs_done_before(catalog_db, workshop_env, no_outside_calls, monkeypatch):
+def labs_done_before(catalog_db, workshop_env, no_outside_calls, monkeypatch, request):
     """Return a function that leaves what the labs before ``lab`` create, and no later lab."""
 
     def prepare(lab: int) -> None:
@@ -135,16 +130,14 @@ def labs_done_before(catalog_db, workshop_env, no_outside_calls, monkeypatch):
             if lab > 4:
                 db.execute("CREATE SCHEMA analytics")
                 db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
-                if not db.execute("SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader'").fetchone():
-                    db.execute("CREATE ROLE mcp_reader")
+        if lab > 4:
+            request.getfixturevalue("reader_role")
         if lab <= 2:
             monkeypatch.delenv("KB_ID")
         if lab <= 5:
             monkeypatch.delenv("VALKEY_HOST")
 
-    yield prepare
-    with connect() as db:
-        db.execute("DROP ROLE IF EXISTS mcp_reader")
+    return prepare
 
 
 def run(lab: str, capsys) -> tuple[int, list[str]]:
