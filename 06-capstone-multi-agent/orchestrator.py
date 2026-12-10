@@ -50,6 +50,7 @@ AGENT_ID = "capstone-orchestrator"
 WINDOW_SIZE = 20
 VALKEY_MEMORY = "valkey"
 PROCESS_MEMORY = "process"
+CHECKING_VALKEY = "Checking Valkey…"
 
 SYSTEM_PROMPT = """You are the assistant of an online store. You answer by asking three
 specialists and combining what they return.
@@ -192,12 +193,13 @@ class TurnMetrics:
     total_tokens: int
 
     def describe(self) -> str:
-        """Return one line: the time, the model calls and the tokens."""
+        """Return one line: the time with the specialists, the model calls and the tokens."""
         calls = "call" if self.cycles == 1 else "calls"
         cached = f", {self.cached_tokens:,} cached" if self.cached_tokens else ""
         return (
-            f"{self.seconds:.1f} s, {self.cycles} orchestrator model {calls}, "
-            f"{self.input_tokens:,} input{cached} and {self.output_tokens:,} output tokens"
+            f"{self.seconds:.1f} s including the specialists, {self.cycles} orchestrator model "
+            f"{calls}, orchestrator tokens: {self.input_tokens:,} input{cached}, "
+            f"{self.output_tokens:,} output"
         )
 
 
@@ -237,6 +239,7 @@ def print_turn(agent: Agent, first_new: int, answer: Any) -> None:
 
 def ask_once(session_id: str, question: str) -> None:
     """Ask one question in a session and print the memory, the trace and the answer."""
+    print(CHECKING_VALKEY)
     memory = open_memory(session_id)
     print(memory.description)
     agent = build_orchestrator(session_id, memory=memory)

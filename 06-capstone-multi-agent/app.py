@@ -21,6 +21,7 @@ from dataclasses import asdict
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
 from orchestrator import (
+    CHECKING_VALKEY,
     build_orchestrator,
     describe_specialist,
     open_memory,
@@ -32,6 +33,7 @@ from workshop_common import streamlit_chat
 from workshop_common.valkey_connection import VALKEY_ERRORS, valkey_cause, valkey_problem
 
 TURN = "turn"
+TITLE = "Lab 6: Capstone: Multi-Agent Assistant"
 LABEL_CHARS = 70
 SPECIALISTS = (
     ("ask_catalog", "products (lab 1)"),
@@ -44,8 +46,9 @@ logger = logging.getLogger(__name__)
 
 def startup_error(error: Exception) -> str:
     """Return the message to show for an error that stops the orchestrator from starting."""
-    if isinstance(error, VALKEY_ERRORS):
-        return valkey_problem(error)
+    cause = valkey_cause(error)
+    if cause is not None:
+        return valkey_problem(cause)
     if isinstance(error, SessionException):
         return (
             f"The saved conversation cannot be loaded: {error}. Choose New conversation in the "
@@ -66,7 +69,8 @@ def current_agent():
         return agent
     session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
     try:
-        memory = open_memory(session_id)
+        with st.spinner(CHECKING_VALKEY):
+            memory = open_memory(session_id)
         agent = build_orchestrator(session_id, memory=memory)
     except (*VALKEY_ERRORS, SessionException, BotoCoreError, ClientError) as error:
         st.error(startup_error(error))
@@ -173,8 +177,8 @@ def ask(agent, question: str, transcript: list[dict]) -> None:
 
 def main() -> None:
     """Draw the page, replay the transcript and answer a new question."""
-    st.set_page_config(page_title="Capstone: Multi-Agent Assistant", page_icon=None)
-    st.title("Capstone: Multi-Agent Assistant")
+    st.set_page_config(page_title=TITLE, page_icon=None)
+    st.title(TITLE)
     agent = current_agent()
     sidebar()
     if agent is None:

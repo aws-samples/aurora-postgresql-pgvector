@@ -35,7 +35,7 @@ Use the hosted Workshop Studio experience when you want the fastest path through
 | [03 - Aurora ML](03-aurora-ml/) | In-database AI | Bedrock embeddings and Claude review summaries from SQL with `aws_ml`, used as an agent's tools | Aurora PostgreSQL, Amazon Bedrock |
 | [04 - MCP data agent](04-mcp-data-agent/) | Read-only data access | An agent that queries live orders and a data lake through the PostgreSQL MCP server | Aurora PostgreSQL, Amazon S3, MCP |
 | [05 - Valkey cache and memory](05-valkey-cache-memory/) | Semantic caching and memory | A semantic cache and agent session memory in Valkey | Amazon ElastiCache for Valkey, Aurora PostgreSQL |
-| [06 - Capstone: Multi-Agent Assistant](06-capstone-multi-agent/) | Agents as tools | An orchestrator that asks a catalog, a knowledge and an analytics specialist, with its memory in Valkey | Amazon Bedrock, Aurora PostgreSQL, MCP, Amazon ElastiCache for Valkey |
+| [06 - Lab 6: Capstone: Multi-Agent Assistant](06-capstone-multi-agent/) | Agents as tools | An orchestrator that asks a catalog, a knowledge and an analytics specialist, with its memory in Valkey | Amazon Bedrock, Aurora PostgreSQL, MCP, Amazon ElastiCache for Valkey |
 
 ## Choose a Path
 

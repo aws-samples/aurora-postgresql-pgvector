@@ -17,6 +17,7 @@ from strands import tool
 from strands.models import Model
 from strands.tools.tool_provider import ToolProvider
 from strands.types.exceptions import SessionException, ToolProviderException
+from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 
@@ -79,17 +80,21 @@ class ScriptedModel(Model):
 
 
 class Providers(ToolProvider):
-    """A stand-in for the MCP client: two tools, and a record of when it started and stopped."""
+    """A stand-in for the MCP client, with its consumer counting.
+
+    Like Strands' ``MCPClient``, it starts when the first agent loads its tools and stops when
+    the last consumer is removed, and the next agent then starts it again.
+    """
 
     def __init__(self, fail=False):
-        self.fail, self.loads, self.stops, self.consumers = fail, 0, 0, set()
+        self.fail, self.starts, self.stops, self.consumers = fail, 0, 0, set()
         self.tools = None
 
     async def load_tools(self, **kwargs):
         if self.fail:
             raise ToolProviderException("Failed to start MCP client: boom")
         if self.tools is None:
-            self.loads += 1
+            self.starts += 1
             self.tools = [run_query, get_table_schema]
         return self.tools
 
@@ -98,9 +103,12 @@ class Providers(ToolProvider):
 
     def remove_consumer(self, consumer_id, **kwargs):
         self.consumers.discard(consumer_id)
+        if not self.consumers and self.tools is not None:
+            self.stop(None, None, None)
 
     def stop(self, exc_type, exc_val, exc_tb):
         self.stops += 1
+        self.tools = None
 
 
 @tool
@@ -372,7 +380,7 @@ def test_one_working_tool_call_keeps_the_answer_when_another_reports_a_problem(l
 # --- the analytics specialist's MCP server ----------------------------------------------------
 
 
-def test_the_analytics_server_starts_once_and_stops_when_asked(lab, monkeypatch):
+def test_the_analytics_server_starts_once_for_two_questions_and_stops_when_asked(lab, monkeypatch):
     provider = Providers()
     use_analytics(lab, monkeypatch, provider)
     specialist = ScriptedModel(
@@ -389,7 +397,7 @@ def test_the_analytics_server_starts_once_and_stops_when_asked(lab, monkeypatch)
     assert first["answer"] == "7" and second["answer"] == "8"
     assert first["sources"] == ["analytics: live"]
     assert specialist.requests[0].tools == ["run_query", "get_table_schema"]
-    assert provider.loads == 1 and provider.stops == 0
+    assert provider.starts == 1 and provider.stops == 0
     lab.specialists.stop_analytics()
     lab.specialists.stop_analytics()
     assert provider.stops == 1
@@ -502,6 +510,7 @@ def test_the_metrics_are_for_the_last_turn_not_the_conversation(lab, monkeypatch
 
     result = agent("first")
     first = lab.orchestrator.turn_metrics(result.metrics)
+    durations_after_first = list(result.metrics.cycle_durations)
     result = agent("second")
     second = lab.orchestrator.turn_metrics(result.metrics)
 
@@ -509,8 +518,12 @@ def test_the_metrics_are_for_the_last_turn_not_the_conversation(lab, monkeypatch
     assert (first.cycles, first.input_tokens, first.total_tokens) == (2, 200, 240)
     assert (second.cycles, second.input_tokens, second.total_tokens) == (1, 100, 120)
     assert result.metrics.accumulated_usage["totalTokens"] == 360
-    assert 0 < second.seconds < first.seconds + 5
-    assert second.describe().endswith("1 orchestrator model call, 100 input and 20 output tokens")
+    assert first.seconds == pytest.approx(sum(durations_after_first[-2:]))
+    assert second.seconds == pytest.approx(result.metrics.cycle_durations[-1])
+    assert second.seconds < sum(result.metrics.cycle_durations)
+    assert second.describe().endswith(
+        "1 orchestrator model call, orchestrator tokens: 100 input, 20 output"
+    )
 
 
 # --- the command line -------------------------------------------------------------------------
@@ -528,13 +541,15 @@ def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkey
     lab.orchestrator.main()
 
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].startswith("Memory: this process only")
-    assert lines[1] == "session demo: 0 earlier messages restored"
+    assert lines[0] == "Checking Valkey…"
+    assert lines[1].startswith("Memory: this process only")
+    assert lines[2] == "session demo: 0 earlier messages restored"
     asked = 'specialist: ask_catalog({"question": "quiet keyboards?"})'
     assert f"{asked} -> 1 tool call, 1 source" in lines
     assert '  tool: search_products({"query": "quiet"}) -> 1 results' in lines
     assert "  source: product 42: Quiet Keyboard" in lines
-    assert next(line for line in lines if line.startswith("turn: ")).endswith("output tokens")
+    turn = next(line for line in lines if line.startswith("turn: "))
+    assert turn.endswith("orchestrator tokens: 200 input, 40 output")
     assert lines[-1] == "The Quiet Keyboard."
 
 
@@ -599,7 +614,7 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(lab, monk
     assert [call["name"] for call in calls] == ["ask_catalog", "turn"]
     assert calls[0]["outcome"] == "1 tool call, 1 source"
     assert calls[1]["result"]["input_tokens"] == 200
-    assert calls[1]["outcome"].startswith("0.") or calls[1]["outcome"][0].isdigit()
+    assert calls[1]["outcome"].endswith("orchestrator tokens: 200 input, 40 output")
 
 
 def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
@@ -622,7 +637,8 @@ def test_cached_tokens_are_counted_apart_from_input_tokens(lab):
     metrics = lab.orchestrator.TurnMetrics(2.0, 2, 6, 1500, 600, 606)
 
     assert metrics.describe() == (
-        "2.0 s, 2 orchestrator model calls, 6 input, 1,500 cached and 600 output tokens"
+        "2.0 s including the specialists, 2 orchestrator model calls, "
+        "orchestrator tokens: 6 input, 1,500 cached, 600 output"
     )
 
 
@@ -631,3 +647,39 @@ def test_a_search_contributes_only_its_best_results_as_sources(lab):
     call = {"name": "search_products", "input": {}, "result": {"results": results}, "outcome": ""}
 
     assert lab.specialists.sources_from([call]) == [f"product {n}: P{n}" for n in range(5)]
+
+
+def test_a_session_error_that_wraps_a_valkey_timeout_says_valkey_stopped_answering(lab):
+    timeout = ValkeyTimeoutError("Timeout reading from socket")
+    error = SessionException("could not read the session")
+    error.__cause__ = timeout
+
+    shown = lab.app.startup_error(error)
+
+    assert shown.startswith("Could not reach Valkey at <unset>")
+    assert "Timeout reading from socket" in shown
+    assert "saved conversation" not in shown
+
+
+def test_a_session_error_without_a_valkey_cause_says_the_conversation_cannot_load(lab):
+    shown = lab.app.startup_error(SessionException("Message 1 is missing"))
+
+    assert shown.startswith("The saved conversation cannot be loaded: Message 1 is missing")
+
+
+def test_the_app_says_it_is_checking_valkey_before_it_connects(lab):
+    lab.app.st.button.return_value = False
+
+    lab.app.current_agent()
+
+    lab.app.st.spinner.assert_called_once_with("Checking Valkey…")
+
+
+def test_the_page_and_its_title_name_lab_6(lab):
+    lab.app.st.chat_input.return_value = None
+    lab.app.main()
+
+    lab.app.st.set_page_config.assert_called_once_with(
+        page_title="Lab 6: Capstone: Multi-Agent Assistant", page_icon=None
+    )
+    lab.app.st.title.assert_called_once_with("Lab 6: Capstone: Multi-Agent Assistant")
