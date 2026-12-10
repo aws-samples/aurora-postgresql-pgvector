@@ -562,7 +562,6 @@ def test_a_stop_while_the_start_waits_for_an_answer_ends_the_start_and_the_serve
     assert not survived
 
 
-
 def test_a_stop_before_the_background_loop_exists_still_ends_the_start(serve, monkeypatch):
     client = serve(FAKE_SERVER)
     make_the_loop = client._background_task
@@ -591,6 +590,7 @@ def test_a_stop_before_the_background_loop_exists_still_ends_the_start(serve, mo
 
     assert loop_seen_by_stop == [None]
     assert not starting.is_alive() and len(failures) == 1
+
 
 @pytest.fixture
 def ctrl_c_handler_undone():
