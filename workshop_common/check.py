@@ -193,7 +193,7 @@ def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
     if isinstance(outcome, Unchecked):
         problem = outcome.problem
     elif role.task:
-        return f"{role.mark} {label}: not created yet. You create it in {role.task}."
+        return f"{role.mark} {label}: not created yet. You create this in {role.task}."
     else:
         problem = outcome
     return f"{role.mark} {label}: {sentence(problem['error'])} Fix: {problem['fix']}"

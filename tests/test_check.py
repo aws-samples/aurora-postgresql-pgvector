@@ -46,7 +46,7 @@ ALL_PASS = {
 
 
 def waiting(lab: int, label: str, task: int) -> str:
-    return f"{WAIT} {label}: not created yet. You create it in Lab {lab}, task {task}."
+    return f"{WAIT} {label}: not created yet. You create this in Lab {lab}, task {task}."
 
 
 def ready_waiting(lab: int) -> str:

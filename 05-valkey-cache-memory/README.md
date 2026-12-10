@@ -47,7 +47,7 @@ names the cache you create in task 1. It does not fail the check, which exits wi
 ```text
 ✅ Database: the settings are loaded and the database answers.
 ✅ AWS Region: us-west-2.
-⏳ Lab 5 Valkey cache: not created yet. You create it in Lab 5, task 1.
+⏳ Lab 5 Valkey cache: not created yet. You create this in Lab 5, task 1.
 Ready for Lab 5. A ⏳ line names what you create during Lab 5, so start without it.
 ```
 

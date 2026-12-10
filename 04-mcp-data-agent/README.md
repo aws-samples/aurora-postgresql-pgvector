@@ -67,7 +67,7 @@ check, which exits with 0:
 ✅ Lab 1 products table: loaded, with embeddings and the full-text column.
 ✅ Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set.
 ✅ Lab 4 lake bucket: LAKE_BUCKET is set.
-⏳ Lab 4 orders and reader role: not created yet. You create it in Lab 4, task 1.
+⏳ Lab 4 orders and reader role: not created yet. You create this in Lab 4, task 1.
 Ready for Lab 4. A ⏳ line names what you create during Lab 4, so start without it.
 ```
 

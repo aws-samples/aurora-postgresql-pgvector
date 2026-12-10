@@ -48,8 +48,8 @@ task 3. They do not fail the check, which exits with 0:
 ```text
 ✅ Database: the settings are loaded and the database answers.
 ✅ AWS Region: us-west-2.
-⏳ Lab 2 documents in rag.documents: not created yet. You create it in Lab 2, task 1.
-⏳ Lab 2 Knowledge Base: not created yet. You create it in Lab 2, task 3.
+⏳ Lab 2 documents in rag.documents: not created yet. You create this in Lab 2, task 1.
+⏳ Lab 2 Knowledge Base: not created yet. You create this in Lab 2, task 3.
 Ready for Lab 2. A ⏳ line names what you create during Lab 2, so start without it.
 ```
 
