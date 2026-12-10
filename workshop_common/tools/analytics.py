@@ -178,7 +178,13 @@ class _PlainStopClient(MCPClient):
     async def _open_stdio(
         self,
     ) -> AsyncIterator[tuple["_AnswerDeadline", ObjectSendStream[SessionMessage]]]:
-        """Start the server over stdio; its messages end if it has not answered in time."""
+        """Start the server over stdio; its messages end if it has not answered in time.
+
+        Raises:
+            RuntimeError: ``stop`` came before the server was launched, so it never is.
+        """
+        if self._stop_requested:
+            raise RuntimeError("The MCP client was stopped before its server started.")
         deadline = anyio.current_time() + self._seconds
         async with stdio_client(self._parameters) as (read_stream, write_stream):
             self._answers = _AnswerDeadline(read_stream, deadline)
@@ -227,7 +233,8 @@ class _PlainStopClient(MCPClient):
         A start still waiting for the server's answer ends as at the deadline, and a session
         ends when ``_close_future`` is resolved. If the thread has not opened stdio yet, or has
         not even made its loop when ``stop`` looks, ``_open_stdio`` sees ``_stop_requested``,
-        which ``stop`` sets first, and ends the start instead.
+        which ``stop`` sets first, and ends the start instead: without launching the server
+        if the flag is set by then, and before the server's first answer otherwise.
         """
         if self._answers is not None:
             self._answers.give_up()

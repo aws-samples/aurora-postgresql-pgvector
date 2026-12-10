@@ -562,8 +562,11 @@ def test_a_stop_while_the_start_waits_for_an_answer_ends_the_start_and_the_serve
     assert not survived
 
 
-def test_a_stop_before_the_background_loop_exists_still_ends_the_start(serve, monkeypatch):
-    client = serve(FAKE_SERVER)
+def test_a_stop_before_the_background_loop_exists_still_ends_the_start(
+    serve, monkeypatch, tmp_path
+):
+    pidfile = tmp_path / "server.pid"
+    client = serve(NOTIFY_THEN_STALL % {"pidfile": str(pidfile)})
     make_the_loop = client._background_task
     loop_seen_by_stop = []
 
@@ -582,14 +585,18 @@ def test_a_stop_before_the_background_loop_exists_still_ends_the_start(serve, mo
 
     starting = threading.Thread(target=start_and_keep_the_error, daemon=True)
     starting.start()
-    while client._background_thread is None or not client._background_thread.is_alive():
-        time.sleep(0.01)
-    loop_seen_by_stop.append(client._background_thread_event_loop)
-    stop(client)
-    starting.join(STOP_SECONDS)
+    try:
+        while client._background_thread is None or not client._background_thread.is_alive():
+            time.sleep(0.01)
+        loop_seen_by_stop.append(client._background_thread_event_loop)
+        stop(client)
+        starting.join(STOP_SECONDS)
+    finally:
+        survived = kill_if_running(pidfile)
 
     assert loop_seen_by_stop == [None]
     assert not starting.is_alive() and len(failures) == 1
+    assert not pidfile.exists() and not survived
 
 
 def test_two_stops_at_once_take_turns_and_both_return(serve):
