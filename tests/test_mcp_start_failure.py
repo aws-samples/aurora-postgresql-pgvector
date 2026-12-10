@@ -8,7 +8,6 @@ other order are garbage collected at once instead of at some later point.
 
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -323,22 +322,45 @@ def data_api_check(fix: str) -> str:
     return found[1]
 
 
+def arguments_for_aws(command: str) -> list[str]:
+    """Return what bash passes to ``aws`` for ``command``, with ``aws`` stubbed to print them."""
+    stub = "aws() { printf '%s\\n' \"$@\"; }\n"
+    environment = {
+        name: os.environ[name]
+        for name in ("PATH", "DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN", "AWS_REGION")
+        if name in os.environ
+    }
+    shell = subprocess.run(
+        ["bash", "-c", stub + command],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    return shell.stdout.splitlines()
+
+
+@pytest.mark.parametrize("aws_region", ["us-west-1", None], ids=["other AWS_REGION", "unset"])
 def test_the_data_api_check_uses_the_cluster_secret_database_and_region_the_server_gets(
-    monkeypatch,
+    monkeypatch, aws_region
 ):
     monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
     monkeypatch.setenv("MCP_READER_SECRET_ARN", READER_SECRET)
-    monkeypatch.setenv("AWS_REGION", "us-east-2")
+    if aws_region is None:
+        monkeypatch.delenv("AWS_REGION", raising=False)
+    else:
+        monkeypatch.setenv("AWS_REGION", aws_region)
     launched = []
     monkeypatch.setattr(analytics, "launch_client", launched.append)
     analytics.mcp_client()
     server = dict(zip(launched[0][::2], launched[0][1::2], strict=True))
 
-    fix = analytics.server_start_problem()["fix"]
-    check = shlex.split(os.path.expandvars(data_api_check(fix)))
+    check = arguments_for_aws(data_api_check(analytics.server_start_problem()["fix"]))
 
-    assert check[:3] == ["aws", "rds-data", "execute-statement"]
-    assert dict(zip(check[3::2], check[4::2], strict=True)) == {
+    assert server["--region"] == analytics.cluster_region(CLUSTER_ARN) == "us-east-2"
+    assert check[:2] == ["rds-data", "execute-statement"]
+    assert dict(zip(check[2::2], check[3::2], strict=True)) == {
         "--resource-arn": server["--db_cluster_arn"],
         "--secret-arn": server["--secret_arn"],
         "--database": server["--database"],

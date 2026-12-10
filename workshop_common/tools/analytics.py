@@ -284,7 +284,8 @@ def server_start_problem() -> dict[str, str]:
         "and why. It does not read the reader secret or use the Data API. If it reports nothing "
         "wrong, run a query the way the server does: `aws rds-data execute-statement "
         '--resource-arn "$DB_CLUSTER_ARN" --secret-arn "$MCP_READER_SECRET_ARN" '
-        f'--database {DATABASE} --sql "SELECT 1" --region "$AWS_REGION"`. The command prints a '
+        f'--database {DATABASE} --sql "SELECT 1" '
+        '--region "$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)"`. The command prints a '
         "record with the value 1 when the query works, and an error when it does not. Fix what "
         "either command reports, then start the agent again. If you use the app, stop it and "
         "start it again from a terminal where you ran `workshop-refresh-env`, because the "
