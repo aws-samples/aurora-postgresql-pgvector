@@ -63,6 +63,7 @@ SETUP_FIX = (
 )
 
 READER_ROLE = "mcp_reader"
+NOT_SEEDED = "the analytics views do not exist, so the orders are not seeded"
 SEED_FIX = (
     "Finish Lab 4, task 1: run `uv run python 04-mcp-data-agent/seed_orders.py`, then "
     "`uv run python 04-mcp-data-agent/setup_reader.py`."
@@ -493,7 +494,7 @@ def seeded_problem(conn: psycopg.Connection) -> dict[str, str] | None:
     """
     seeded, reader = conn.execute(SEEDED_SQL, (READER_ROLE,)).fetchone()
     if not seeded:
-        return _problem("the analytics views do not exist, so the orders are not seeded", SEED_FIX)
+        return _problem(NOT_SEEDED, SEED_FIX)
     if not reader:
         return _problem(f"the {READER_ROLE} role does not exist", SEED_FIX)
     return None

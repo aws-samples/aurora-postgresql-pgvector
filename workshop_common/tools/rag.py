@@ -26,6 +26,7 @@ SEARCH_SQL = """
 """
 
 
+NO_DOCUMENTS_TABLE = "the rag.documents table does not exist"
 DOCUMENTS_FIX = (
     "Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` from the "
     "repository root."
@@ -36,7 +37,7 @@ def documents_problem(conn: psycopg.Connection) -> dict[str, str] | None:
     """Return the ``{"error", "fix"}`` when ``rag.documents`` does not exist, else None."""
     if conn.execute("SELECT to_regclass('rag.documents') IS NOT NULL").fetchone()[0]:
         return None
-    return {"error": "the rag.documents table does not exist", "fix": DOCUMENTS_FIX}
+    return {"error": NO_DOCUMENTS_TABLE, "fix": DOCUMENTS_FIX}
 
 
 @tool

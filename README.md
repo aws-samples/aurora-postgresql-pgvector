@@ -186,8 +186,10 @@ The check prints one line for each thing the lab needs, and the Region line show
 - ✅ means that item is ready.
 - ❌ means the lab needs that item and it is missing. The line says what is wrong, then gives the
   fix: the lab and task that create it, or the command to run.
-- ⏳ marks an item that a task of this lab creates, and names that task. It does not fail the
-  check. Labs 2, 4 and 5 show these lines at their start.
+- ⏳ marks an item that a task of this lab creates and that does not exist yet, and names that
+  task. It does not fail the check. Labs 2, 4 and 5 show these lines at their start. If such an
+  item exists but something about it is wrong, such as a `VALKEY_PORT` that is not a port
+  number, the line is ❌ with the fix.
 - ⚠️ marks an item that is optional for this lab. Only Lab 6 has optional items: each specialist
   works when its own lab is done.
 

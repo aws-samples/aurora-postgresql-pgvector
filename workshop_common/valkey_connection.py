@@ -31,6 +31,7 @@ NETWORK_HINT = (
     "has no public endpoint and requires TLS), and check that the cache's security group allows "
     "TCP 6379 and 6380 from that host."
 )
+NO_HOST = "VALKEY_HOST is not set"
 HOST_FIX = (
     "Set it to the cache endpoint from Lab 5, task 1, for example: "
     "export VALKEY_HOST=<endpoint>."
@@ -58,7 +59,7 @@ def settings_problem() -> dict[str, str] | None:
     that is not a port number.
     """
     if not os.environ.get("VALKEY_HOST"):
-        return {"error": "VALKEY_HOST is not set", "fix": HOST_FIX}
+        return {"error": NO_HOST, "fix": HOST_FIX}
     text = os.environ.get("VALKEY_PORT", str(DEFAULT_PORT))
     if port_number(text) is None:
         return {"error": f"VALKEY_PORT is '{text}', which is not a port number", "fix": PORT_FIX}

@@ -71,7 +71,8 @@ check, which exits with 0:
 Ready for Lab 4. A ⏳ line names what you create during Lab 4, so start without it.
 ```
 
-After task 1, that line reads
+If you have run `seed_orders.py` but not yet `setup_reader.py`, that line is ❌, says
+`the mcp_reader role does not exist` and the check exits with 1. After task 1, that line reads
 `✅ Lab 4 orders and reader role: the orders are seeded and mcp_reader exists.` and the last
 line is `Ready for Lab 4.`
 

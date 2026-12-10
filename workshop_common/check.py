@@ -2,8 +2,9 @@
 
 Each prerequisite gets one line. A check mark means it is ready. A cross (required) or a warning
 sign (optional) comes with what is missing and the fix, which names a lab task or a command. An
-hourglass marks what one of the lab's own tasks creates, and names that task. The prerequisites
-are what earlier labs and their console steps create, plus the lab's own environment values.
+hourglass marks what one of the lab's own tasks creates while it does not exist yet, and names
+that task. Anything else wrong with such an item is a cross. The prerequisites are what earlier
+labs and their console steps create, plus the lab's own environment values.
 The lines come from the same ``{"error", "fix"}`` checks the agents' tools run, so the check and
 the tools say the same thing.
 
@@ -23,9 +24,10 @@ from workshop_common import lake
 from workshop_common.bedrock import NO_REGION_ERROR, NO_REGION_FIX, region
 from workshop_common.db import checked_connect
 from workshop_common.tools import analytics
-from workshop_common.tools.kb import kb_problem
+from workshop_common.tools.kb import NO_KB_ID, kb_problem
 from workshop_common.tools.products import products_problem
-from workshop_common.tools.rag import documents_problem
+from workshop_common.tools.rag import NO_DOCUMENTS_TABLE, documents_problem
+from workshop_common.valkey_connection import NO_HOST as NO_VALKEY_HOST
 from workshop_common.valkey_connection import settings_problem as valkey_problem
 
 PASS = "✅"
@@ -61,10 +63,15 @@ class Connection:
 
 @dataclass(frozen=True)
 class Prerequisite:
-    """One line of the check: a label, and a check that returns a problem or what it found."""
+    """One line of the check: a label, and a check that returns a problem or what it found.
+
+    ``absent_error`` is the error the check returns when the item does not exist yet. For an
+    item the lab's own task creates, only that error waits; any other problem is a real error.
+    """
 
     label: str
     check: Callable[[Connection], Outcome]
+    absent_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,9 +135,13 @@ PRODUCTS = Prerequisite(
     in_database(products_problem, "loaded, with embeddings and the full-text column"),
 )
 DOCUMENTS = Prerequisite(
-    "Lab 2 documents in rag.documents", in_database(documents_problem, "loaded")
+    "Lab 2 documents in rag.documents",
+    in_database(documents_problem, "loaded"),
+    absent_error=NO_DOCUMENTS_TABLE,
 )
-KNOWLEDGE_BASE = Prerequisite("Lab 2 Knowledge Base", in_environment(kb_problem, "KB_ID is set"))
+KNOWLEDGE_BASE = Prerequisite(
+    "Lab 2 Knowledge Base", in_environment(kb_problem, "KB_ID is set"), absent_error=NO_KB_ID
+)
 MCP_SETTINGS = Prerequisite(
     "Lab 4 MCP server settings",
     in_environment(
@@ -143,8 +154,13 @@ LAKE_BUCKET = Prerequisite(
 ORDERS = Prerequisite(
     "Lab 4 orders and reader role",
     in_database(analytics.seeded_problem, "the orders are seeded and mcp_reader exists"),
+    absent_error=analytics.NOT_SEEDED,
 )
-VALKEY = Prerequisite("Lab 5 Valkey cache", in_environment(valkey_problem, "VALKEY_HOST is set"))
+VALKEY = Prerequisite(
+    "Lab 5 Valkey cache",
+    in_environment(valkey_problem, "VALKEY_HOST is set"),
+    absent_error=NO_VALKEY_HOST,
+)
 
 # A lab's prerequisites are what earlier labs, console steps and the setup provide. What its own
 # tasks create shows as waiting, and does not fail the check. Lab 6 runs without its optional
@@ -181,11 +197,23 @@ NEEDS: dict[int, list[tuple[Prerequisite, Role]]] = {
 }
 
 
-def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
-    """Return the printed line for one prerequisite.
+def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role:
+    """Return the role the line shows: its own, or required for a real error on a lab's item.
 
-    A prerequisite the lab's own task creates reads "not created yet" and names the task, unless
-    the database line's problem kept it from being checked.
+    What the lab's own task creates waits only while it is absent, or while the database line
+    keeps it from being checked. Any other problem with it is a real error, so it blocks.
+    """
+    if not role.task or isinstance(outcome, (str, Unchecked)):
+        return role
+    absent = sentence(outcome["error"]) == sentence(prerequisite.absent_error)
+    return role if absent else REQUIRED
+
+
+def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
+    """Return the printed line for one prerequisite, shown with ``role`` (see ``shown_role``).
+
+    A waiting line reads "not created yet" and names the task, unless the database line's
+    problem kept it from being checked.
     """
     label = f"{prerequisite.label}{role.suffix}"
     if isinstance(outcome, str):
@@ -241,12 +269,13 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if conn is not None:
             conn.close()
-    for item, role, outcome in results:
+    shown = [(item, shown_role(item, role, outcome), outcome) for item, role, outcome in results]
+    for item, role, outcome in shown:
         printed = line(item, role, outcome)
         if lab in THIS_TERMINAL_LABS:
             printed = printed.replace(AGENT_TERMINAL, "this terminal")
         print(printed)
-    missing = [role for _, role, outcome in results if not isinstance(outcome, str)]
+    missing = [role for _, role, outcome in shown if not isinstance(outcome, str)]
     print(summary(lab, missing))
     return 1 if any(role.blocks for role in missing) else 0
 

@@ -17,6 +17,7 @@ from workshop_common.bedrock import client_config, region
 
 MIN_RESULTS = 1
 MAX_RESULTS = 10
+NO_KB_ID = "KB_ID is not set, so no Knowledge Base is selected"
 UNSET_KB_FIX = (
     "Create the Knowledge Base in Lab 2, task 3, then run `export KB_ID=<knowledge base id>` in "
     "the terminal that starts this agent."
@@ -27,7 +28,7 @@ def kb_problem() -> dict[str, str] | None:
     """Return the ``{"error", "fix"}`` when ``KB_ID`` is not set, else None."""
     if os.environ.get("KB_ID"):
         return None
-    return {"error": "KB_ID is not set, so no Knowledge Base is selected", "fix": UNSET_KB_FIX}
+    return {"error": NO_KB_ID, "fix": UNSET_KB_FIX}
 
 
 @functools.cache

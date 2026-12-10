@@ -265,6 +265,47 @@ def test_a_waiting_line_without_the_database_gives_the_database_fix(
     assert lines[-1] == f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
 
 
+def test_every_item_a_lab_creates_names_the_error_that_means_it_is_absent():
+    waiting = [item for needs in check.NEEDS.values() for item, role in needs if role.task]
+
+    assert waiting
+    assert all(item.absent_error for item in waiting)
+
+
+@pytest.mark.parametrize("port", ["abc", "6379o", "70000"])
+@pytest.mark.usefixtures("workshop_env", "no_outside_calls")
+def test_a_cache_with_a_port_that_is_not_a_port_is_a_cross_with_the_port_fix(
+    monkeypatch, capsys, port
+):
+    monkeypatch.setenv("VALKEY_PORT", port)
+
+    code, lines = run("5", capsys)
+
+    assert code == 1
+    assert lines[2] == (
+        f"{FAIL} Lab 5 Valkey cache: VALKEY_PORT is '{port}', which is not a port number. "
+        "Fix: Set it to the cache's port: export VALKEY_PORT=6379."
+    )
+    assert lines[-1] == f"Not ready for Lab 5. Fix each {FAIL} line, then run this check again."
+
+
+@pytest.mark.usefixtures("owned_reader_role", "workshop_env", "no_outside_calls")
+def test_orders_seeded_without_the_reader_role_is_a_cross_that_names_the_role(capsys):
+    with connect() as db:
+        db.execute("CREATE SCHEMA analytics")
+        db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
+
+    code, lines = run("4", capsys)
+
+    assert code == 1
+    assert lines[5] == (
+        f"{FAIL} Lab 4 orders and reader role: the mcp_reader role does not exist. Fix: Finish "
+        "Lab 4, task 1: run `uv run python 04-mcp-data-agent/seed_orders.py`, then "
+        "`uv run python 04-mcp-data-agent/setup_reader.py`."
+    )
+    assert lines[-1] == f"Not ready for Lab 4. Fix each {FAIL} line, then run this check again."
+
+
 def test_lab_6_says_what_a_waiting_and_an_optional_line_mean_together():
     roles = [check.OPTIONAL, check.created_in("Lab 6, task 1")]
 
