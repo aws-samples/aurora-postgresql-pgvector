@@ -104,7 +104,7 @@ def test_missing_table_returns_the_error_dict(rag_db, monkeypatch):
     result = search_documents("anything")
 
     assert "rag.documents" in result["error"]
-    assert "module 3, task 1" in result["fix"]
+    assert "Lab 2, task 1" in result["fix"]
     assert "ingest.py" in result["fix"]
 
 

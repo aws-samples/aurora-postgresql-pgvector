@@ -5,7 +5,7 @@ retrievers and decides which one to call:
 
 - `search_documents` searches PDF chunks that you load into Amazon Aurora PostgreSQL with
   pgvector.
-- `retrieve_from_knowledge_base` searches an Amazon Bedrock Knowledge Base (module 3, Knowledge
+- `retrieve_from_knowledge_base` searches an Amazon Bedrock Knowledge Base (Lab 2, Knowledge
   Base task).
 
 The agent answers only from the passages the tools return, cites the source of every claim,
@@ -77,7 +77,7 @@ Run every command from the repository root, in a terminal where you have run
 
 ## Add the Knowledge Base
 
-In the module 3 Knowledge Base task you create the Knowledge Base and upload
+In the Lab 2 Knowledge Base task you create the Knowledge Base and upload
 `02-agentic-rag/data/postgresql-16-US.pdf` to its bucket. Then set its ID in the terminal that
 starts the agent or the app:
 
@@ -128,7 +128,7 @@ search_documents(query: str, k: int = 5) -> dict
 Returns `{"results": [{"source", "chunk_no", "content", "distance"}]}` ordered by cosine
 distance, nearest first. `k` is clamped to 1 through 10. `error` and `fix` are returned when the
 query is blank, `PGHOST` is not set, the database is unreachable, or `rag.documents` does not
-exist (run `ingest.py`, module 3, task 1). Other database errors raise.
+exist (run `ingest.py`, Lab 2, task 1). Other database errors raise.
 
 ```python
 retrieve_from_knowledge_base(query: str, k: int = 5) -> dict

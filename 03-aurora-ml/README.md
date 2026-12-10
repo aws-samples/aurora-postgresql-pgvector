@@ -162,7 +162,7 @@ returns a JSON dict.
 | `summarize_reviews(movie_id)` | `movie.get_reviews_summary(movie_id)` | `movie_id`, `title`, `summary` |
 
 When a prerequisite is missing, a tool returns `{"error": ..., "fix": ...}` and the `fix` names
-module 4. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
+Lab 3. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
 schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no embeddings yet, and, for
 `summarize_reviews`, an id that no movie has. Other errors raise. That includes an error from
 Bedrock through the cluster, such as a missing model access or a cluster role without

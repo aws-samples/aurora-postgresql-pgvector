@@ -151,7 +151,7 @@ def test_missing_products_table_returns_the_error_dict(conn, monkeypatch):
         conn.execute(f"DROP DATABASE {EMPTY_DATABASE}")
 
     assert "products table" in result["error"]
-    assert "module 2" in result["fix"]
+    assert "Lab 1" in result["fix"]
 
 
 def test_missing_pghost_returns_the_error_dict_without_calling_bedrock(monkeypatch):

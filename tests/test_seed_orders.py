@@ -170,7 +170,7 @@ def test_the_analytics_views_omit_the_embedding_and_the_search_vector(seed, cata
     assert len(lines) == 4
 
 
-def test_without_the_products_table_it_prints_the_module_2_fix_and_exits_1(
+def test_without_the_products_table_it_prints_the_lab_1_fix_and_exits_1(
     seed, conn, monkeypatch, capsys
 ):
     conn.execute("DROP DATABASE IF EXISTS mcp_lab_empty WITH (FORCE)")
@@ -185,7 +185,7 @@ def test_without_the_products_table_it_prints_the_module_2_fix_and_exits_1(
     assert stop.value.code == 1
     captured = capsys.readouterr()
     output = captured.out + captured.err
-    assert "products" in output and "module 2" in output
+    assert "products" in output and "Lab 1" in output
 
 
 def test_the_report_says_the_data_is_synthetic_and_shows_both_counts(seed, capsys):

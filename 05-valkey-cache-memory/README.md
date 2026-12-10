@@ -185,7 +185,7 @@ that names the message number when a message in the sorted set has expired or be
 
 You need Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
 pgvector 0.8 or later, a Valkey 9 endpoint in cluster mode with the search module and TLS (the
-cache from module 6), and AWS credentials that can call `amazon.titan-embed-text-v2:0` and
+cache from Lab 5), and AWS credentials that can call `amazon.titan-embed-text-v2:0` and
 `global.anthropic.claude-haiku-5-5` in your Region.
 
 Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.

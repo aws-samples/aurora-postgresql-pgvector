@@ -18,7 +18,7 @@ from workshop_common.bedrock import REGION, client_config
 MIN_RESULTS = 1
 MAX_RESULTS = 10
 UNSET_KB_FIX = (
-    "Create the Knowledge Base in module 3 (the Knowledge Base task), then run "
+    "Create the Knowledge Base in Lab 2 (the Knowledge Base task), then run "
     "`export KB_ID=<knowledge base id>` in the terminal that starts this agent."
 )
 

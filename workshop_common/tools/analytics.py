@@ -55,9 +55,9 @@ CLUSTER_ARN = re.compile(
     r"^arn:aws[\w-]*:rds:(?P<region>[a-z0-9-]+):\d{12}:cluster:(?P<id>[\w-]+)$"
 )
 SETUP_FIX = (
-    "Finish module 5, task 1: it creates the read-only reader secret and puts DB_CLUSTER_ARN and "
-    "MCP_READER_SECRET_ARN in ~/.workshop/pg-env.sh. Then run `source ~/.workshop/pg-env.sh` "
-    "in the terminal that starts this agent."
+    "Finish Lab 4, task 1. The workshop stack creates the read-only reader secret; run "
+    "`workshop-refresh-env` if DB_CLUSTER_ARN or MCP_READER_SECRET_ARN is missing, then run "
+    "`source ~/.workshop/pg-env.sh` in the terminal that starts this agent."
 )
 
 

@@ -26,7 +26,7 @@ FUNCTIONS_SQL = (LAB_DIR / "data" / "functions.sql").read_text()
 SETUP_SQL = (LAB_DIR / "setup.sql").read_text()
 DUMP = LAB_DIR / "data" / "movies.sql.gz"
 SCRATCH_DATABASE = "auroraml_tools_test"
-MODULE_4 = "module 4"
+LAB_3 = "Lab 3"
 REPO_ROOT = LAB_DIR.parent
 NO_BACKOFF = "CALL movie.generate_movie_embeddings(%s, %s, 0)"
 
@@ -237,21 +237,21 @@ def _call_each() -> list[dict]:
     return [recommend_movies("space"), summarize_reviews(12), search_movies("space")]
 
 
-def test_each_tool_names_module_4_when_the_movie_schema_is_missing(scratch):
+def test_each_tool_names_lab_3_when_the_movie_schema_is_missing(scratch):
     for result in _call_each():
         assert set(result) == {"error", "fix"}
-        assert MODULE_4 in result["fix"]
+        assert LAB_3 in result["fix"]
         assert "movie" in result["error"]
 
 
-def test_each_tool_names_module_4_when_aws_bedrock_is_missing(scratch):
+def test_each_tool_names_lab_3_when_aws_bedrock_is_missing(scratch):
     with connect() as db:
         db.execute("CREATE EXTENSION IF NOT EXISTS vector")
         _load_dump(db)
         db.execute("ALTER TABLE movie.movies ADD COLUMN movie_embedding vector(1024)")
     for result in _call_each():
         assert set(result) == {"error", "fix"}
-        assert MODULE_4 in result["fix"]
+        assert LAB_3 in result["fix"]
         assert "aws_bedrock" in result["error"] or "aws_ml" in result["error"]
 
 
@@ -644,12 +644,12 @@ def test_search_uses_the_hnsw_index_when_one_exists(embedded):
     assert "movies_embedding_hnsw_idx" in plan
 
 
-def test_search_before_any_embedding_names_module_4(movies):
+def test_search_before_any_embedding_names_lab_3(movies):
     result = search_movies("space")
 
     assert set(result) == {"error", "fix"}
     assert "embedding" in result["error"]
-    assert MODULE_4 in result["fix"]
+    assert LAB_3 in result["fix"]
 
 
 def test_recommend_returns_the_top_six_by_the_sql_function(embedded):

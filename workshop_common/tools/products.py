@@ -206,7 +206,7 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
         if not conn.execute("SELECT to_regclass('products') IS NOT NULL").fetchone()[0]:
             return {
                 "error": "the products table does not exist",
-                "fix": "Run module 2 (pgvector fundamentals) to load and embed the catalog.",
+                "fix": "Run Lab 1 (pgvector fundamentals) to load and embed the catalog.",
             }
         rows = run_hybrid(conn, embedding, query, limit, category)
         hint = None if rows else _category_hint(conn, category)

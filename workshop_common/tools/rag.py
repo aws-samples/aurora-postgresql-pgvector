@@ -67,7 +67,7 @@ def search_documents(query: str, k: int = 5) -> dict:
             return {
                 "error": "the rag.documents table does not exist",
                 "fix": (
-                    "Load the documents in module 3, task 1: run "
+                    "Load the documents in Lab 2, task 1: run "
                     "`uv run python 02-agentic-rag/ingest.py` from the repository root."
                 ),
             }

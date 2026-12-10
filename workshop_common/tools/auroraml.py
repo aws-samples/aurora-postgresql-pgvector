@@ -64,7 +64,7 @@ MISSING_TEXT = {
     ),
 }
 SETUP_FIX = (
-    "Finish module 4: run `psql -f 03-aurora-ml/setup.sql` from the repository root, which "
+    "Finish Lab 3: run `psql -f 03-aurora-ml/setup.sql` from the repository root, which "
     "installs aws_ml and loads the movies, then `uv run python 03-aurora-ml/fill_embeddings.py` "
     "to embed them. The cluster needs the Bedrock IAM role the workshop template provides."
 )

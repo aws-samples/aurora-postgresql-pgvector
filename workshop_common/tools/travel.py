@@ -64,7 +64,7 @@ def search_travel_knowledge(query: str, k: int = 5) -> dict:
             return {
                 "error": "the travel_knowledge_base table does not exist",
                 "fix": (
-                    "Load the knowledge base in module 6: run "
+                    "Load the knowledge base in Lab 5: run "
                     "`uv run python 05-valkey-cache-memory/load_travel_knowledge_base.py` "
                     "from the repository root."
                 ),

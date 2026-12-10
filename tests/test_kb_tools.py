@@ -121,7 +121,7 @@ def test_missing_kb_id_returns_the_error_dict_without_calling_bedrock(monkeypatc
     result = retrieve_from_knowledge_base("anything")
 
     assert "KB_ID" in result["error"]
-    assert "module 3" in result["fix"]
+    assert "Lab 2" in result["fix"]
     assert "Knowledge Base" in result["fix"]
 
 

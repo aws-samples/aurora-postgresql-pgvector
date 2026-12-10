@@ -31,8 +31,9 @@ STATEMENT_TIMEOUT = "10s"
 SECRET_ARN = re.compile(r"^arn:aws[\w-]*:secretsmanager:(?P<region>[a-z0-9-]+):\d{12}:secret:.+$")
 SEED_FIX = "Run `uv run python 04-mcp-data-agent/seed_orders.py` first; it creates the views."
 SECRET_FIX = (
-    "Finish module 5, task 1, which creates the secret and sets MCP_READER_SECRET_ARN, then run "
-    "`source ~/.workshop/pg-env.sh`. Your role needs secretsmanager:GetSecretValue on the secret."
+    "Finish Lab 4, task 1. The workshop stack creates the secret; run `workshop-refresh-env` if "
+    "MCP_READER_SECRET_ARN is missing, then `source ~/.workshop/pg-env.sh`. Your role needs "
+    "secretsmanager:GetSecretValue on the secret."
 )
 NOT_A_SECRET_ARN = (
     "MCP_READER_SECRET_ARN does not look like a Secrets Manager secret ARN "

@@ -116,7 +116,7 @@ def test_a_client_is_built_from_the_environment(configured):
 
 
 @pytest.mark.parametrize("missing", ["DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN"])
-def test_a_missing_variable_returns_the_error_dict_naming_module_5_task_1(
+def test_a_missing_variable_returns_the_error_dict_naming_lab_4_task_1(
     configured, monkeypatch, missing
 ):
     monkeypatch.delenv(missing)
@@ -124,7 +124,7 @@ def test_a_missing_variable_returns_the_error_dict_naming_module_5_task_1(
     problem = analytics.mcp_client()
 
     assert missing in problem["error"]
-    assert "module 5" in problem["fix"] and "task 1" in problem["fix"]
+    assert "Lab 4" in problem["fix"] and "task 1" in problem["fix"]
 
 
 def test_a_malformed_cluster_arn_returns_the_error_dict(configured, monkeypatch):
@@ -210,7 +210,7 @@ def test_the_connection_details_need_the_cluster_arn(monkeypatch):
 
     problem = analytics.connection_details()
 
-    assert "DB_CLUSTER_ARN" in problem["error"] and "module 5" in problem["fix"]
+    assert "DB_CLUSTER_ARN" in problem["error"] and "Lab 4" in problem["fix"]
 
 
 @pytest.fixture

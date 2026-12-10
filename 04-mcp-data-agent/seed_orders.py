@@ -141,7 +141,7 @@ ANALYTICS_FIX = (
     "stack sets both: point PGHOST at the workshop cluster and run this script again."
 )
 MISSING_PRODUCTS_FIX = (
-    "The products table does not exist. Finish module 2 first: run the pgvector fundamentals "
+    "The products table does not exist. Finish Lab 1 first: run the pgvector fundamentals "
     "notebook (01-pgvector-fundamentals), which creates and fills products. Then run this "
     "script again."
 )

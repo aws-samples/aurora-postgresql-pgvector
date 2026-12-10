@@ -73,7 +73,7 @@ def valkey_client(*, tls: bool = True) -> ValkeyCluster:
     host = os.environ.get("VALKEY_HOST")
     if not host:
         raise ValkeySettingError(
-            "VALKEY_HOST is not set. Set it to the cache endpoint from module 6, "
+            "VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, "
             "step 'Create the cache', for example: export VALKEY_HOST=<endpoint>."
         )
     return ValkeyCluster(

@@ -153,10 +153,11 @@ Several layers each stop a write. Removing one still leaves the others.
 
 Run every command from the repository root, in a terminal where you have run
 `source ~/.workshop/pg-env.sh`. The file sets the database variables, `DB_CLUSTER_ARN` and
-`MCP_READER_SECRET_ARN`. Module 5, task 1 creates the secret and the file entries.
+`MCP_READER_SECRET_ARN`. The workshop stack creates the secret, and Lab 4, task 1 adds the file
+entries. Run `workshop-refresh-env` if either variable is missing.
 
 1. Seed the synthetic orders, upload the 2025 history and create the views. It needs the
-   `products` table from module 2 and `LAKE_BUCKET` (`pg-env.sh` sets it):
+   `products` table from Lab 1 and `LAKE_BUCKET` (`pg-env.sh` sets it):
 
    ```bash
    uv run python 04-mcp-data-agent/seed_orders.py
@@ -199,7 +200,7 @@ Run every command from the repository root, in a terminal where you have run
 
    Each tool call is an expander. Open it to see the full SQL statement the agent sent and the
    rows that came back. If `DB_CLUSTER_ARN` or `MCP_READER_SECRET_ARN` is missing, the page shows
-   which one and says to finish module 5, task 1.
+   which one and says to finish Lab 4, task 1.
 
 The agent calls the server with the cluster's identifier and writer endpoint. It gets them from
 the system prompt, which `build_agent` fills in from `DescribeDBClusters`, because the server
