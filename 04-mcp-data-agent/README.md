@@ -77,8 +77,8 @@ server's Python 3.14.11 packages include `pglast`, which the server uses to pars
 `pglast` 8.9 has a prebuilt wheel for Linux on Arm (the workshop's Code Editor runs on Graviton):
 `pglast-8.9-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl`.
 
-The first launch installs the server's packages. Do that ahead of time so the first question is
-not slow:
+The first launch installs the server's packages, and the agent ends a server that has not
+answered within 120 seconds. Install them ahead of time so a first launch does not time out:
 
 ```bash
 uv sync --locked --project 04-mcp-data-agent/mcp-server
