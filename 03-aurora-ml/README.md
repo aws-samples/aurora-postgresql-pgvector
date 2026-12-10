@@ -10,7 +10,7 @@ review summary are computed in the database and the Python process only runs que
 
 | Step | Where it runs | How |
 | --- | --- | --- |
-| Embed each movie (title, overview, keywords, genres, cast) | Inside Aurora | `movie.generate_movie_embeddings()` calls `aws_bedrock.invoke_model_get_embeddings` |
+| Embed each movie (title, overview, keywords, genres, cast) | Inside Aurora | `movie.generate_movie_embeddings()` calls `aws_bedrock.invoke_model_get_embeddings`; `fill_embeddings.py` runs it in several sessions |
 | Embed a search phrase and rank movies | Inside Aurora | `movie.get_top6_movies(text)` and the `search_movies` query use `movie_embedding <=> ...` |
 | Summarize a movie's reviews with Claude | Inside Aurora | `movie.get_reviews_summary(bigint)` calls `aws_bedrock.invoke_model` |
 | Choose tools, call them, write the answer | Python (Strands agent) | `agent.py` and `app.py` call Claude through Bedrock |
@@ -49,25 +49,84 @@ source ~/.workshop/pg-env.sh
 psql -f 03-aurora-ml/setup.sql
 ```
 
-`setup.sql` does this, in order:
+`setup.sql` creates the `vector` and `aws_ml` extensions, loads `data/movies.sql.gz` (the `movie`
+schema with 9,985 movies and their reviews) when `movie.movies` does not exist yet, adds the
+`movie_embedding vector(1024)` column, creates the functions in `data/functions.sql`, and creates
+the HNSW index `movies_embedding_hnsw_idx`. It does not embed the movies. You can run it again at
+any time: it does not reload the data or change a vector.
 
-1. Creates the `vector` and `aws_ml` extensions.
-2. Loads `data/movies.sql.gz` (the `movie` schema with 9,985 movies and their reviews), but only
-   when `movie.movies` does not exist yet.
-3. Adds the `movie_embedding vector(1024)` column.
-4. Creates the functions in `data/functions.sql`.
-5. Calls `movie.generate_movie_embeddings()`.
-6. Creates the HNSW index `movies_embedding_hnsw_idx`.
+## Embed the movies
 
-The embedding step makes one Bedrock call per movie, one after another: 9,985 calls on a fresh
-load. It commits after every batch of 100 movies and prints a notice with the count of movies left.
-It only embeds movies whose `movie_embedding` is still `NULL`, so after an interruption you run
-`psql -f 03-aurora-ml/setup.sql` again and it continues where it stopped. A second run on a
-finished database makes no Bedrock call. To watch progress from another terminal:
+Embedding makes one Amazon Bedrock call per movie, 9,985 on a fresh load. The workshop started
+this when it created your environment. Check how far it got:
 
 ```bash
-psql -c "SELECT count(*) AS movies, count(movie_embedding) AS embedded FROM movie.movies"
+psql -c "SELECT count(movie_embedding) AS embedded, count(*) AS movies FROM movie.movies"
 ```
+
+If `embedded` equals `movies`, go on to the next step. If it is lower, run the filler. It opens
+several database sessions at once and calls the same procedure in each:
+
+```bash
+uv run python 03-aurora-ml/fill_embeddings.py --workers 4
+```
+
+It prints `embedded N/9985` every few seconds and the elapsed time at the end. `--workers` takes
+1 to 8 and defaults to 4. It exits with a non-zero status and a message if a worker fails, and you
+can run it again: it embeds only the movies that still have no embedding, and on a finished table
+it makes no Bedrock call.
+
+How the procedure behaves, whichever way you call it:
+
+- Each session takes its next 25 movies with `FOR UPDATE SKIP LOCKED` and commits them, so sessions
+  never repeat a movie or wait for one another. A stopped run keeps every finished movie.
+- A failed Bedrock call, such as a `ThrottlingException`, is retried up to 4 times with a wait of
+  2, 4 and 8 seconds. If the last attempt fails, the procedure commits the movies it finished and
+  raises an error that names the movie.
+- The text embedded for a movie is its title, overview, keywords, genres and cast. The cast is cut
+  to 5,000 characters, which keeps the text under the model's input limit.
+
+From psql, one session at a time, the same work is:
+
+```bash
+psql -c "CALL movie.generate_movie_embeddings()"
+```
+
+### Embed one movie yourself
+
+Once every movie has an embedding, add a movie of your own. Write the title and the overview, and
+add a few keywords:
+
+```sql
+INSERT INTO movie.movies (id, title, overview, keywords, genre_id)
+SELECT max(id) + 1,
+       'Your title here',
+       'Your overview here, one or two sentences.',
+       ARRAY['a keyword', 'another keyword'],
+       ARRAY['Drama']
+FROM movie.movies;
+```
+
+Run the procedure. The new row is the only one with no embedding, so it makes one Bedrock call, and
+Aurora makes it:
+
+```sql
+CALL movie.generate_movie_embeddings();
+```
+
+Then find the five movies nearest to yours by cosine distance:
+
+```sql
+SELECT n.title, n.movie_embedding <=> t.movie_embedding AS distance
+FROM movie.movies t
+JOIN movie.movies n ON n.id <> t.id
+WHERE t.id = (SELECT max(id) FROM movie.movies)
+ORDER BY distance
+LIMIT 5;
+```
+
+A small distance means a close match. Change the overview, set `movie_embedding` back to `NULL` for
+your row, run the procedure again, and compare the neighbours.
 
 ## Try the SQL
 
@@ -120,12 +179,13 @@ psql -c "SELECT extname, extversion FROM pg_extension WHERE extname IN ('aws_ml'
 # 2. SQL reaches Bedrock through the cluster role (expect 1024)
 psql -c "SELECT array_length(aws_bedrock.invoke_model_get_embeddings(model_id := 'amazon.titan-embed-text-v2:0', content_type := 'application/json', json_key := 'embedding', model_input := '{\"inputText\": \"hello\", \"dimensions\": 1024, \"normalize\": true}'), 1)"
 
-# 3. Setup, timed (expect 9985 embedded)
-time psql -f 03-aurora-ml/setup.sql
-psql -c "SELECT count(*) AS movies, count(movie_embedding) AS embedded FROM movie.movies"
+# 3. The embedding fill (expect 9985 embedded); run the filler if the count is lower
+psql -c "SELECT count(movie_embedding) AS embedded, count(*) AS movies FROM movie.movies"
+uv run python 03-aurora-ml/fill_embeddings.py --workers 4
 
-# 4. A second run makes no Bedrock call and returns at once
-time psql -f 03-aurora-ml/setup.sql
+# 4. Setup and the filler on a finished database change nothing and make no Bedrock call
+psql -f 03-aurora-ml/setup.sql
+uv run python 03-aurora-ml/fill_embeddings.py
 
 # 5. The functions
 psql -c "SELECT id, title FROM movie.get_top6_movies('a heist movie with a twist')"
@@ -149,7 +209,8 @@ in a scratch PostgreSQL database. Its two functions have the documented signatur
 and reject a request that does not match what the lab sends. The tests load a 40-movie slice,
 run the real `functions.sql` and the tools against it, and check that the search orders by cosine
 distance, that `k` is clamped, that the summary uses the text blocks, and that a second embedding run
-changes no row. The stand-in is not part of the lab.
+changes no row, that two sessions embed every movie once, that a throttled call is retried, and that
+setup runs twice without reloading anything. The stand-in is not part of the lab.
 
 ## License
 

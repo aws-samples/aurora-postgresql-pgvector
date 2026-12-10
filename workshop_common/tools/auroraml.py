@@ -22,6 +22,7 @@ from workshop_common.pins import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 EMBEDDING_MODEL_ID = EMBEDDING_MODEL
 MIN_RESULTS = 1
 MAX_RESULTS = 20
+DEFAULT_RESULTS = 5
 OVERVIEW_CHARS = 300
 
 FACTS_SQL = """
@@ -64,8 +65,8 @@ MISSING_TEXT = {
 }
 SETUP_FIX = (
     "Finish module 4: run `psql -f 03-aurora-ml/setup.sql` from the repository root, which "
-    "installs aws_ml, loads the movies and embeds them. The cluster needs the Bedrock IAM role "
-    "the workshop template provides."
+    "installs aws_ml and loads the movies, then `uv run python 03-aurora-ml/fill_embeddings.py` "
+    "to embed them. The cluster needs the Bedrock IAM role the workshop template provides."
 )
 
 RECOMMEND_NEEDS = ("movies_table", "embedding_column", "embeddings_function", "top6_function")
@@ -168,7 +169,7 @@ def recommend_movies(query: str) -> dict:
 
 
 @tool
-def search_movies(query: str, k: int = 5) -> dict:
+def search_movies(query: str, k: int = DEFAULT_RESULTS) -> dict:
     """Search movies by meaning and return the nearest ones with their cosine distance.
 
     One SQL statement embeds the query inside Aurora (Aurora machine learning calls Amazon
@@ -178,7 +179,8 @@ def search_movies(query: str, k: int = 5) -> dict:
 
     Args:
         query: What to look for, in plain words.
-        k: How many movies to return, clamped to 1 through 20.
+        k: How many movies to return, clamped to 1 through 20. A value that is not a whole
+            number gives 5.
 
     Returns:
         A dict with ``results``, a list ordered nearest first whose items have ``id``,
@@ -188,7 +190,7 @@ def search_movies(query: str, k: int = 5) -> dict:
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
-    limit = max(MIN_RESULTS, min(MAX_RESULTS, int(k)))
+    limit = _clamped_limit(k)
     request = {"inputText": query, "dimensions": EMBEDDING_DIMENSIONS, "normalize": True}
     conn, problem = _checked_connection(SEARCH_NEEDS, needs_embeddings=True)
     if problem:
@@ -198,6 +200,16 @@ def search_movies(query: str, k: int = 5) -> dict:
             SEARCH_SQL, {"query_json": json.dumps(request), "limit": limit}
         ).fetchall()
     return {"results": [_search_row(row) for row in rows]}
+
+
+def _clamped_limit(k: object) -> int:
+    """Return ``k`` clamped to the allowed range, or the default when it is not a whole number."""
+    if isinstance(k, bool) or not isinstance(k, (int, str)):
+        return DEFAULT_RESULTS
+    try:
+        return max(MIN_RESULTS, min(MAX_RESULTS, int(k)))
+    except ValueError:
+        return DEFAULT_RESULTS
 
 
 def _search_row(row: dict[str, Any]) -> dict[str, Any]:
