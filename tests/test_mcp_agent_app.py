@@ -152,3 +152,25 @@ def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):
     assert "throttled after retries" in app.st.error.call_args.args[0]
     assert [turn["content"] for turn in transcript] == ["earlier", "ok"]
     assert len(agent.messages) == 1
+
+
+def test_the_cli_prints_no_result_for_a_tool_use_without_a_result(lab, monkeypatch, capsys):
+    answered = {"toolUse": {"toolUseId": "a", "name": "run_query", "input": {"sql": "SELECT 1"}}}
+    stopped = {"toolUse": {"toolUseId": "b", "name": "get_table_schema", "input": {}}}
+    result = {"toolResult": {"toolUseId": "a", "content": [{"text": '{"n": 1}'}]}}
+    agent = MagicMock(
+        return_value="done",
+        messages=[
+            {"role": "assistant", "content": [answered, stopped]},
+            {"role": "user", "content": [result]},
+        ],
+    )
+    monkeypatch.setattr(lab.agent, "start_agent", lambda: agent)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "a question"])
+
+    lab.agent.main()
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == 'tool: run_query("SELECT 1") -> 1 row'
+    assert lines[1] == 'tool: get_table_schema("") -> no result'
+    assert lines[-1] == "done"

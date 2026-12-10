@@ -191,3 +191,37 @@ def test_a_secret_for_another_user_is_refused(modules, catalog_db, capsys):
 
     assert stop.value.code == 1
     assert "mcp_reader" in capsys.readouterr().out
+
+
+def test_seeding_again_gives_the_reader_its_view_grants_back(modules, reader, capsys):
+    seed, _ = modules
+    capsys.readouterr()
+
+    seed.main()
+
+    printed = capsys.readouterr().out
+    assert "GRANT USAGE ON SCHEMA analytics TO mcp_reader" in printed
+    for view in VIEWS:
+        assert f"GRANT SELECT ON analytics.{view} TO mcp_reader" in printed
+    assert "first-test-password" not in printed
+    assert reader.execute("SELECT count(*) FROM analytics.orders").fetchone()[0] == 20000
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        reader.execute("SELECT * FROM shop.orders LIMIT 1")
+    with reader_connection("first-test-password"):
+        pass
+    with connect() as admin:
+        grants = admin.execute(
+            "SELECT table_schema, table_name, privilege_type FROM information_schema."
+            "role_table_grants WHERE grantee = 'mcp_reader' ORDER BY 1, 2, 3"
+        ).fetchall()
+    assert grants == [("analytics", view, "SELECT") for view in VIEWS]
+
+
+def test_seeding_without_the_reader_role_points_to_setup_reader(modules, catalog_db, capsys):
+    seed, _ = modules
+
+    seed.main()
+
+    printed = capsys.readouterr().out
+    assert "mcp_reader does not exist yet: setup_reader.py is the next step" in printed
+    assert "GRANT" not in printed

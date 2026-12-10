@@ -89,11 +89,11 @@ Run every command from the repository root, in a terminal where you have run
    ```
 
    Running it again drops and recreates `shop` and gives the same rows. If the reader role
-   exists, run `setup_reader.py` again afterwards to grant it the new views.
+   already exists, the script grants it `USAGE` on `analytics` and `SELECT` on the views again
+   and prints each grant; if not, it tells you that `setup_reader.py` is the next step.
 
-   After this lab the views depend on `products`, so lab 1's `DROP TABLE IF EXISTS products`
-   fails. To run lab 1 again, first run `psql -c "DROP SCHEMA analytics CASCADE" -c "DROP SCHEMA
-   shop CASCADE"`.
+   The views and a foreign key depend on lab 1's `products` table. Lab 1's load cell keeps the
+   table and replaces its rows, so you can run lab 1 again without touching lab 4.
 
 2. Create the reader role from the secret:
 
@@ -146,11 +146,12 @@ psql -c "SELECT has_table_privilege('mcp_reader', 'shop.orders', 'SELECT')"     
 psql -c "SELECT has_table_privilege('mcp_reader', 'analytics.orders', 'INSERT')" # f
 
 # --privilege_check enforce refuses a superuser. Start the server by hand with the
-# administrator's secret (ADMIN_SECRET_ARN); it logs "Refusing to start" and exits with 1:
+# administrator's secret (DB_SECRET_ARN, the ARN of the master secret that holds the
+# cluster's administrator login); it logs "Refusing to start" and exits with 1:
 CLUSTER_REGION=$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)
 uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server \
   --connection_method RDS_API --db_type APG --db_cluster_arn "$DB_CLUSTER_ARN" \
-  --secret_arn "$ADMIN_SECRET_ARN" --database postgres --region "$CLUSTER_REGION" \
+  --secret_arn "$DB_SECRET_ARN" --database postgres --region "$CLUSTER_REGION" \
   --privilege_check enforce
 echo "exit status: $?"
 ```

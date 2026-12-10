@@ -105,7 +105,8 @@ def main() -> None:
     }
     for message in agent.messages:
         for use in tool_uses(message):
-            outcome = describe_rows(parse_rows(results_by_id[use["toolUseId"]]))
+            found = results_by_id.get(use["toolUseId"])
+            outcome = describe_rows(parse_rows(found)) if found else "no result"
             shown = use["input"].get("sql") or use["input"].get("table_name", "")
             print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
     print()

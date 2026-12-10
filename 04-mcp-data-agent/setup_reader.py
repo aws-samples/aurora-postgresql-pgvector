@@ -82,6 +82,32 @@ def set_password_and_options(conn: psycopg.Connection, password: str) -> str:
     return "updated" if exists else "created"
 
 
+def grant_view_access(conn: psycopg.Connection, views: list[str]) -> list[str]:
+    """Grant ``USAGE`` on schema ``analytics`` and ``SELECT`` on each view; return the statements.
+
+    This is the whole of the role's data access. ``seed_orders.py`` calls it too, because
+    recreating the views drops their grants.
+    """
+    role = sql.Identifier(ROLE)
+    statements = [
+        (
+            sql.SQL("GRANT USAGE ON SCHEMA analytics TO {role}").format(role=role),
+            f"GRANT USAGE ON SCHEMA analytics TO {ROLE}",
+        )
+    ]
+    for view in views:
+        grant = sql.SQL("GRANT SELECT ON analytics.{view} TO {role}")
+        statements.append(
+            (
+                grant.format(view=sql.Identifier(view), role=role),
+                f"GRANT SELECT ON analytics.{view} TO {ROLE}",
+            )
+        )
+    for statement, _ in statements:
+        conn.execute(statement)
+    return [text for _, text in statements]
+
+
 def apply_grants(conn: psycopg.Connection, views: list[str]) -> list[str]:
     """Set the role's defaults and grants, and return each statement as text for printing."""
     role = sql.Identifier(ROLE)
@@ -101,22 +127,10 @@ def apply_grants(conn: psycopg.Connection, views: list[str]) -> list[str]:
             sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA analytics FROM {role}").format(role=role),
             f"REVOKE ALL ON ALL TABLES IN SCHEMA analytics FROM {ROLE}",
         ),
-        (
-            sql.SQL("GRANT USAGE ON SCHEMA analytics TO {role}").format(role=role),
-            f"GRANT USAGE ON SCHEMA analytics TO {ROLE}",
-        ),
     ]
-    for view in views:
-        grant = sql.SQL("GRANT SELECT ON analytics.{view} TO {role}")
-        statements.append(
-            (
-                grant.format(view=sql.Identifier(view), role=role),
-                f"GRANT SELECT ON analytics.{view} TO {ROLE}",
-            )
-        )
     for statement, _ in statements:
         conn.execute(statement)
-    return [text for _, text in statements]
+    return [text for _, text in statements] + grant_view_access(conn, views)
 
 
 def secrets_client_for(secret_arn: str):

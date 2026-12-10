@@ -6,7 +6,8 @@ Run from the repository root, in a terminal where you ran `source ~/.workshop/pg
 
 The orders are synthetic: a seeded random generator makes about 2,000 customers and 20,000
 orders for 2025-01-01 through 2026-11-30, priced from lab 1's ``products`` table. The same seed
-gives the same rows every time, and running the script again drops and recreates ``shop``.
+gives the same rows every time, and running the script again drops and recreates ``shop``
+and, when the ``mcp_reader`` role exists, grants it the views again.
 
 The ``analytics`` views are the only tables the read-only agent can see. They leave out the
 ``embedding`` and ``search_vector`` columns of ``products``.
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import psycopg
+from setup_reader import ROLE, grant_view_access, reader_views
 
 from workshop_common.db import connect, table_exists
 
@@ -167,6 +169,20 @@ def seed(conn: psycopg.Connection) -> dict[str, int]:
     return {"customers": len(customers), "orders": len(orders), "order_items": len(items)}
 
 
+def regrant_reader(conn: psycopg.Connection) -> list[str] | None:
+    """Give an existing ``mcp_reader`` its view grants back; return None when it does not exist.
+
+    Recreating ``shop`` drops the ``analytics`` views and with them the role's grants. Only
+    ``USAGE`` on ``analytics`` and ``SELECT`` on its views are granted; the password and the
+    role's other settings are left to ``setup_reader.py``.
+    """
+    exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,)).fetchone()
+    if not exists:
+        return None
+    with conn.transaction():
+        return grant_view_access(conn, reader_views(conn))
+
+
 def main() -> None:
     """Seed the database named by the PG* variables, or print the fix and exit 1."""
     try:
@@ -179,15 +195,17 @@ def main() -> None:
             print(MISSING_PRODUCTS_FIX)
             sys.exit(1)
         counts = seed(conn)
-        reader_exists = conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_reader')"
-        ).fetchone()[0]
+        grants = regrant_reader(conn)
     print("Seeded synthetic data (not real customers or orders), random seed", SEED)
     for name, count in counts.items():
         print(f"  shop.{name}: {count:,} rows")
     print("  analytics views: customers, orders, order_items, products, order_lines")
-    if reader_exists:
-        print("The role mcp_reader exists: run setup_reader.py again to grant it the new views.")
+    if grants is None:
+        print(f"The role {ROLE} does not exist yet: setup_reader.py is the next step.")
+    else:
+        print(f"The role {ROLE} exists; granting it the new views again (no password change):")
+        for statement in grants:
+            print(f"  {statement}")
 
 
 if __name__ == "__main__":
