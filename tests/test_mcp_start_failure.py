@@ -225,6 +225,44 @@ sys.argv = ["agent.py", "How many orders are there?"]
 runpy.run_path(%(agent)r, run_name="__main__")
 """
 
+CTRL_C_INSIDE_STOP = ["during its join", "while it closes the loop", "during Strands' own stop"]
+STOP_AND_PRESS_CTRL_C_INSIDE = """
+import os
+import signal
+import sys
+
+from workshop_common.tools import analytics
+
+PLACE, PIDFILE = sys.argv[1:3]
+PRESS_AT = {("during its join", 1), ("during Strands' own stop", 2)}
+analytics.server_command = lambda arguments: [sys.executable, "-c", %(server)r, PIDFILE]
+client = analytics.launch_client([])
+client.start()
+thread, loop = client._background_thread, client._background_thread_event_loop
+join, close = thread.join, loop.close
+joins = []
+
+
+def join_then_maybe_press_ctrl_c(timeout=None):
+    '''stop joins the thread first, then Strands' stop does.'''
+    joins.append(timeout)
+    if (PLACE, len(joins)) in PRESS_AT:
+        os.kill(os.getpid(), signal.SIGINT)
+    join(timeout)
+
+
+def close_then_maybe_press_ctrl_c():
+    close()
+    if PLACE == "while it closes the loop":
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+thread.join, loop.close = join_then_maybe_press_ctrl_c, close_then_maybe_press_ctrl_c
+with analytics.stopping_on_ctrl_c():
+    client.stop(None, None, None)
+print("stop returned and the Ctrl-C handler never ran")
+"""
+
 
 def test_the_message_names_the_server_the_log_line_and_the_three_usual_causes():
     problem = analytics.server_start_problem()
@@ -455,4 +493,34 @@ def test_ctrl_c_pressed_twice_stops_the_server_and_exits_130_with_one_line_and_n
     assert took < CTRL_C_SECONDS, output
     assert output.count(analytics.CTRL_C_LINE) == 1, output
     for noise in NOISE:
+        assert noise not in output, output
+
+
+@pytest.mark.parametrize("place", CTRL_C_INSIDE_STOP)
+def test_ctrl_c_while_the_main_thread_is_inside_stop_still_stops_the_server_and_exits_130(
+    tmp_path, monkeypatch, place
+):
+    pidfile, runner = tmp_path / "server.pid", tmp_path / "stop.py"
+    runner.write_text(STOP_AND_PRESS_CTRL_C_INSIDE % {"server": ANSWERING_SERVER})
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))
+    process = subprocess.Popen(
+        [sys.executable, str(runner), place, str(pidfile)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        cwd=ROOT,
+    )
+    try:
+        output, _ = process.communicate(timeout=CTRL_C_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        kill_if_running(pidfile)
+        pytest.fail(f"still running {CTRL_C_SECONDS} s after Ctrl-C:\n{process.communicate()[0]}")
+    finally:
+        survived = kill_if_running(pidfile)
+
+    assert process.returncode == 130, output
+    assert pidfile.exists() and not survived, output
+    assert output.count(analytics.CTRL_C_LINE) == 1, output
+    for noise in (*NOISE, "did not stop cleanly", "stop returned"):
         assert noise not in output, output

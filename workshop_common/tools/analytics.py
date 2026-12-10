@@ -143,7 +143,9 @@ class _PlainStopClient(MCPClient):
     The client opens the server's stdio itself, so ``stop`` can also end a start that is still
     waiting for the server's answer, as the start-up deadline would (see ``_AnswerDeadline``).
     ``stop`` runs once at a time: a Ctrl-C stops the client on the main thread while a failed
-    start stops it on Strands' worker thread, and only one of them may close the loop.
+    start stops it on Strands' worker thread, and only one of them may close the loop. The lock
+    is reentrant because a Ctrl-C can also land while the main thread is itself inside
+    ``stop``, and the handler then stops the client again on that thread.
     """
 
     def __init__(self, parameters: StdioServerParameters, seconds: float, **settings: Any) -> None:
@@ -160,7 +162,7 @@ class _PlainStopClient(MCPClient):
         self._parameters, self._seconds = parameters, seconds
         self._answers: _AnswerDeadline | None = None
         self._stop_requested = False
-        self._stopping = threading.Lock()
+        self._stopping = threading.RLock()
         super().__init__(self._open_stdio, startup_timeout=seconds, **settings)
         missing = [name for name in STRANDS_STOP_STATE if not hasattr(self, name)]
         if missing:
@@ -193,7 +195,9 @@ class _PlainStopClient(MCPClient):
         """End a pending start or close the session, end the thread, then reset for reuse.
 
         Strands skips the cleanup while the interpreter exits, and so does this method. A call
-        from another thread waits for one in progress, then finds the client stopped.
+        from another thread waits for one in progress, then finds the client stopped. A call
+        from the Ctrl-C handler on the thread that is already stopping finishes the stop itself,
+        so the loop is forgotten before it is closed and that call never uses a closed loop.
 
         Args:
             exc_type: The exception type, when a ``with`` block exits with an exception.
@@ -211,10 +215,9 @@ class _PlainStopClient(MCPClient):
                 if loop is not None:
                     loop.call_soon_threadsafe(self._end_start_or_session)
                 thread.join()
-                loop = self._background_thread_event_loop
+                loop, self._background_thread_event_loop = self._background_thread_event_loop, None
                 if loop is not None:
                     loop.close()
-                self._background_thread_event_loop = None
                 self._answers, self._stop_requested = None, False
             super().stop(exc_type, exc_val, exc_tb)
 
