@@ -59,17 +59,24 @@ that your credentials allow `bedrock:InvokeModel` on that model in your Region.
 search_products(query: str, max_results: int = 5, category: str | None = None) -> dict
 ```
 
-- It embeds the query, ranks the catalog by cosine distance and by full-text rank, and fuses the
-  two rankings with reciprocal rank fusion (k = 60). Exact words such as a model number and
-  descriptions by meaning both work.
+- It embeds the query, ranks the catalog by cosine distance and by full-text rank (50
+  candidates each), and fuses the two rankings with reciprocal rank fusion (k = 60). Exact
+  words such as a model number and descriptions by meaning both work. A word with a leading
+  `-` excludes the products that contain it.
 - `max_results` is clamped to 1 through 20.
-- With `category` set, it runs `SET LOCAL hnsw.iterative_scan = relaxed_order` in the same
-  transaction, so a narrow category still returns the number of rows you asked for.
-- It returns `{"query", "category", "count", "results"}`. If the query is blank or the
-  `products` table does not exist, it returns `{"error", "fix"}` and the fix names this module.
+- In the same transaction it runs `SET LOCAL hnsw.ef_search = 100`, because HNSW returns at most
+  `ef_search` rows (40 by default) and the vector list needs 50. With `category` set, it also
+  runs `SET LOCAL hnsw.iterative_scan = relaxed_order`, so a narrow category still returns the
+  number of rows you asked for.
+- It returns `{"query", "category", "count", "results"}`. If `category` matches no product,
+  `count` is 0 and a `hint` lists the valid categories. If the query is blank, the database
+  settings are missing or unreachable, or the `products` table does not exist, it returns
+  `{"error", "fix"}`, and the fix names this module or the settings script.
 
 The tests in `tests/test_products.py` run it against a real PostgreSQL with pgvector. Set
-`PGHOST` (and `PGSSLMODE=disable` for a local database without TLS) to run them.
+`PGHOST` (and `PGSSLMODE=disable` for a local database without TLS) to run them. The test
+role needs `CREATEDB`: one test creates and drops a scratch database to check the missing-table
+error.
 
 ## Dataset
 

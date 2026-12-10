@@ -3,16 +3,26 @@
 import json
 
 import numpy as np
+import psycopg
 import pytest
 
+from workshop_common.db import connect
 from workshop_common.tools import products
-from workshop_common.tools.products import search_products
+from workshop_common.tools.products import (
+    CANDIDATES,
+    RRF_K,
+    TEXT_LEG_SQL,
+    query_terms,
+    run_hybrid,
+    search_products,
+)
 
 DIMENSIONS = 1024
 SCHEMA = "products_test"
 NEAR_ROWS = 300
 FAR_ROWS = 8
 KEYWORD = "zorblax"
+EMPTY_DATABASE = "products_empty_test"
 
 
 def _unit(vector: np.ndarray) -> np.ndarray:
@@ -129,19 +139,61 @@ def test_max_results_is_clamped_between_1_and_20(catalog, requested, expected):
 
 
 def test_missing_products_table_returns_the_error_dict(conn, monkeypatch):
-    conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
-    conn.execute(f"CREATE SCHEMA {SCHEMA}")
-    if conn.execute("SELECT to_regclass('public.products')").fetchone()[0]:
-        pytest.skip("public.products exists and would be found; drop it to run this test")
-    monkeypatch.setenv("PGOPTIONS", f"-c search_path={SCHEMA},public")
-    monkeypatch.setattr(products, "embed", lambda text: _query_vector().tolist())
+    conn.execute(f"DROP DATABASE IF EXISTS {EMPTY_DATABASE}")
+    conn.execute(f"CREATE DATABASE {EMPTY_DATABASE}")
     try:
+        with psycopg.connect(dbname=EMPTY_DATABASE, autocommit=True) as empty:
+            empty.execute("CREATE EXTENSION vector")
+        monkeypatch.setenv("PGDATABASE", EMPTY_DATABASE)
+        monkeypatch.setattr(products, "embed", lambda text: _query_vector().tolist())
         result = search_products("anything")
     finally:
-        conn.execute(f"DROP SCHEMA {SCHEMA} CASCADE")
+        conn.execute(f"DROP DATABASE {EMPTY_DATABASE}")
 
     assert "products table" in result["error"]
     assert "module 2" in result["fix"]
+
+
+def test_missing_pghost_returns_the_error_dict_without_calling_bedrock(monkeypatch):
+    monkeypatch.delenv("PGHOST", raising=False)
+
+    def fail(text):
+        raise AssertionError("embed must not run when the database settings are missing")
+
+    monkeypatch.setattr(products, "embed", fail)
+    result = search_products("anything")
+
+    assert "PGHOST" in result["error"]
+    assert "pg-env.sh" in result["fix"]
+
+
+def test_unreachable_database_returns_the_error_dict(monkeypatch):
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", "1")
+    monkeypatch.setattr(products, "embed", lambda text: _query_vector().tolist())
+    result = search_products("anything")
+
+    assert "database" in result["error"]
+    assert "PGHOST" in result["fix"]
+
+
+def test_connection_opens_after_the_embedding_call(catalog, monkeypatch):
+    events = []
+    real_connect = products.connect
+
+    def embed_spy(text):
+        events.append("embed")
+        return _query_vector().tolist()
+
+    def connect_spy():
+        events.append("connect")
+        return real_connect()
+
+    monkeypatch.setattr(products, "embed", embed_spy)
+    monkeypatch.setattr(products, "connect", connect_spy)
+    search_products(KEYWORD)
+
+    assert events == ["embed", "connect"]
 
 
 def test_blank_query_returns_the_error_dict(catalog):
@@ -149,3 +201,77 @@ def test_blank_query_returns_the_error_dict(catalog):
 
     assert "query" in result["error"]
     assert result["fix"]
+
+
+def test_vector_leg_contributes_every_candidate_from_the_hnsw_index(catalog):
+    rows = run_hybrid(catalog, _query_vector(), "nomatchtoken", limit=100)
+
+    assert len(rows) == CANDIDATES
+
+
+def test_vector_leg_contributes_every_candidate_on_a_fresh_connection(catalog):
+    with connect() as fresh:
+        rows = run_hybrid(fresh, _query_vector(), "nomatchtoken", limit=100)
+
+    assert len(rows) == CANDIDATES
+
+
+def test_vector_leg_contributes_every_candidate_inside_a_category(catalog):
+    rows = run_hybrid(catalog, _query_vector(), "nomatchtoken", limit=100, category="Toys & Games")
+
+    assert len(rows) == CANDIDATES
+
+
+def test_default_ef_search_would_cap_the_vector_leg_below_the_candidate_count(catalog):
+    plain = catalog.execute(
+        "SELECT id FROM products ORDER BY embedding <=> %s LIMIT %s",
+        (_query_vector(), CANDIDATES),
+    ).fetchall()
+
+    assert len(plain) < CANDIDATES
+
+
+def test_negated_word_does_not_turn_into_a_match(catalog):
+    catalog.execute(
+        "INSERT INTO products (id, product_name, category, description, embedding) VALUES "
+        "('wood', 'Wooden toy', 'Toys & Games', 'a wooden toy', %(v)s), "
+        "('bin', 'Storage bin', 'Toys & Games', 'plastic bin', %(v)s)",
+        {"v": _query_vector()},
+    )
+    positive, negative = query_terms("toy -plastic")
+    rows = catalog.execute(
+        TEXT_LEG_SQL.format(filter=""),
+        {"positive": positive, "negative": negative, "candidates": CANDIDATES},
+    ).fetchall()
+
+    assert [row[0] for row in rows] == ["wood"]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("toy -plastic", ("toy", "plastic")),
+        ('red -"toy car" truck', ("red truck", '"toy car"')),
+        ("t-shirt", ("t-shirt", "")),
+        ("-plastic", ("", "plastic")),
+    ],
+)
+def test_query_terms_separates_negated_words(query, expected):
+    assert query_terms(query) == expected
+
+
+def test_rrf_score_is_the_sum_of_the_reciprocal_ranks_from_both_lists(catalog):
+    result = search_products(KEYWORD, max_results=2)
+
+    by_id = {row["id"]: row["score"] for row in result["results"]}
+    assert by_id["keyword"] == round(1 / (RRF_K + 1) + 1 / (RRF_K + 2), 6)
+    assert by_id["semantic"] == round(1 / (RRF_K + 1), 6)
+
+
+def test_unknown_category_returns_no_rows_and_lists_the_valid_categories(catalog):
+    result = search_products(KEYWORD, category="Toys and Games")
+
+    assert result["count"] == 0
+    assert result["results"] == []
+    assert "Toys & Games" in result["hint"]
+    assert "Pet Supplies" in result["hint"]

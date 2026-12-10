@@ -5,9 +5,12 @@ full-text rank, then fuses the two rankings with reciprocal rank fusion (RRF, k 
 that scores well in either list reaches the top, and a row in both lists beats a row in one.
 """
 
+import os
+import re
 from typing import Any
 
 import numpy as np
+import psycopg
 from strands import tool
 
 from workshop_common.bedrock import embed
@@ -16,13 +19,13 @@ from workshop_common.db import connect
 MIN_RESULTS = 1
 MAX_RESULTS = 20
 CANDIDATES = 50
+HNSW_EF_SEARCH = 2 * CANDIDATES
 RRF_K = 60
 DESCRIPTION_CHARS = 300
 
 CATEGORY_FILTER = "AND category = %(category)s"
 
-HYBRID_SQL = """
-WITH vector_leg AS (
+VECTOR_LEG_SQL = """
     SELECT id, row_number() OVER (ORDER BY distance) AS rank
     FROM (
         SELECT id, embedding <=> %(embedding)s AS distance
@@ -31,19 +34,27 @@ WITH vector_leg AS (
         ORDER BY embedding <=> %(embedding)s
         LIMIT %(candidates)s
     ) AS nearest
-),
-text_leg AS (
+"""
+
+TEXT_LEG_SQL = """
     SELECT id, row_number() OVER (ORDER BY rank_score DESC, id) AS rank
     FROM (
-        SELECT id, ts_rank_cd(search_vector, tsq.query) AS rank_score
+        SELECT id, ts_rank_cd(search_vector, tsq.include) AS rank_score
         FROM products,
-             (SELECT replace(websearch_to_tsquery('english', %(text)s)::text, ' & ', ' | ')
-                     ::tsquery AS query) AS tsq
-        WHERE search_vector @@ tsq.query {filter}
-        ORDER BY rank_score DESC
+             (SELECT replace(websearch_to_tsquery('english', %(positive)s)::text, ' & ', ' | ')
+                         ::tsquery AS include,
+                     replace(websearch_to_tsquery('english', %(negative)s)::text, ' & ', ' | ')
+                         ::tsquery AS exclude) AS tsq
+        WHERE search_vector @@ tsq.include
+          AND NOT (numnode(tsq.exclude) > 0 AND search_vector @@ tsq.exclude) {filter}
+        ORDER BY rank_score DESC, id
         LIMIT %(candidates)s
     ) AS matching
-),
+"""
+
+HYBRID_SQL = (
+    "WITH vector_leg AS (" + VECTOR_LEG_SQL + "),\n"
+    "text_leg AS (" + TEXT_LEG_SQL + """),
 fused AS (
     SELECT coalesce(v.id, t.id) AS id,
            coalesce(1.0 / (%(k)s + v.rank), 0) + coalesce(1.0 / (%(k)s + t.rank), 0) AS score
@@ -56,6 +67,80 @@ JOIN products p ON p.id = f.id
 ORDER BY f.score DESC, p.id
 LIMIT %(limit)s
 """
+)
+
+NEGATED_TERM = re.compile(r'(?<!\S)-("[^"]*"|\S+)')
+
+
+def query_terms(query: str) -> tuple[str, str]:
+    """Split a search phrase into its positive text and its negated text.
+
+    ``websearch`` syntax marks a negated word or phrase with a leading ``-``. The text leg
+    matches any positive word and excludes every row that contains a negated one, so the
+    negated words must be parsed on their own and never joined into the OR query.
+
+    Args:
+        query: The phrase as the shopper typed it.
+
+    Returns:
+        ``(positive, negative)``, each a ``websearch`` phrase that can be empty.
+    """
+    negative = " ".join(match.group(1) for match in NEGATED_TERM.finditer(query))
+    positive = NEGATED_TERM.sub(" ", query)
+    return " ".join(positive.split()), negative
+
+
+def apply_search_settings(conn: psycopg.Connection, category: str | None) -> None:
+    """Set the HNSW options for the current transaction (call inside ``conn.transaction()``).
+
+    ``hnsw.ef_search`` is raised to ``HNSW_EF_SEARCH`` so that the index can return all
+    ``CANDIDATES`` rows; at the default of 40 it returns at most 40. A category filter also
+    turns on iterative scans so that a narrow category is not starved of candidates.
+
+    Args:
+        conn: Connection with an open transaction.
+        category: Optional category filter of the query that follows.
+    """
+    conn.execute(f"SET LOCAL hnsw.ef_search = {int(HNSW_EF_SEARCH)}")
+    if category is not None:
+        conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+
+
+def run_hybrid(
+    conn: psycopg.Connection,
+    embedding: Any,
+    text: str,
+    limit: int,
+    category: str | None = None,
+) -> list[tuple]:
+    """Run the hybrid query in its own transaction and return the fused rows.
+
+    Each row is ``(id, product_name, category, price, description, image_url, score)``.
+
+    Args:
+        conn: Open connection with the pgvector adapter registered.
+        embedding: Query embedding.
+        text: Query text for the full-text leg, in ``websearch`` syntax.
+        limit: Number of fused rows to return.
+        category: Optional top-level category that every row must belong to.
+
+    Returns:
+        The fused rows, best score first, at most ``limit`` of them.
+    """
+    positive, negative = query_terms(text)
+    params = {
+        "embedding": np.asarray(embedding, dtype=np.float32),
+        "positive": positive,
+        "negative": negative,
+        "category": category,
+        "candidates": CANDIDATES,
+        "k": RRF_K,
+        "limit": limit,
+    }
+    sql = HYBRID_SQL.format(filter=CATEGORY_FILTER if category is not None else "")
+    with conn.transaction():
+        apply_search_settings(conn, category)
+        return conn.execute(sql, params).fetchall()
 
 
 def _row_to_dict(row: tuple) -> dict[str, Any]:
@@ -69,6 +154,16 @@ def _row_to_dict(row: tuple) -> dict[str, Any]:
         "image_url": image_url,
         "score": round(float(score), 6),
     }
+
+
+def _category_hint(conn: psycopg.Connection, category: str | None) -> str | None:
+    """Return a hint listing the valid categories when ``category`` matches no product."""
+    if category is None:
+        return None
+    names = [row[0] for row in conn.execute("SELECT DISTINCT category FROM products ORDER BY 1")]
+    if category in names:
+        return None
+    return f"No product has the category {category!r}. Valid categories: {', '.join(names)}."
 
 
 @tool
@@ -87,35 +182,40 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
     Returns:
         A dict with ``query``, ``category``, ``count`` and ``results`` (each result has
         ``id``, ``product_name``, ``category``, ``price``, ``description``, ``image_url`` and
-        ``score``), or ``error`` and ``fix`` when the query is blank or the ``products`` table
-        does not exist yet.
+        ``score``), plus a ``hint`` listing the valid categories when ``category`` matches no
+        product, or ``error`` and ``fix`` when the query is blank, the database settings are
+        missing or unreachable, or the ``products`` table does not exist yet.
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
+    if not os.environ.get("PGHOST"):
+        return {
+            "error": "PGHOST is not set, so the database settings are missing",
+            "fix": "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent.",
+        }
     limit = max(MIN_RESULTS, min(MAX_RESULTS, int(max_results)))
-    with connect() as conn:
+    embedding = embed(query)
+    try:
+        conn = connect()
+    except psycopg.OperationalError as error:
+        return {
+            "error": f"could not connect to the database: {error}",
+            "fix": "Check PGHOST, PGPORT, PGUSER, PGPASSWORD and that the database is running.",
+        }
+    with conn:
         if not conn.execute("SELECT to_regclass('products') IS NOT NULL").fetchone()[0]:
             return {
                 "error": "the products table does not exist",
                 "fix": "Run module 2 (pgvector fundamentals) to load and embed the catalog.",
             }
-        params = {
-            "embedding": np.asarray(embed(query), dtype=np.float32),
-            "text": query,
-            "category": category,
-            "candidates": CANDIDATES,
-            "k": RRF_K,
-            "limit": limit,
-        }
-        with conn.transaction():
-            if category is not None:
-                conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
-            rows = conn.execute(
-                HYBRID_SQL.format(filter=CATEGORY_FILTER if category is not None else ""), params
-            ).fetchall()
-    return {
+        rows = run_hybrid(conn, embedding, query, limit, category)
+        hint = None if rows else _category_hint(conn, category)
+    response = {
         "query": query,
         "category": category,
         "count": len(rows),
         "results": [_row_to_dict(row) for row in rows],
     }
+    if hint:
+        response["hint"] = hint
+    return response
