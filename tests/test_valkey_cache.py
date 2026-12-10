@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 from valkey import Valkey
 from valkey.cluster import ValkeyCluster
-from conftest import wipe_valkey
 from valkey.exceptions import ResponseError
 
 LAB = "05-valkey-cache-memory"
@@ -233,7 +232,17 @@ def test_the_question_is_embedded_once_for_a_lookup_followed_by_a_store(cache_mo
     assert calls == [QUESTION]
 
 
+INDEX_MISSING_TEXTS = [
+    "Index with name 'semantic_cache' not found in database 0",
+    "Index schema not found: semantic_cache",
+    "unknown index name",
+    "no such index",
+]
+
+
 class DropIndexRefuses(fakeredis.FakeValkey):
+    """A fake Valkey whose ``FT.DROPINDEX`` always fails with the given message."""
+
     def __init__(self, message):
         super().__init__()
         self.message = message
@@ -244,11 +253,19 @@ class DropIndexRefuses(fakeredis.FakeValkey):
         return super().execute_command(*args, **options)
 
 
-def test_wiping_ignores_a_missing_index():
-    wipe_valkey(DropIndexRefuses("Index schema not found: semantic_cache"))
+@pytest.mark.parametrize("text", INDEX_MISSING_TEXTS)
+def test_wiping_ignores_every_wording_of_a_missing_index(wipe_valkey, text):
+    wipe_valkey(DropIndexRefuses(text))
 
 
-def test_wiping_does_not_hide_a_server_without_search():
+def test_the_lab_recognises_the_valkey_search_1_2_1_missing_index_text(cache_module):
+    """``src/index_schema.h:56-60`` at valkey-search 1.2.1 words every missing index this way."""
+    text = "Index with name 'semantic_cache' not found in database 0".lower()
+
+    assert any(part in text for part in cache_module.MISSING_INDEX_MESSAGES)
+
+
+def test_wiping_does_not_hide_a_server_without_search(wipe_valkey):
     server = DropIndexRefuses("ERR unknown command 'FT.DROPINDEX', with args beginning with: ")
 
     with pytest.raises(ResponseError, match="unknown command"):

@@ -13,7 +13,6 @@ from workshop_common.db import connect
 
 NEEDS_POSTGRES = "needs PostgreSQL: set PGHOST"
 NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
-INDEX_NOT_FOUND = "not found"
 CROSSSLOT = "CROSSSLOT Keys in request don't hash to the same slot"
 
 
@@ -74,7 +73,29 @@ def load_lab_module():
 
 
 @pytest.fixture
-def valkey_server(load_lab_module, monkeypatch):
+def wipe_valkey(load_lab_module):
+    """Return a function that drops lab 5's search index and deletes its cache and session keys.
+
+    A missing index is ignored using the lab's own ``MISSING_INDEX_MESSAGES``; any other error,
+    such as an unknown ``FT.DROPINDEX`` command, is raised.
+    """
+    missing = load_lab_module("05-valkey-cache-memory", "cache").MISSING_INDEX_MESSAGES
+
+    def wipe(client):
+        try:
+            client.execute_command("FT.DROPINDEX", "semantic_cache")
+        except ResponseError as error:
+            if not any(text in str(error).lower() for text in missing):
+                raise
+        for pattern in ("cache:*", "session:*"):
+            for key in client.scan_iter(match=pattern):
+                client.delete(key)
+
+    return wipe
+
+
+@pytest.fixture
+def valkey_server(load_lab_module, wipe_valkey, monkeypatch):
     """Yield lab 5's cluster client for the Valkey in ``VALKEY_HOST`` with nothing stored.
 
     The server must run in cluster mode with the search module (CI starts one). TLS is off
@@ -93,18 +114,6 @@ def valkey_server(load_lab_module, monkeypatch):
     yield client
     wipe_valkey(client)
     client.close()
-
-
-def wipe_valkey(client):
-    """Drop lab 5's search index and delete its cache and session keys."""
-    try:
-        client.execute_command("FT.DROPINDEX", "semantic_cache")
-    except ResponseError as error:
-        if INDEX_NOT_FOUND not in str(error).lower():
-            raise
-    for pattern in ("cache:*", "session:*"):
-        for key in client.scan_iter(match=pattern):
-            client.delete(key)
 
 
 CATALOG_DATABASE = "mcp_lab_test"
