@@ -186,6 +186,7 @@ def test_without_the_products_table_it_prints_the_lab_1_fix_and_exits_1(
     captured = capsys.readouterr()
     output = captured.out + captured.err
     assert "products" in output and "Lab 1" in output
+    assert "uv run python 01-pgvector-fundamentals/load_products.py" in output
 
 
 def test_the_report_says_the_data_is_synthetic_and_shows_both_counts(seed, capsys):

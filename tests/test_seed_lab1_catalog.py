@@ -1,18 +1,17 @@
 """Lab 4's story on lab 1's real catalog, with no database.
 
-Lab 1's own notebook cell parses ``amazon.csv``, so these tests see the products that
-``seed_orders.py`` reads from the ``products`` table. For ``SEED`` they pin the exact revenue and
-row counts (CI on Linux proves the rows match macOS), check every figure the README states and
-the best sellers, and check that the story is typical: for at least ``SEEDS_REQUIRED`` of the
-``SEEDS_CHECKED`` seeds from ``SEED``, each named category lands within ``SEEDS_TOLERANCE`` of
-its target.
+``read_catalog``, which the Lab 1 notebook and ``load_products.py`` call, parses ``amazon.csv``, so
+these tests see the products that ``seed_orders.py`` reads from the ``products`` table. For ``SEED``
+they pin the exact revenue and row counts (CI on Linux proves the rows match macOS), check every
+figure the README states and the best sellers, and check that the story is typical: for at least
+``SEEDS_REQUIRED`` of the ``SEEDS_CHECKED`` seeds from ``SEED``, each named category lands within
+``SEEDS_TOLERANCE`` of its target.
 
 Growth compares January to November 2026 with January to November 2025, and revenue is
 ``quantity * unit_price`` over delivered and shipped orders.
 """
 
 import collections
-import json
 import re
 import statistics
 from datetime import date, timedelta
@@ -22,11 +21,10 @@ from pathlib import Path
 import pytest
 
 from workshop_common import lake
+from workshop_common.catalog import read_catalog
 
 ROOT = Path(__file__).resolve().parent.parent
-NOTEBOOK = ROOT / "01-pgvector-fundamentals" / "pgvector-fundamentals.ipynb"
 README = ROOT / "04-mcp-data-agent" / "README.md"
-CSV_READ = 'pd.read_csv(ROOT / "01-pgvector-fundamentals" / "data" / "amazon.csv")'
 CENT = Decimal("0.01")
 BIG_CATEGORY = 100
 SEEDS_CHECKED = 20
@@ -57,17 +55,6 @@ README_NAMES = {
 }
 
 
-def lab1_catalog():
-    """Run lab 1's parse cell from the notebook and return its ``catalog`` DataFrame."""
-    cells = json.loads(NOTEBOOK.read_text())["cells"]
-    sources = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
-    found = [source for source in sources if CSV_READ in source]
-    assert len(found) == 1, f"expected one cell that reads amazon.csv, found {len(found)}"
-    namespace = {"ROOT": ROOT}
-    exec(compile(found[0], "lab1-parse-cell", "exec"), namespace)
-    return namespace["catalog"]
-
-
 def priced_products(catalog) -> list[tuple[str, Decimal, str]]:
     """Return what ``SELECT id, price, category FROM products WHERE price IS NOT NULL`` gives.
 
@@ -79,7 +66,7 @@ def priced_products(catalog) -> list[tuple[str, Decimal, str]]:
 
 @pytest.fixture(scope="module")
 def catalog():
-    return lab1_catalog()
+    return read_catalog()
 
 
 @pytest.fixture(scope="module")

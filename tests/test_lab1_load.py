@@ -1,6 +1,10 @@
-"""The lab 1 load cell must stay re-runnable after lab 4 seeds views and a foreign key on it."""
+"""Lab 1's load: the notebook's cells and ``load_products.py`` build the same ``products`` table.
+
+The load must stay re-runnable after Lab 4 seeds views and a foreign key on ``products``.
+"""
 
 import json
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -9,9 +13,12 @@ import pandas as pd
 import psycopg
 import pytest
 
+from workshop_common import catalog as shared
 from workshop_common.db import connect
+from workshop_common.tools.products import run_hybrid
 
 LAB = "04-mcp-data-agent"
+LAB1 = "01-pgvector-fundamentals"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 NOTEBOOK = (
     Path(__file__).resolve().parent.parent
@@ -19,6 +26,13 @@ NOTEBOOK = (
     / "pgvector-fundamentals.ipynb"
 )
 MARKER = "# load-products:"
+# One marker per notebook cell the load runs: parse, embed, load, full-text column.
+NOTEBOOK_LOAD = ("= read_catalog()", "embeddings = embed_all(", MARKER, "add_search_column(conn)")
+SUMMARY = re.compile(
+    r"^Loaded (?P<rows>[\d,]+) rows into products in \d+ s: (?P<new>[\d,]+) new, "
+    r"(?P<updated>[\d,]+) updated\. products now holds (?P<total>[\d,]+) rows\.$",
+    re.MULTILINE,
+)
 LATER_SECTIONS_DDL = (
     "CREATE INDEX products_embedding_hnsw ON products USING hnsw (embedding vector_cosine_ops)",
     "CREATE INDEX products_embedding_halfvec ON products "
@@ -156,3 +170,141 @@ def test_a_failed_load_leaves_the_existing_rows(catalog_db, capsys):
         assert db.execute("SELECT count(*) FROM products").fetchone()[0] == 24
         name = db.execute("SELECT product_name FROM products WHERE id = 'P000'").fetchone()[0]
     assert name == "Product 0"
+
+
+def cells_with(markers: tuple[str, ...]) -> list[str]:
+    cells = ["".join(c["source"]) for c in json.loads(NOTEBOOK.read_text())["cells"]]
+    found = []
+    for marker in markers:
+        matching = [source for source in cells if marker in source]
+        assert len(matching) == 1, f"expected one cell with {marker!r}, found {len(matching)}"
+        found.append(matching[0])
+    return found
+
+
+@pytest.fixture
+def fake_catalog(monkeypatch):
+    """Serve 30 synthetic products to ``read_catalog`` and a fixed vector per text to ``embed``."""
+    catalog, vectors = synthetic_catalog(30)
+    catalog["text"] = catalog["product_name"] + ". d s"
+    by_text = dict(zip(catalog["text"], vectors))
+    monkeypatch.setattr(shared, "read_catalog", lambda: catalog.copy())
+    monkeypatch.setattr(shared, "embed", lambda text: by_text[text].tolist())
+    return catalog
+
+
+def run_notebook_load(capsys) -> str:
+    namespace = {"display": print}
+    try:
+        for source in cells_with(NOTEBOOK_LOAD):
+            exec(compile(source, "notebook-load", "exec"), namespace)
+    finally:
+        if "conn" in namespace:
+            namespace["conn"].close()
+    return capsys.readouterr().out
+
+
+def run_script(load_lab_module, capsys) -> str:
+    load_lab_module(LAB1, "load_products").main()
+    return capsys.readouterr().out
+
+
+def products_table() -> dict:
+    with connect() as db:
+        return {
+            "columns": [
+                row[0]
+                for row in db.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'products' ORDER BY ordinal_position"
+                )
+            ],
+            "rows": db.execute(
+                "SELECT id, product_name, category, category_path, price, description, "
+                "specification, image_url, product_url, embedding::text, search_vector::text "
+                "FROM products ORDER BY id"
+            ).fetchall(),
+            "indexes": sorted(
+                row[0]
+                for row in db.execute(
+                    "SELECT indexname FROM pg_indexes WHERE tablename = 'products'"
+                )
+            ),
+        }
+
+
+def test_the_notebook_and_the_script_build_the_same_table(
+    catalog_db, fake_catalog, load_lab_module, capsys
+):
+    with connect() as db:
+        db.execute("DROP TABLE products")
+    run_notebook_load(capsys)
+    from_notebook = products_table()
+    with connect() as db:
+        db.execute("DROP TABLE products")
+
+    run_script(load_lab_module, capsys)
+
+    assert products_table() == from_notebook
+    assert len(from_notebook["rows"]) == 30
+    assert from_notebook["indexes"] == ["products_pkey", "products_search_vector_gin"]
+
+
+def test_running_the_script_twice_prints_the_count_and_time_and_keeps_the_table(
+    catalog_db, fake_catalog, load_lab_module, capsys
+):
+    first = SUMMARY.search(run_script(load_lab_module, capsys))
+    table = products_table()
+    second = SUMMARY.search(run_script(load_lab_module, capsys))
+
+    assert first.groupdict() == {"rows": "30", "new": "6", "updated": "24", "total": "30"}
+    assert second.groupdict() == {"rows": "30", "new": "0", "updated": "30", "total": "30"}
+    assert products_table() == table
+
+
+def test_the_script_after_lab_1_and_lab_4_keeps_lab_4_and_search(
+    seeded_reader, fake_catalog, load_lab_module, capsys
+):
+    with connect() as db:
+        db.execute("ALTER TABLE products DROP COLUMN search_vector")
+        for statement in LATER_SECTIONS_DDL:
+            db.execute(statement)
+    before = lab4_state()
+
+    run_script(load_lab_module, capsys)
+
+    assert lab4_state() == before
+    assert products_table()["indexes"] == ["products_pkey", "products_search_vector_gin"]
+    query = fake_catalog["text"][0]
+    with connect() as db:
+        vector = np.asarray(shared.embed(query), dtype=np.float32)
+        assert run_hybrid(db, vector, "Renamed product 0", 5)[0][0] == "P000"
+
+
+def test_the_script_without_pghost_exits_1_with_the_fix_before_embedding(
+    fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.setattr(shared, "embed", lambda text: pytest.fail("embedded without a database"))
+
+    with pytest.raises(SystemExit) as stop:
+        run_script(load_lab_module, capsys)
+
+    assert stop.value.code == 1
+    assert "source ~/.workshop/pg-env.sh" in capsys.readouterr().out
+
+
+def test_the_script_without_a_region_exits_1_with_the_fix_before_connecting(
+    load_lab_module, monkeypatch, tmp_path, capsys
+):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
+    module = load_lab_module(LAB1, "load_products")
+    monkeypatch.setattr(module, "checked_connect", lambda: pytest.fail("connected"))
+
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out.startswith("No AWS Region is set")

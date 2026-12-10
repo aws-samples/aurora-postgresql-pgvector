@@ -141,9 +141,9 @@ ANALYTICS_FIX = (
     "stack sets both: point PGHOST at the workshop cluster and run this script again."
 )
 MISSING_PRODUCTS_FIX = (
-    "The products table does not exist. Finish Lab 1 first: run the pgvector fundamentals "
-    "notebook (01-pgvector-fundamentals), which creates and fills products. Then run this "
-    "script again."
+    "The products table does not exist. Lab 1 creates it: run "
+    "`uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run "
+    "the Lab 1 notebook. Then run this script again."
 )
 
 SCHEMA_SQL = """
