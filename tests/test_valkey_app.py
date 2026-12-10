@@ -202,29 +202,6 @@ def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
     assert "not stored" in outcome.calls[-1]["outcome"]
 
 
-LOST_CONNECTION = [ValkeyConnectionError("refused"), ValkeyClusterException("no reachable node")]
-
-
-@pytest.mark.parametrize("error", LOST_CONNECTION, ids=lambda error: type(error).__name__)
-def test_a_cache_failure_falls_back_to_the_agent_and_says_so(lab, error):
-    cache = FakeCache(lab.far_miss, lookup_error=error)
-
-    outcome = run(lab, cache)
-
-    assert outcome.text == "Take the train."
-    assert outcome.calls[0]["outcome"] == f"error: {error}; asked the agent instead"
-
-
-@pytest.mark.parametrize("error", LOST_CONNECTION, ids=lambda error: type(error).__name__)
-def test_a_failed_store_is_reported_and_the_answer_still_shows(lab, error):
-    cache = FakeCache(lab.far_miss, store_error=error)
-
-    outcome = run(lab, cache)
-
-    assert outcome.text == "Take the train."
-    assert outcome.calls[-1]["outcome"].endswith(f"not stored: {error}")
-
-
 HINT = (
     "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
     "the cache has no public endpoint and requires TLS"
@@ -242,6 +219,35 @@ def lost_cluster(reason=REFUSED):
             raise ValkeyClusterException(LOST_NODE) from None
     except ValkeyClusterException as error:
         return error
+
+
+def lost_connection():
+    """Return a lost connection as the app can meet it: plain, or behind the lost-node error."""
+    return [ValkeyConnectionError(REFUSED), lost_cluster()]
+
+
+SHOWN_REASON = "Error 111 connecting to cache.example:6379. Connection refused"
+
+
+@pytest.mark.parametrize("error", lost_connection(), ids=["ConnectionError", "lost node"])
+def test_a_cache_failure_falls_back_to_the_agent_and_says_so(lab, error):
+    cache = FakeCache(lab.far_miss, lookup_error=error)
+
+    outcome = run(lab, cache)
+
+    assert outcome.text == "Take the train."
+    assert outcome.calls[0]["outcome"] == f"error: {SHOWN_REASON}; asked the agent instead"
+    assert outcome.calls[0]["result"] == {"error": str(error)}
+
+
+@pytest.mark.parametrize("error", lost_connection(), ids=["ConnectionError", "lost node"])
+def test_a_failed_store_is_reported_and_the_answer_still_shows(lab, error):
+    cache = FakeCache(lab.far_miss, store_error=error)
+
+    outcome = run(lab, cache)
+
+    assert outcome.text == "Take the train."
+    assert outcome.calls[-1]["outcome"].endswith(f"not stored: {SHOWN_REASON}")
 
 
 @pytest.fixture
@@ -361,15 +367,23 @@ def test_any_other_server_error_is_shown_as_it_is_with_the_endpoint(lab, monkeyp
     assert "vector search" not in message and "--major-engine-version" not in message
 
 
-@pytest.mark.parametrize("error", [
-    ValkeyConnectionError("refused"),
-    ValkeyClusterException("Valkey Cluster cannot be connected."),
-])
+def no_node_reached():
+    """Return what ValkeyCluster() raises when its startup node refuses the connection."""
+    try:
+        raise ValkeyClusterException(
+            "Valkey Cluster cannot be connected. Please provide at least one reachable node: "
+            f"{REFUSED}"
+        ) from ValkeyConnectionError(REFUSED)
+    except ValkeyClusterException as error:
+        return error
+
+
+@pytest.mark.parametrize("error", [ValkeyConnectionError(REFUSED), no_node_reached()],
+                         ids=["ConnectionError", "no node reached"])
 def test_an_unreachable_valkey_is_shown_with_the_endpoint_and_a_hint(lab, monkeypatch, error):
     message = fail_startup(lab, monkeypatch, error)
 
-    assert str(error) in message and "cache.example:6379" in message and "TLS" in message
-    assert ".." not in message
+    assert message == f"Could not reach Valkey at cache.example:6379: {SHOWN_REASON}. {HINT}."
 
 
 def test_a_session_error_is_shown_with_the_fix_not_a_traceback(lab, monkeypatch):
@@ -607,8 +621,7 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     answer_through_the_app(lab, QUESTION, transcript)
     last = answer_through_the_app(lab, OTHER, transcript)
 
-    lost_node = flaky_cluster_client.LOST_NODE
-    fallback = f"error: {lost_node}; asked the agent instead"
+    fallback = f"error: {flaky_cluster_client.REASON}; asked the agent instead"
     assert cache_call == f"semantic_cache: {FOLLOW_UP} ({fallback})"
     at = f"Valkey at {os.environ['VALKEY_HOST']}:{os.environ.get('VALKEY_PORT', 6379)}"
     assert failed == (

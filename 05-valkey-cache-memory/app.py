@@ -122,12 +122,15 @@ def _milliseconds(started: float) -> int:
 
 
 def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
-    """Look the question up and return the result (None on an error) and the call to show."""
+    """Look the question up and return the result (None on an error) and the call to show.
+
+    The outcome gives the reason in plain words; the result keeps valkey-py's own text.
+    """
     started = time.perf_counter()
     try:
         found = cache.lookup(question)
     except VALKEY_ERRORS as error:
-        outcome = f"error: {error}; asked the agent instead"
+        outcome = f"error: {valkey_reason(error)}; asked the agent instead"
         return None, _cache_call(question, {"error": str(error)}, outcome)
     milliseconds = _milliseconds(started)
     result = {"hit": found.hit, "similarity": found.similarity, "lookup_ms": milliseconds}
@@ -156,7 +159,7 @@ def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
     try:
         cache.store(question, text)
     except VALKEY_ERRORS as error:
-        return f"not stored: {error}"
+        return f"not stored: {valkey_reason(error)}"
     return "stored in the cache"
 
 

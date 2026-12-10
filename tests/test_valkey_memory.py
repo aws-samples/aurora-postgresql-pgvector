@@ -502,8 +502,9 @@ def test_while_valkey_is_down_the_command_stops_with_the_endpoint_and_the_next_r
     run_command_line(lab_agent, monkeypatch, "And how do I get around?")
 
     message = stopped.value.code
-    assert message.startswith("Could not reach Valkey at cache.example:6379: ")
-    assert flaky_valkey.LOST_NODE in message and "VALKEY_HOST" in message
+    reason = flaky_valkey.REASON
+    assert message.startswith(f"Could not reach Valkey at cache.example:6379: {reason}. ")
+    assert "reachable node" not in message and "VALKEY_HOST" in message
     printed = capsys.readouterr().out
     assert "session trip: 2 earlier messages restored" in printed
     assert printed.rstrip().endswith("By ferry.")

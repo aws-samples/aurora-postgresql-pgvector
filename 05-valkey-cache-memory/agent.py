@@ -90,14 +90,6 @@ def endpoint() -> str:
     return f"{os.environ.get('VALKEY_HOST', '<unset>')}:{port}"
 
 
-def valkey_problem(error: Exception) -> str:
-    """Return the message for a Valkey error: the endpoint, the error and what to check."""
-    detail = str(error).rstrip(".")
-    if isinstance(error, ResponseError):
-        return f"Valkey at {endpoint()} returned an error: {detail}. {NETWORK_HINT}"
-    return f"Could not reach Valkey at {endpoint()}: {detail}. {NETWORK_HINT}"
-
-
 def valkey_reason(error: Exception) -> str:
     """Return what went wrong with Valkey, in the words of the socket error when there is one.
 
@@ -111,6 +103,14 @@ def valkey_reason(error: Exception) -> str:
     if socket_error is None:
         return "no node answered"
     return str(socket_error).rstrip(".")
+
+
+def valkey_problem(error: Exception) -> str:
+    """Return the message for a Valkey error: the endpoint, the error and what to check."""
+    detail = valkey_reason(error)
+    if isinstance(error, ResponseError):
+        return f"Valkey at {endpoint()} returned an error: {detail}. {NETWORK_HINT}"
+    return f"Could not reach Valkey at {endpoint()}: {detail}. {NETWORK_HINT}"
 
 
 def valkey_cause(error: BaseException | None) -> Exception | None:
