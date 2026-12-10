@@ -73,7 +73,7 @@ uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-
 ```
 
 `--locked` makes `uv` use the lock file as it is: no new version is looked up or installed. The
-server's Python 3.14 packages include `pglast`, which the server uses to parse SQL. The locked
+server's Python 3.14.11 packages include `pglast`, which the server uses to parse SQL. The locked
 `pglast` 8.9 has a prebuilt wheel for Linux on Arm (the workshop's Code Editor runs on Graviton):
 `pglast-8.9-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl`.
 
