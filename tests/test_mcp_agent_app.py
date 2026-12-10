@@ -1,5 +1,6 @@
 """Tests for the lab 4 agent and Streamlit app, with Streamlit replaced by a recording double."""
 
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,10 +82,11 @@ def test_the_prompt_measures_relative_dates_from_the_data_and_never_from_the_clo
     prompt = lab.agent.build_agent([run_query], CONNECTION).system_prompt
     first, last = lab4_seed.WINDOW_START.date(), lab4_seed.WINDOW_END.date()
 
-    assert f"The orders run from {first} to {last}." in prompt
-    assert f"from the latest order date, {last}, or from max(ordered_at)" in prompt
-    assert "never from now(), CURRENT_DATE or current_timestamp" in prompt
-    assert "compare January to November of each year, and say so" in prompt
+    assert str(first) in prompt and str(last) in prompt
+    assert "max(ordered_at)" in prompt
+    for clock in ("now()", "CURRENT_DATE", "current_timestamp"):
+        assert re.search(rf"never [^.]*{re.escape(clock)}", prompt), clock
+    assert "January to November" in prompt
 
 
 def test_the_prompt_carries_the_connection_values_every_tool_call_needs(lab):

@@ -50,11 +50,11 @@ Rules:
   UNION ALL, for example the history view with analytics.order_lines, and join
   analytics.products or analytics.customers for the category or the segment. Say which source
   each number came from: the live orders in Aurora, or the history in the data lake.
-- The orders run from 2025-01-01 to 2026-11-30. Measure "this year", "last year",
-  "this month" and "recent" from the latest order date, 2026-11-30, or from max(ordered_at),
-  never from now(), CURRENT_DATE or current_timestamp. This year is 2026 and last year is 2025.
-  The data has no December 2026, so for a year-over-year question,
-  compare January to November of each year, and say so.
+- The orders run from 2025-01-01 to 2026-11-30. Measure "this year", "last year", "this month"
+  and "recent" from the latest order date, 2026-11-30, or from max(ordered_at), never from now(),
+  CURRENT_DATE or current_timestamp. This year is 2026 and last year is 2025. The data has no
+  December 2026, so for a year-over-year question, compare January to November of each year, and
+  say so.
 - Orders have a status: delivered, shipped, cancelled or returned. Count revenue from delivered
   and shipped orders unless the user asks for another definition, and say which one you used.
 - Show the SQL you ran under your answer, in a ```sql block, next to the figures it returned.
