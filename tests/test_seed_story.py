@@ -6,7 +6,11 @@ seasonality, customers, statuses and prices. ``test_seed_lab1_catalog.py`` check
 the README states on lab 1's real catalog.
 
 All growth figures compare January to November 2026 with January to November 2025, and revenue
-is ``quantity * unit_price`` over delivered and shipped orders.
+is ``quantity * unit_price`` over delivered and shipped orders. The segment and category trend
+tests count every placed order instead (``PLACED``): each order's status is an independent draw,
+and which orders happen to be cancelled or returned moves a category's revenue by a few points
+from seed to seed, more than these tests allow. ``test_seed_lab1_catalog.py`` checks the story
+with that chance included.
 """
 
 import collections
@@ -26,6 +30,7 @@ import pytest
 NAMED = ("Home & Kitchen", "Sports & Outdoors", "Toys & Games", "Baby Products")
 OTHER = ("Books", "Clothing", "Pet Supplies", "Office Products", "Garden", "Electronics")
 PER_CATEGORY = 40
+PLACED = ("delivered", "shipped", "cancelled", "returned")
 UTC = timezone.utc
 WINDOW_END = datetime(2026, 12, 1, tzinfo=UTC)
 HOLIDAYS = {
@@ -84,7 +89,7 @@ def test_overall_revenue_grows_modestly(story):
 
 
 def test_segments_diverge_small_business_most_and_enterprise_shrinks(story):
-    growth = story.growth(story.segment_of)
+    growth = story.growth(story.segment_of, PLACED)
 
     assert growth["consumer"] - growth["enterprise"] >= 0.08
     assert growth["small_business"] - growth["consumer"] >= 0.08
@@ -108,8 +113,8 @@ def test_enterprise_buys_in_bulk_so_its_revenue_share_exceeds_its_order_share(st
 
 
 def test_each_named_category_grows_by_its_target_and_toys_and_games_with_the_store(story):
-    growth = story.growth(story.category_of)
-    store = story.store_growth()
+    growth = story.growth(story.category_of, PLACED)
+    store = story.store_growth(PLACED)
 
     assert growth["Home & Kitchen"] == pytest.approx(0.35, abs=0.04)
     assert growth["Sports & Outdoors"] == pytest.approx(0.25, abs=0.04)
@@ -124,22 +129,22 @@ def test_changing_a_named_target_moves_that_category_and_not_the_store(
     monkeypatch.setattr(lab4_seed, "CATEGORY_GROWTH", swapped)
 
     changed = story_of(build_products())
-    growth = changed.growth(changed.category_of)
+    growth = changed.growth(changed.category_of, PLACED)
 
     assert growth["Home & Kitchen"] == pytest.approx(-0.15, abs=0.04)
     assert growth["Baby Products"] == pytest.approx(0.35, abs=0.04)
-    assert changed.store_growth() == pytest.approx(story.store_growth(), abs=0.02)
+    assert changed.store_growth(PLACED) == pytest.approx(story.store_growth(PLACED), abs=0.02)
 
 
 def test_named_targets_still_land_when_a_fast_growing_category_dominates_the_catalog(story_of):
     big = build_products(("Home & Kitchen",), 400) + build_products(NAMED[1:] + OTHER)
 
     lopsided = story_of(sorted(big))
-    growth = lopsided.growth(lopsided.category_of)
+    growth = lopsided.growth(lopsided.category_of, PLACED)
 
     assert growth["Home & Kitchen"] == pytest.approx(0.35, abs=0.04)
     assert growth["Baby Products"] == pytest.approx(-0.15, abs=0.04)
-    assert growth["Toys & Games"] == pytest.approx(lopsided.store_growth(), abs=0.03)
+    assert growth["Toys & Games"] == pytest.approx(lopsided.store_growth(PLACED), abs=0.03)
 
 
 def test_a_categorys_share_of_lines_moves_by_its_target_against_the_stores_unit_growth(story):

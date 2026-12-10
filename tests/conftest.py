@@ -213,6 +213,8 @@ class Story:
 
     Growth compares January to November 2026 with January to November 2025, and revenue is
     ``quantity * unit_price`` over delivered and shipped orders, summed exactly as ``Decimal``.
+    Pass ``statuses`` to count other orders: every placed order, for example, leaves out the
+    chance of which orders are cancelled or returned.
     """
 
     def __init__(self, module, products, seed: int):
@@ -237,24 +239,24 @@ class Story:
     def category_of(self, item) -> str:
         return self.category[item[1]]
 
-    def revenue(self, key, year: int) -> dict[str, Decimal]:
+    def revenue(self, key, year: int, statuses=REVENUE_STATUSES) -> dict[str, Decimal]:
         """Return revenue per ``key(item)`` over January to November of ``year``."""
         totals: dict[str, Decimal] = collections.defaultdict(Decimal)
         for item in self.items:
             order_id = item[0]
-            if self.status[order_id] in REVENUE_STATUSES and self.in_period(order_id, year):
+            if self.status[order_id] in statuses and self.in_period(order_id, year):
                 totals[key(item)] += item[2] * item[3]
         return totals
 
-    def total(self, year: int) -> Decimal:
-        return self.revenue(lambda item: "all", year)["all"]
+    def total(self, year: int, statuses=REVENUE_STATUSES) -> Decimal:
+        return self.revenue(lambda item: "all", year, statuses)["all"]
 
-    def growth(self, key) -> dict[str, float]:
-        before, after = self.revenue(key, 2025), self.revenue(key, 2026)
+    def growth(self, key, statuses=REVENUE_STATUSES) -> dict[str, float]:
+        before, after = self.revenue(key, 2025, statuses), self.revenue(key, 2026, statuses)
         return {name: float(after[name] / before[name] - 1) for name in before}
 
-    def store_growth(self) -> float:
-        return float(self.total(2026) / self.total(2025) - 1)
+    def store_growth(self, statuses=REVENUE_STATUSES) -> float:
+        return float(self.total(2026, statuses) / self.total(2025, statuses) - 1)
 
     def daily_orders(self) -> collections.Counter:
         return collections.Counter(self.when[order_id].date() for order_id in self.when)
