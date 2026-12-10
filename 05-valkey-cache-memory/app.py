@@ -1,0 +1,172 @@
+"""Streamlit chat for lab 5: a semantic cache in front of a travel agent with memory.
+
+Run from the repository root, after `source ~/.workshop/pg-env.sh`, setting VALKEY_HOST and
+loading the knowledge base:
+
+    uv run streamlit run 05-valkey-cache-memory/app.py
+
+Each question first goes to the semantic cache in Valkey. A similar earlier question is a hit and
+its stored answer appears at once. Otherwise the agent answers, and its final text is stored.
+Every turn lists the cache check with its outcome, similarity and latency. The agent keeps its
+conversation in Valkey under the session ID shown in the sidebar.
+"""
+
+import time
+import uuid
+
+import streamlit as st
+from valkey.exceptions import ResponseError, ValkeyError
+
+from agent import build_agent, valkey_client
+from cache import CachedAnswer, SemanticCache
+from workshop_common import streamlit_chat
+from workshop_common.pins import VALKEY_MAJOR_VERSION
+
+CACHE_CALL = "semantic_cache"
+
+
+def current_agent():
+    """Return the session's agent, or show why it cannot start and return None."""
+    agent = st.session_state.get("agent")
+    if agent is not None:
+        return agent
+    session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
+    try:
+        client = valkey_client()
+        st.session_state["cache"] = SemanticCache(client)
+        agent = build_agent(session_id, client=client)
+    except RuntimeError as error:
+        st.error(str(error))
+        return None
+    except ResponseError as error:
+        st.error(
+            f"This Valkey does not support vector search ({error}). Create the cache with "
+            f"`--engine valkey --major-engine-version {VALKEY_MAJOR_VERSION}` (module 6, "
+            "'Create the cache'): vector search needs Valkey 9.0 or later."
+        )
+        return None
+    except ValkeyError as error:
+        st.error(
+            f"Could not reach Valkey: {error}. Check VALKEY_HOST and VALKEY_PORT, and run this "
+            "app from a host inside the cache's VPC: the cache has no public endpoint."
+        )
+        return None
+    st.session_state["agent"] = agent
+    return agent
+
+
+def new_conversation() -> None:
+    """Forget the current conversation: new session ID, new agent, empty transcript."""
+    st.session_state.pop("agent", None)
+    st.session_state["session_id"] = uuid.uuid4().hex
+    st.session_state["transcript"] = []
+
+
+def sidebar() -> None:
+    """Show the session ID the agent's memory is stored under and a button for a new one."""
+    with st.sidebar:
+        st.header("Agent memory")
+        st.write(f"Session ID: `{st.session_state.get('session_id', '')}`")
+        st.write("Messages are stored in Valkey under `session:<id>` for 24 hours.")
+        if st.button("New conversation"):
+            new_conversation()
+            st.rerun()
+
+
+def show_tool_calls(calls: list[dict]) -> None:
+    """Show each call as an expander: name, query, outcome, then the details."""
+    for call in calls:
+        query = call["input"].get("query", "")
+        with st.expander(f"{call['name']}: {query} ({call['outcome']})"):
+            st.json({"input": call["input"], "result": call["result"]})
+
+
+def _milliseconds(started: float) -> int:
+    return round((time.perf_counter() - started) * 1000)
+
+
+def check_cache(cache, question: str) -> tuple[CachedAnswer | None, dict]:
+    """Look the question up and return the hit (or None) and the call to show for it."""
+    started = time.perf_counter()
+    try:
+        hit = cache.lookup(question)
+    except ValkeyError as error:
+        outcome = f"error: {error}; asked the agent instead"
+        return None, _cache_call(question, {"error": str(error)}, outcome)
+    milliseconds = _milliseconds(started)
+    if hit is None:
+        outcome = f"miss, no stored question at similarity {cache.threshold:.2f} or more, "
+        outcome += f"{milliseconds} ms"
+        return None, _cache_call(question, {"hit": False, "lookup_ms": milliseconds}, outcome)
+    result = {
+        "hit": True,
+        "similarity": hit.similarity,
+        "lookup_ms": milliseconds,
+        "matched_question": hit.question,
+    }
+    outcome = f"hit, similarity {hit.similarity:.2f}, {milliseconds} ms"
+    return hit, _cache_call(question, result, outcome)
+
+
+def _cache_call(question: str, result: dict, outcome: str) -> dict:
+    return {"name": CACHE_CALL, "input": {"query": question}, "result": result, "outcome": outcome}
+
+
+def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
+    """Store the agent's final text unless a tool failed, and return what happened."""
+    if any("error" in call["result"] for call in calls):
+        return "not stored: a tool returned an error"
+    try:
+        cache.store(question, text)
+    except ValkeyError as error:
+        return f"not stored: {error}"
+    return "stored in the cache"
+
+
+async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
+    """Answer from the cache on a hit, else stream the agent's answer and store it."""
+    cache = st.session_state["cache"]
+    hit, cache_call = check_cache(cache, question)
+    with calls_box:
+        show_tool_calls([cache_call])
+    if hit is not None:
+        answer_box.markdown(hit.answer)
+        return hit.answer, [cache_call]
+    started = time.perf_counter()
+    text, calls = await streamlit_chat.stream_answer(
+        agent, question, calls_box, answer_box, show_tool_calls
+    )
+    stored = store_answer(cache, question, text, calls)
+    timing = {
+        "name": "agent",
+        "input": {"query": question},
+        "result": {"seconds": round(time.perf_counter() - started, 2)},
+        "outcome": f"answered in {_milliseconds(started) / 1000:.1f} s, {stored}",
+    }
+    with calls_box:
+        show_tool_calls([timing])
+    return text, [cache_call, *calls, timing]
+
+
+def ask(agent, question: str, transcript: list[dict]) -> None:
+    """Show the question, answer it through the cache and record both in the transcript."""
+    streamlit_chat.ask(st, agent, question, transcript, stream_answer)
+
+
+def main() -> None:
+    """Draw the page, replay the transcript and answer a new question."""
+    st.set_page_config(page_title="Semantic cache and agent memory", page_icon=None)
+    st.title("Semantic cache and agent memory with Valkey")
+    agent = current_agent()
+    sidebar()
+    if agent is None:
+        return
+    transcript = st.session_state.setdefault("transcript", [])
+    streamlit_chat.replay_transcript(st, transcript, show_tool_calls)
+    question = st.chat_input("Ask a travel question")
+    if question:
+        ask(agent, question, transcript)
+
+
+if __name__ == "__main__":
+    main()

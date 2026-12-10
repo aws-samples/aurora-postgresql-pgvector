@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["nbconvert==7.17.2", "pytest==9.2.0"]
+dev = ["fakeredis==2.41.0", "nbconvert==7.17.2", "pytest==9.2.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["workshop_common"]

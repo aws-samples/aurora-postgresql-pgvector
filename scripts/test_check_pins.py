@@ -269,6 +269,53 @@ def test_aurora_prose_rule_uses_the_pinned_version(checker, tmp_path, monkeypatc
     assert problems_for(checker, tmp_path, "a.md", "PostgreSQL 18.7\n") == []
 
 
+# --- Valkey pins ------------------------------------------------------------------------------
+
+def test_valkey_pins_are_an_exact_bundle_tag_of_the_pinned_major():
+    sys.path.insert(0, str(REPO))
+    from workshop_common import pins
+
+    image, tag = pins.VALKEY_BUNDLE_IMAGE.split(":")
+    assert image == "valkey/valkey-bundle"
+    assert tag == "9.1.6" and tag.split(".")[0] == pins.VALKEY_MAJOR_VERSION == "9"
+
+
+def test_valkey_major_comes_from_pins(checker):
+    sys.path.insert(0, str(REPO))
+    from workshop_common import pins
+
+    assert checker.VALKEY_MAJOR_VERSION is pins.VALKEY_MAJOR_VERSION
+
+
+@pytest.mark.parametrize("text", [
+    "aws elasticache create-serverless-cache --engine valkey --major-engine-version 8\n",
+    "  --major-engine-version 7 \\\n",
+    "--major-engine-version=10\n",
+])
+def test_a_valkey_major_other_than_the_pin_is_flagged(checker, tmp_path, text):
+    found = problems_for(checker, tmp_path, "a.md", text)
+
+    assert found == [f"{LAB}/a.md:1: Valkey major engine version must be 9"]
+
+
+def test_the_pinned_valkey_major_passes(checker, tmp_path):
+    text = "aws elasticache create-serverless-cache --engine valkey --major-engine-version 9\n"
+
+    assert problems_for(checker, tmp_path, "a.md", text) == []
+
+
+def test_ci_runs_the_pinned_valkey_bundle_and_points_the_tests_at_it():
+    sys.path.insert(0, str(REPO))
+    from workshop_common import pins
+
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+
+    assert f"image: {pins.VALKEY_BUNDLE_IMAGE}\n" in workflow
+    assert "VALKEY_HOST: localhost" in workflow
+    assert "VALKEY_PORT: 6379" in workflow
+    assert "valkey-bundle:latest" not in workflow
+
+
 # --- Strands pin ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name,text", [

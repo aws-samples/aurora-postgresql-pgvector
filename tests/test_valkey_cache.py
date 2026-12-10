@@ -1,0 +1,278 @@
+"""Tests for lab 5's semantic cache.
+
+The search behavior needs a Valkey with the search module, so those tests run against
+``VALKEY_HOST`` (CI starts a ``valkey/valkey-bundle`` service) and skip when it is unset. The
+module imports nothing that needs a server; the tests that use a recording client run anywhere.
+"""
+
+import os
+from pathlib import Path
+
+import fakeredis
+import numpy as np
+import pytest
+import valkey
+from valkey.exceptions import ResponseError
+
+LAB = "05-valkey-cache-memory"
+LAB_DIR = Path(__file__).resolve().parent.parent / LAB
+NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
+DIMENSIONS = 1024
+INDEX = "semantic_cache"
+
+QUESTION = "How do I get from the airport to Sydney city?"
+PARAPHRASE = "What is the best way to travel from Sydney airport into the city?"
+UNRELATED = "Which wines should I try in the Barossa Valley?"
+FAINTLY_RELATED = "Is Sydney airport busy?"
+
+
+def mixed(similarity: float, axis: int = 1) -> list[float]:
+    """Return a unit vector whose cosine similarity to axis 0 is ``similarity``."""
+    vector = np.zeros(DIMENSIONS, dtype=np.float32)
+    vector[0] = similarity
+    vector[axis] = np.sqrt(1 - similarity**2)
+    return vector.tolist()
+
+
+VECTORS = {
+    QUESTION: mixed(1.0),
+    PARAPHRASE: mixed(0.97),
+    FAINTLY_RELATED: mixed(0.85),
+    UNRELATED: mixed(0.0, axis=7),
+}
+
+
+@pytest.fixture
+def cache_module(load_lab_module, monkeypatch):
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    module = load_lab_module(LAB, "cache")
+    monkeypatch.setattr(module, "embed", VECTORS.__getitem__)
+    return module
+
+
+class ScriptedSearchClient(fakeredis.FakeValkey):
+    """A fakeredis client whose ``FT.*`` commands are scripted and recorded."""
+
+    def __init__(self, *, index_exists=False, search_reply=None):
+        super().__init__()
+        self.index_exists = index_exists
+        self.search_reply = search_reply if search_reply is not None else [0]
+        self.search_commands = []
+
+    def execute_command(self, *args, **options):
+        name = str(args[0])
+        if not name.startswith("FT."):
+            return super().execute_command(*args, **options)
+        self.search_commands.append(args)
+        if name == "FT.INFO" and not self.index_exists:
+            raise ResponseError(f"Index with name '{INDEX}' not found in database 0")
+        if name == "FT.CREATE":
+            self.index_exists = True
+        if name == "FT.SEARCH":
+            return self.search_reply
+        return "OK"
+
+
+def search_reply(key, question, answer, distance):
+    fields = [b"question", question.encode(), b"answer", answer.encode(),
+              b"distance", str(distance).encode()]
+    return [1, key.encode(), fields]
+
+
+def test_the_index_is_created_with_the_documented_schema(cache_module):
+    client = ScriptedSearchClient()
+
+    cache_module.SemanticCache(client)
+
+    create = [command for command in client.search_commands if command[0] == "FT.CREATE"]
+    assert create == [(
+        "FT.CREATE", INDEX, "ON", "HASH", "PREFIX", "1", "cache:", "SCHEMA",
+        "question", "TEXT", "answer", "TEXT",
+        "embedding", "VECTOR", "HNSW", "6", "TYPE", "FLOAT32", "DIM", "1024",
+        "DISTANCE_METRIC", "COSINE",
+    )]
+
+
+def test_an_existing_index_is_not_created_again(cache_module):
+    client = ScriptedSearchClient(index_exists=True)
+
+    cache_module.SemanticCache(client)
+    cache_module.SemanticCache(client)
+
+    assert [command[0] for command in client.search_commands] == ["FT.INFO", "FT.INFO"]
+
+
+def test_another_process_creating_the_index_first_is_not_an_error(cache_module):
+    class Racing(ScriptedSearchClient):
+        def execute_command(self, *args, **options):
+            if args[0] == "FT.CREATE":
+                raise ResponseError("Index semantic_cache already exists")
+            return super().execute_command(*args, **options)
+
+    cache_module.SemanticCache(Racing())
+
+
+def test_any_other_index_error_is_raised(cache_module):
+    class Broken(ScriptedSearchClient):
+        def execute_command(self, *args, **options):
+            if args[0] == "FT.INFO":
+                raise ResponseError("unknown command 'FT.INFO'")
+            return super().execute_command(*args, **options)
+
+    with pytest.raises(ResponseError, match="unknown command"):
+        cache_module.SemanticCache(Broken())
+
+
+def test_lookup_sends_a_one_nearest_search_on_the_question_embedding(cache_module):
+    client = ScriptedSearchClient(index_exists=True)
+
+    assert cache_module.SemanticCache(client).lookup(PARAPHRASE) is None
+
+    command = client.search_commands[-1]
+    assert command[:3] == ("FT.SEARCH", INDEX, "*=>[KNN 1 @embedding $vec AS distance]")
+    assert command[3:5] == ("PARAMS", "2") and command[5] == "vec"
+    assert np.frombuffer(command[6], dtype=np.float32).tolist() == pytest.approx(
+        VECTORS[PARAPHRASE]
+    )
+    assert command[-2:] == ("DIALECT", "2")
+
+
+@pytest.mark.parametrize("distance, hit", [(0.03, True), (0.10, True), (0.1001, False)])
+def test_a_result_is_a_hit_when_similarity_reaches_the_threshold(cache_module, distance, hit):
+    reply = search_reply("cache:abc", QUESTION, "Take the train.", distance)
+    cache = cache_module.SemanticCache(ScriptedSearchClient(index_exists=True, search_reply=reply))
+
+    found = cache.lookup(PARAPHRASE)
+
+    assert (found is not None) is hit
+    if hit:
+        assert found.question == QUESTION and found.answer == "Take the train."
+        assert found.similarity == pytest.approx(1 - distance)
+
+
+def test_a_threshold_outside_zero_to_one_is_rejected(cache_module):
+    for bad in (0, -0.1, 1.5):
+        with pytest.raises(ValueError, match="threshold"):
+            cache_module.SemanticCache(ScriptedSearchClient(index_exists=True), threshold=bad)
+
+
+def test_a_blank_question_is_rejected_before_any_search(cache_module, monkeypatch):
+    def blank_check(text):
+        if not text.strip():
+            raise ValueError("cannot embed blank text")
+        return VECTORS[text]
+
+    monkeypatch.setattr(cache_module, "embed", blank_check)
+    client = ScriptedSearchClient(index_exists=True)
+
+    with pytest.raises(ValueError, match="blank"):
+        cache_module.SemanticCache(client).lookup("  ")
+    assert [command[0] for command in client.search_commands] == ["FT.INFO"]
+
+
+def test_store_writes_a_hash_with_the_vector_and_an_expiry(cache_module):
+    client = ScriptedSearchClient(index_exists=True)
+    cache = cache_module.SemanticCache(client, ttl_seconds=120)
+
+    key = cache.store(QUESTION, "Take the train.")
+
+    assert key.startswith("cache:")
+    stored = client.hgetall(key)
+    assert stored[b"question"] == QUESTION.encode() and stored[b"answer"] == b"Take the train."
+    assert np.frombuffer(stored[b"embedding"], dtype=np.float32).shape == (DIMENSIONS,)
+    assert 0 < client.ttl(key) <= 120
+
+
+def test_storing_the_same_question_again_replaces_the_entry(cache_module):
+    client = ScriptedSearchClient(index_exists=True)
+    cache = cache_module.SemanticCache(client)
+
+    cache.store(QUESTION, "Take the train.")
+    cache.store(QUESTION, "Take the bus.")
+
+    assert len(client.keys("cache:*")) == 1
+    assert client.hget(client.keys("cache:*")[0], "answer") == b"Take the bus."
+
+
+def test_the_question_is_embedded_once_for_a_lookup_followed_by_a_store(cache_module, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cache_module, "embed", lambda text: calls.append(text) or VECTORS[text])
+    cache = cache_module.SemanticCache(ScriptedSearchClient(index_exists=True))
+
+    cache.lookup(QUESTION)
+    cache.store(QUESTION, "Take the train.")
+
+    assert calls == [QUESTION]
+
+
+@pytest.fixture
+def server():
+    """Return a client for the search-enabled Valkey in ``VALKEY_HOST`` with a clean cache."""
+    host = os.environ.get("VALKEY_HOST")
+    if not host:
+        pytest.skip(NEEDS_VALKEY)
+    client = valkey.Valkey(host=host, port=int(os.environ.get("VALKEY_PORT", "6379")))
+    clean(client)
+    yield client
+    clean(client)
+    client.close()
+
+
+def clean(client):
+    try:
+        client.execute_command("FT.DROPINDEX", INDEX)
+    except ResponseError:
+        pass
+    for key in client.scan_iter("cache:*"):
+        client.delete(key)
+
+
+def test_a_paraphrase_above_the_threshold_hits(cache_module, server):
+    cache = cache_module.SemanticCache(server)
+    cache.store(QUESTION, "Take the airport train to Central.")
+
+    found = cache.lookup(PARAPHRASE)
+
+    assert found is not None
+    assert found.answer == "Take the airport train to Central."
+    assert found.question == QUESTION
+    assert found.similarity == pytest.approx(0.97, abs=0.01)
+
+
+def test_an_unrelated_question_misses(cache_module, server):
+    cache = cache_module.SemanticCache(server)
+    cache.store(QUESTION, "Take the airport train to Central.")
+
+    assert cache.lookup(UNRELATED) is None
+
+
+def test_the_threshold_decides_between_hit_and_miss(cache_module, server):
+    strict = cache_module.SemanticCache(server)
+    loose = cache_module.SemanticCache(server, threshold=0.8)
+    strict.store(QUESTION, "Take the airport train to Central.")
+
+    assert strict.lookup(FAINTLY_RELATED) is None
+    assert loose.lookup(FAINTLY_RELATED).similarity == pytest.approx(0.85, abs=0.01)
+
+
+def test_a_stored_answer_has_a_time_to_live(cache_module, server):
+    key = cache_module.SemanticCache(server, ttl_seconds=600).store(QUESTION, "Take the train.")
+
+    assert 0 < server.ttl(key) <= 600
+
+
+def test_the_index_is_created_once(cache_module, server):
+    commands = []
+    original = server.execute_command
+
+    def spy(*args, **options):
+        commands.append(str(args[0]))
+        return original(*args, **options)
+
+    server.execute_command = spy
+    cache_module.SemanticCache(server)
+    cache_module.SemanticCache(server)
+    del server.execute_command
+
+    assert commands.count("FT.CREATE") == 1
+    assert [name.decode() for name in server.execute_command("FT._LIST")] == [INDEX]

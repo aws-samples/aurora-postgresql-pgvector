@@ -137,7 +137,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      valkey:
+        image: valkey/valkey-bundle:9.1.6
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
+      VALKEY_HOST: localhost
+      VALKEY_PORT: 6379
       PGHOST: localhost
       PGUSER: postgres
       PGPASSWORD: postgres

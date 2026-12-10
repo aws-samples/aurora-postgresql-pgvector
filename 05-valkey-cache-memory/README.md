@@ -1,101 +1,177 @@
-# AZFlights Valkey Chatbot
+# Lab 5: semantic caching and agent memory with Valkey
 
-This module demonstrates semantic caching with Amazon Aurora PostgreSQL, pgvector, Amazon Bedrock, and ElastiCache for Valkey.
+This lab puts Amazon ElastiCache for Valkey in front of and behind a travel agent:
+
+- A semantic cache answers a question that is similar to an earlier one without calling the
+  model. "How do I get from the airport to the city?" and "What is the best way to travel from
+  the airport into town?" find the same stored answer.
+- Agent memory keeps the conversation in Valkey. Build the agent again with the same session ID,
+  from another terminal or after a restart, and it continues where it stopped.
+
+The agent is a Strands agent with one tool, `search_travel_knowledge`, which searches 500 travel
+sentences stored in Amazon Aurora PostgreSQL with pgvector.
 
 ## Files
 
-- `valkey-chatbot.py`: Streamlit chatbot app.
-- `travel_knowledge_base.csv`: Precomputed 1024-dimensional travel embeddings (Titan Embeddings V2).
-- `load_travel_knowledge_base.py`: Loader for the Aurora PostgreSQL table used by the app.
-- `env_sample`: Required environment variables.
+| File | Purpose |
+|------|---------|
+| `load_travel_knowledge_base.py` | Creates `travel_knowledge_base`, embeds the CSV sentences with Titan V2 and loads them |
+| `cache.py` | `SemanticCache`: the `semantic_cache` vector index, `lookup` and `store` |
+| `memory.py` | `ValkeySessionRepository`: stores a Strands session in Valkey |
+| `agent.py` | `build_agent(session_id)` and a command-line entry point |
+| `app.py` | Streamlit chat with the cache in front of the agent |
+| `travel_knowledge_base.csv` | The 500 sentences and their categories |
+| `env.example` | The environment variables the lab reads |
+| `../workshop_common/tools/travel.py` | The `search_travel_knowledge` tool |
 
-## Prerequisites
+## Create the cache
 
-### Amazon Bedrock model access
-
-Enable the following models in the Bedrock console (us-west-2 or your chosen region) before running:
-
-- **Amazon Titan Embeddings V2** (`amazon.titan-embed-text-v2:0`) — used to embed user queries at chat time.
-- **Anthropic Claude Haiku 4.5** (`us.anthropic.claude-haiku-4-5-20251001-v1:0`, cross-region inference profile) — used to generate responses. Override via `BEDROCK_MODEL_ID` (e.g., set `global.anthropic.claude-sonnet-5` for higher quality).
-
-### ElastiCache for Valkey
-
-The app connects to a Valkey-compatible ElastiCache cluster over TLS. Find your cluster's primary endpoint in the ElastiCache console and set `ELASTICACHE_HOST` to that value (without the port). If the endpoint is unreachable the app degrades gracefully: chat still works but semantic caching, chat history, and user preferences are disabled.
-
-## Setup
+Vector search on ElastiCache Serverless needs Valkey 9.0 or later, so the cache is created with
+major engine version 9:
 
 ```bash
-cd 08-valkey-chatbot
-python3 -m venv env
-source env/bin/activate
-pip install -r requirements.txt
-cp env_sample .env
+aws elasticache create-serverless-cache \
+  --serverless-cache-name azflights-cache \
+  --engine valkey \
+  --major-engine-version 9 \
+  --subnet-ids <subnet-id> <subnet-id> \
+  --security-group-ids <security-group-id>
 ```
 
-Fill in `.env`, then load the knowledge base:
+The security group must allow inbound TCP 6379 from the host that runs the lab. The cache has no
+public endpoint, so run the lab from a host inside its VPC.
+
+When the status is `available`, print the engine version and the endpoint:
 
 ```bash
-python load_travel_knowledge_base.py --truncate
+aws elasticache describe-serverless-caches --serverless-cache-name azflights-cache \
+  --query 'ServerlessCaches[0].{Status:Status,Engine:Engine,Major:MajorEngineVersion,Full:FullEngineVersion,Host:Endpoint.Address,Port:Endpoint.Port}'
 ```
 
-Run the app:
+`Engine` must be `valkey` and `Major` must be `9`. Set the endpoint for the terminal that starts
+the agent and the app:
 
 ```bash
-streamlit run valkey-chatbot.py --server.port 8501
+export VALKEY_HOST=<Host from the output>
+export VALKEY_PORT=6379
 ```
 
-## Database Schema
+## Run it in the workshop
 
-The loader creates:
+Run every command from the repository root, in a terminal where you have run
+`source ~/.workshop/pg-env.sh` and exported `VALKEY_HOST`.
 
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
+1. Load the travel knowledge base into Aurora. The loader calls Titan V2 once per sentence, so
+   it takes a minute or two:
 
-CREATE TABLE IF NOT EXISTS travel_knowledge_base (
-    id integer PRIMARY KEY,
-    content text NOT NULL,
-    embedding vector(1024) NOT NULL,
-    category text
-);
+   ```bash
+   uv run python 05-valkey-cache-memory/load_travel_knowledge_base.py --truncate
+   ```
 
-CREATE INDEX IF NOT EXISTS travel_kb_embedding_hnsw_idx
-    ON travel_knowledge_base USING hnsw (embedding vector_cosine_ops);
+2. Ask the agent two questions in one session:
+
+   ```bash
+   uv run python 05-valkey-cache-memory/agent.py --session trip "What is Sydney known for?"
+   uv run python 05-valkey-cache-memory/agent.py --session trip "What food should I try there?"
+   ```
+
+   The second run prints `2 earlier messages restored` or more, and answers "there" from the
+   first question. Each run is a new process, so the memory comes from Valkey, not from Python.
+
+3. Start the chat app:
+
+   ```bash
+   uv run streamlit run 05-valkey-cache-memory/app.py
+   ```
+
+   Ask a question, then ask it again in other words. Every turn lists the cache check:
+
+   - `miss`: no stored question was similar enough. The agent answers (a few seconds) and its
+     final text is stored for one hour.
+   - `hit, similarity 0.97, 41 ms`: a stored question matched. The stored answer appears at once
+     and the model is not called.
+
+   The sidebar shows the session ID. "New conversation" starts a new session.
+
+## How the semantic cache works
+
+`SemanticCache(client, threshold=0.90, ttl_seconds=3600)` creates this index when it is missing:
+
+```text
+FT.CREATE semantic_cache ON HASH PREFIX 1 cache: SCHEMA
+  question TEXT answer TEXT
+  embedding VECTOR HNSW 6 TYPE FLOAT32 DIM 1024 DISTANCE_METRIC COSINE
 ```
 
-The HNSW index uses cosine distance (`<=>` operator) for fast approximate nearest-neighbour lookup.
+- `store(question, answer)` embeds the question with Titan V2 and writes a hash
+  `cache:<sha-256 of the question>` with an expiry. Storing the same question again replaces it.
+- `lookup(question)` embeds the question and runs a one-nearest-neighbor search. Similarity is
+  `1 - cosine distance`. The result is a hit when similarity is at least the threshold, and
+  `None` otherwise.
 
-## Knowledge base embeddings
+Choose the threshold by what a wrong hit costs. At 0.90 a paraphrase hits and a different
+question misses. A lower threshold hits more often and sometimes returns the answer to a
+different question.
 
-`travel_knowledge_base.csv` ships with embeddings already computed using `amazon.titan-embed-text-v2:0` at 1024 dimensions. Do **not** use `amazon.titan-embed-text-v1` (1536-dim) — the precomputed vectors will not match.
+The cache is keyed by the text of the question and is shared by every session. It suits
+self-contained questions. A follow-up such as "What food should I try there?" depends on the
+conversation, so another session that asks it in the same words would get that stored answer.
+The app does not store an answer when a tool returned an error. A cache hit skips the agent, so
+the agent's memory does not contain that turn.
 
-To regenerate the knowledge base from scratch:
+## How the memory works
 
-1. Embed column 2 (the `content` column) of the CSV via `amazon.titan-embed-text-v2:0` with `"dimensions": 1024, "normalize": true` in the invoke-model body.
-2. Write the resulting float list back to column 3.
-3. Re-run `load_travel_knowledge_base.py --truncate`.
+`ValkeySessionRepository` implements every abstract method of the Strands `SessionRepository`
+and is used through `RepositorySessionManager`. Every value is JSON, and every key expires 24
+hours after the conversation's last write.
 
-## Semantic cache flow
+| Key | Value | Written by |
+|-----|-------|------------|
+| `session:<id>` | The session | `create_session` |
+| `session:<id>:agent:<agent_id>` | The agent: state and conversation manager | `create_agent`, `update_agent` |
+| `session:<id>:agent:<agent_id>:message:<n>` | Message number `n`, from 0 | `create_message`, `update_message` |
+| `session:<id>:agent:<agent_id>:messages` | Sorted set of message numbers, for order | `create_message` |
 
-When a user submits a query the app:
+`read_session`, `read_agent` and `read_message` read the keys above. `list_messages` reads the
+sorted set by rank for `offset` and `limit`, then the message keys. Tool calls and results are
+stored as they are: an assistant `toolUse` message and the user `toolResult` message that answers
+it. IDs may hold only letters, digits, `_`, `.` and `-`, so one ID can never reach another
+session's keys.
 
-1. Generates a 1024-dim embedding for the query text (Bedrock, Titan v2).
-2. Checks Valkey for a cached vector-search result keyed by a SHA-256 hash of the normalised query text (**cache hit** — sub-millisecond retrieval).
-3. On a cache miss, queries Aurora PostgreSQL with the `<=>` cosine operator and caches the result in Valkey (TTL 1 hour).
-4. Passes the retrieved context plus the user's stored preferences and chat history to the generation model and streams the response.
+## Run it locally
 
-The sidebar shows live hit/miss counters and average retrieval latencies so you can observe the speedup on repeated queries.
+You need Python 3.13, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
+pgvector 0.8 or later, a Valkey 9 with the search module (for example the
+`valkey/valkey-bundle:9.1.6` container), and AWS credentials that can call
+`amazon.titan-embed-text-v2:0` and `global.anthropic.claude-haiku-5-5` in your Region.
 
-## Environment variables
+```bash
+uv sync --locked
+export AWS_REGION=us-west-2
+export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
+export VALKEY_HOST=localhost VALKEY_PORT=6379 VALKEY_TLS=false
+```
 
-| Variable | Default | Description |
-|---|---|---|
-| `DB_HOST` | (required) | Aurora PostgreSQL endpoint |
-| `DB_PORT` | `5432` | PostgreSQL port |
-| `DB_NAME` | (required) | Database name |
-| `DB_USER` | (required) | Database user |
-| `DB_PASSWORD` | (required) | Database password |
-| `AWS_REGION` | `us-west-2` | AWS region for Bedrock API calls |
-| `ELASTICACHE_HOST` | (required) | ElastiCache primary endpoint (no port) |
-| `ELASTICACHE_PORT` | `6379` | ElastiCache port |
-| `BEDROCK_EMBEDDING_MODEL_ID` | `amazon.titan-embed-text-v2:0` | Bedrock embedding model |
-| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock generation model — override with e.g. `global.anthropic.claude-sonnet-5` |
+`env.example` lists these variables. Set `PGSSLMODE=disable` only for a local database without
+TLS; the default is `require`.
+
+## Tool contract
+
+```python
+search_travel_knowledge(query: str, k: int = 5) -> dict
+```
+
+Returns `{"results": [{"id", "content", "category", "distance"}]}` ordered by cosine distance,
+nearest first. `k` is clamped to 1 through 10. It returns `{"error": ..., "fix": ...}` instead of
+raising when the query is blank, `PGHOST` is not set, the database is unreachable, or
+`travel_knowledge_base` does not exist (run `load_travel_knowledge_base.py`).
+
+## Tests
+
+```bash
+uv run pytest tests/test_valkey_memory.py tests/test_travel_tool.py tests/test_valkey_app.py
+```
+
+These run without Valkey: the memory tests use `fakeredis`, and the travel tests need
+PostgreSQL (`PGHOST`). `tests/test_valkey_cache.py` runs its search tests against the Valkey in
+`VALKEY_HOST` and skips them when it is unset.

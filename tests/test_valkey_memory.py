@@ -1,0 +1,356 @@
+"""Tests for lab 5's Valkey session repository and the agent that uses it, on fakeredis."""
+
+import copy
+import json
+import sys
+from pathlib import Path
+
+import fakeredis
+import pytest
+from strands import tool
+from strands.models import Model
+from strands.types.exceptions import SessionException
+from strands.types.session import Session, SessionAgent, SessionMessage, SessionType
+
+LAB = "05-valkey-cache-memory"
+LAB_DIR = Path(__file__).resolve().parent.parent / LAB
+DAY_SECONDS = 24 * 60 * 60
+
+TOOL_USE = {"toolUseId": "t1", "name": "search_travel_knowledge", "input": {"query": "Sydney"}}
+TOOL_RESULT = {
+    "toolUseId": "t1",
+    "status": "success",
+    "content": [{"text": json.dumps({"results": [{"id": 1}]})}, {"json": {"n": 1}}],
+}
+TOOL_TURN = [
+    {"role": "user", "content": [{"text": "Tell me about Sydney"}]},
+    {"role": "assistant", "content": [{"text": "Let me look."}, {"toolUse": TOOL_USE}]},
+    {"role": "user", "content": [{"toolResult": TOOL_RESULT}]},
+    {"role": "assistant", "content": [{"text": "Sydney has thermal spas."}]},
+]
+
+
+@pytest.fixture
+def client():
+    return fakeredis.FakeValkey()
+
+
+@pytest.fixture
+def memory(load_lab_module, monkeypatch):
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    return load_lab_module(LAB, "memory")
+
+
+@pytest.fixture
+def repository(memory, client):
+    return memory.ValkeySessionRepository(client)
+
+
+def make_session(session_id="s1"):
+    return Session(session_id=session_id, session_type=SessionType.AGENT)
+
+
+def make_agent(agent_id="travel-agent"):
+    return SessionAgent(agent_id=agent_id, state={"k": "v"}, conversation_manager_state={})
+
+
+def test_a_session_round_trips_and_an_unknown_one_reads_as_none(repository):
+    session = make_session()
+
+    assert repository.create_session(session) == session
+    assert repository.read_session("s1") == session
+    assert repository.read_session("missing") is None
+
+
+def test_creating_a_session_twice_fails_without_overwriting_it(repository):
+    repository.create_session(make_session())
+
+    with pytest.raises(SessionException, match="Session s1 already exists"):
+        repository.create_session(make_session())
+
+
+def test_an_agent_round_trips_and_an_unknown_one_reads_as_none(repository):
+    repository.create_session(make_session())
+    agent = make_agent()
+
+    repository.create_agent("s1", agent)
+
+    assert repository.read_agent("s1", "travel-agent") == agent
+    assert repository.read_agent("s1", "other") is None
+
+
+def test_updating_an_agent_keeps_its_creation_time(repository):
+    repository.create_session(make_session())
+    original = make_agent()
+    repository.create_agent("s1", original)
+    changed = make_agent()
+    changed.state = {"k": "new"}
+    changed.created_at = "2000-01-01T00:00:00+00:00"
+
+    repository.update_agent("s1", changed)
+
+    stored = repository.read_agent("s1", "travel-agent")
+    assert stored.state == {"k": "new"}
+    assert stored.created_at == original.created_at
+
+
+def test_updating_an_agent_that_does_not_exist_fails(repository):
+    with pytest.raises(SessionException, match="Agent travel-agent in session s1 does not exist"):
+        repository.update_agent("s1", make_agent())
+
+
+def store_conversation(repository, messages=TOOL_TURN):
+    repository.create_session(make_session())
+    repository.create_agent("s1", make_agent())
+    for index, message in enumerate(messages):
+        repository.create_message(
+            "s1", "travel-agent", SessionMessage.from_message(copy.deepcopy(message), index)
+        )
+
+
+def test_a_tool_use_conversation_comes_back_in_order_with_identical_content(repository):
+    store_conversation(repository)
+
+    listed = repository.list_messages("s1", "travel-agent")
+
+    assert [item.message_id for item in listed] == [0, 1, 2, 3]
+    assert [item.to_message() for item in listed] == TOOL_TURN
+    assert repository.read_message("s1", "travel-agent", 1).message == TOOL_TURN[1]
+
+
+def test_more_than_ten_messages_stay_in_numeric_order(repository):
+    texts = [{"role": "user" if n % 2 == 0 else "assistant", "content": [{"text": str(n)}]}
+             for n in range(12)]
+    store_conversation(repository, texts)
+
+    listed = repository.list_messages("s1", "travel-agent")
+
+    assert [item.message_id for item in listed] == list(range(12))
+
+
+def test_list_messages_pages_by_offset_and_limit(repository):
+    store_conversation(repository)
+
+    page = repository.list_messages("s1", "travel-agent", limit=2, offset=1)
+    tail = repository.list_messages("s1", "travel-agent", offset=3)
+
+    assert [item.message_id for item in page] == [1, 2]
+    assert [item.message_id for item in tail] == [3]
+    assert repository.list_messages("s1", "travel-agent", limit=2, offset=9) == []
+
+
+def test_bytes_in_a_message_survive_the_json_round_trip(repository):
+    picture = {"format": "png", "source": {"bytes": b"\x89P"}}
+    image = {"role": "user", "content": [{"image": picture}]}
+    store_conversation(repository, [image])
+
+    assert repository.read_message("s1", "travel-agent", 0).message == image
+
+
+def test_a_missing_message_reads_as_none(repository):
+    store_conversation(repository)
+
+    assert repository.read_message("s1", "travel-agent", 99) is None
+
+
+def test_redacting_a_message_keeps_its_creation_time_and_replaces_its_content(repository):
+    store_conversation(repository)
+    original = repository.read_message("s1", "travel-agent", 3)
+    redacted = SessionMessage.from_dict(original.to_dict())
+    redacted.redact_message = {"role": "assistant", "content": [{"text": "[redacted]"}]}
+    redacted.created_at = "2000-01-01T00:00:00+00:00"
+
+    repository.update_message("s1", "travel-agent", redacted)
+
+    stored = repository.read_message("s1", "travel-agent", 3)
+    assert stored.to_message()["content"] == [{"text": "[redacted]"}]
+    assert stored.created_at == original.created_at
+
+
+def test_updating_a_message_that_does_not_exist_fails(repository):
+    store_conversation(repository)
+
+    with pytest.raises(SessionException, match="Message 9 does not exist"):
+        repository.update_message(
+            "s1", "travel-agent", SessionMessage.from_message(TOOL_TURN[0], 9)
+        )
+
+
+def test_listing_the_messages_of_an_unknown_agent_fails(repository):
+    with pytest.raises(SessionException, match="Agent travel-agent in session s1 does not exist"):
+        repository.list_messages("s1", "travel-agent")
+
+
+def test_the_keys_follow_the_documented_layout_and_expire_after_24_hours(repository, client):
+    store_conversation(repository)
+
+    keys = {key.decode() for key in client.keys("*")}
+
+    prefix = "session:s1:agent:travel-agent"
+    assert keys == {
+        "session:s1",
+        prefix,
+        f"{prefix}:messages",
+        *(f"{prefix}:message:{n}" for n in range(4)),
+    }
+    for key in keys:
+        assert 0 < client.ttl(key) <= DAY_SECONDS
+
+
+def test_a_new_message_renews_the_expiry_of_the_whole_conversation(repository, client):
+    store_conversation(repository)
+    client.expire("session:s1:agent:travel-agent:message:0", 60)
+
+    repository.create_message(
+        "s1", "travel-agent", SessionMessage.from_message(TOOL_TURN[0], 4)
+    )
+
+    assert client.ttl("session:s1:agent:travel-agent:message:0") > DAY_SECONDS - 60
+
+
+def test_writing_an_earlier_message_number_drops_the_stale_tail(repository, client):
+    store_conversation(repository)
+
+    repository.create_message(
+        "s1", "travel-agent", SessionMessage.from_message(TOOL_TURN[2], 2)
+    )
+
+    listed = repository.list_messages("s1", "travel-agent")
+    assert [item.message_id for item in listed] == [0, 1, 2]
+    assert not client.exists("session:s1:agent:travel-agent:message:3")
+
+
+@pytest.mark.parametrize("bad", ["a:b", "a b", "", "a*"])
+def test_an_id_that_could_collide_with_another_key_is_rejected(repository, bad):
+    with pytest.raises(ValueError, match="session_id"):
+        repository.read_session(bad)
+    with pytest.raises(ValueError, match="agent_id"):
+        repository.read_agent("s1", bad)
+
+
+def test_the_repository_and_session_manager_are_the_strands_types(memory, repository):
+    from strands.session import RepositorySessionManager, SessionRepository
+
+    manager = RepositorySessionManager(session_id="s1", session_repository=repository)
+
+    assert isinstance(repository, SessionRepository)
+    assert manager.session.session_id == "s1"
+
+
+class ScriptedModel(Model):
+    """A model that plays back scripted turns and records the messages it was sent."""
+
+    def __init__(self, turns):
+        self.turns = list(turns)
+        self.requests = []
+
+    def update_config(self, **model_config):
+        return None
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.requests.append(copy.deepcopy(messages))
+        for event in self.turns.pop(0):
+            yield event
+
+
+def text_turn(text):
+    return [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockStart": {"start": {}}},
+        {"contentBlockDelta": {"delta": {"text": text}}},
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "end_turn"}},
+    ]
+
+
+def tool_turn(tool_use):
+    return [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockStart": {"start": {"toolUse": {
+            "toolUseId": tool_use["toolUseId"], "name": tool_use["name"]}}}},
+        {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(tool_use["input"])}}}},
+        {"contentBlockStop": {}},
+        {"messageStop": {"stopReason": "tool_use"}},
+    ]
+
+
+@tool
+def search_travel_knowledge(query: str, k: int = 5) -> dict:
+    """Stand-in for the lab's knowledge base search."""
+    return {"results": [{"id": 1, "content": f"about {query}"}]}
+
+
+@pytest.fixture
+def lab_agent(load_lab_module, monkeypatch):
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    for name in ("agent", "memory"):
+        sys.modules.pop(name, None)
+    module = load_lab_module(LAB, "agent")
+    monkeypatch.setattr(module, "search_travel_knowledge", search_travel_knowledge)
+    yield module
+    sys.modules.pop("memory", None)
+
+
+def role_and_content(messages):
+    """Drop the bookkeeping Strands adds to saved messages (tracking ID, usage metadata)."""
+    return [{"role": m["role"], "content": m["content"]} for m in messages]
+
+
+def use_model(lab_agent, monkeypatch, *turns):
+    model = ScriptedModel(turns)
+    monkeypatch.setattr(lab_agent, "agent_model", lambda model_id: model)
+    return model
+
+
+def test_the_agent_uses_haiku_with_the_search_tool_and_a_fixed_agent_id(
+    lab_agent, client, monkeypatch
+):
+    from workshop_common.pins import CLAUDE_HAIKU
+
+    chosen = []
+    model = ScriptedModel([])
+    monkeypatch.setattr(lab_agent, "agent_model", lambda model_id: chosen.append(model_id) or model)
+
+    agent = lab_agent.build_agent("s1", client=client)
+
+    assert chosen == [CLAUDE_HAIKU]
+    assert agent.tool_names == ["search_travel_knowledge"]
+    assert agent.agent_id == "travel-agent"
+
+
+def test_a_tool_use_turn_is_saved_and_a_new_agent_in_the_same_session_sees_it(
+    lab_agent, client, monkeypatch
+):
+    model = use_model(
+        lab_agent, monkeypatch,
+        tool_turn(TOOL_USE), text_turn("Sydney has thermal spas."), text_turn("It is warm."),
+    )
+    first = lab_agent.build_agent("s1", client=client)
+    first("Tell me about Sydney")
+    saved = copy.deepcopy(first.messages)
+
+    second = lab_agent.build_agent("s1", client=client)
+
+    assert [message["role"] for message in saved] == ["user", "assistant", "user", "assistant"]
+    assert "toolUse" in saved[1]["content"][-1] and "toolResult" in saved[2]["content"][0]
+    assert second.messages == saved
+    second("And the weather?")
+    sent = role_and_content(model.requests[-1])
+    assert sent[:4] == role_and_content(saved)
+    assert sent[-1]["content"] == [{"text": "And the weather?"}]
+
+
+def test_a_different_session_starts_empty(lab_agent, client, monkeypatch):
+    use_model(lab_agent, monkeypatch, text_turn("Hello."))
+    lab_agent.build_agent("s1", client=client)("Hi")
+
+    other = lab_agent.build_agent("s2", client=client)
+
+    assert other.messages == []

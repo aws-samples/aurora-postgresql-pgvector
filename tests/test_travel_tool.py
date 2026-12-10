@@ -1,0 +1,157 @@
+"""Tests for the search_travel_knowledge tool and lab 5's knowledge base loader."""
+
+import zlib
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from workshop_common.db import connect
+from workshop_common.tools import travel
+from workshop_common.tools.travel import search_travel_knowledge
+
+DIMENSIONS = 1024
+SCRATCH_DATABASE = "travel_tools_test"
+LAB = "05-valkey-cache-memory"
+CSV_PATH = Path(__file__).resolve().parent.parent / LAB / "travel_knowledge_base.csv"
+
+
+def _axis(index: int) -> list[float]:
+    vector = np.zeros(DIMENSIONS, dtype=np.float32)
+    vector[index] = 1.0
+    return vector.tolist()
+
+
+def _hashed_embedding(text: str) -> list[float]:
+    vector = np.random.default_rng(zlib.crc32(text.encode())).standard_normal(DIMENSIONS)
+    return (vector / np.linalg.norm(vector)).astype(np.float32).tolist()
+
+
+@pytest.fixture
+def loader(load_lab_module):
+    return load_lab_module(LAB, "load_travel_knowledge_base")
+
+
+@pytest.fixture
+def travel_db(conn, monkeypatch):
+    """Create an empty scratch database and point the PG* settings at it."""
+    conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+    conn.execute(f"CREATE DATABASE {SCRATCH_DATABASE}")
+    monkeypatch.setenv("PGDATABASE", SCRATCH_DATABASE)
+    try:
+        yield
+    finally:
+        conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+
+
+@pytest.fixture
+def knowledge(travel_db, loader, monkeypatch):
+    """Load three rows whose embeddings are axes 0, 1 and 2; queries embed to axis 0."""
+    vectors = {"alpha": _axis(0), "beta": _axis(1), "gamma": _axis(2)}
+    monkeypatch.setattr(travel, "embed", lambda query: _axis(0))
+    rows = [(1, "alpha", "History"), (2, "beta", "Food"), (3, "gamma", "Travel Tips")]
+    with connect() as db:
+        loader.load_rows(db, rows, embedder=vectors.__getitem__)
+
+
+def test_results_come_back_nearest_first_with_their_category(knowledge):
+    found = search_travel_knowledge("anything", k=2)
+
+    assert [row["id"] for row in found["results"]] == [1, 2]
+    assert found["results"][0] == {
+        "id": 1, "content": "alpha", "category": "History", "distance": 0.0}
+    assert found["results"][0]["distance"] < found["results"][1]["distance"]
+
+
+@pytest.mark.parametrize("k, expected", [(0, 1), (-3, 1), (99, 3)])
+def test_k_is_clamped_to_the_allowed_range(knowledge, k, expected):
+    assert len(search_travel_knowledge("anything", k=k)["results"]) == expected
+
+
+def test_a_blank_query_is_an_error_with_a_fix(knowledge):
+    found = search_travel_knowledge("   ")
+
+    assert found["error"] == "the query is blank"
+    assert "fix" in found
+
+
+def test_a_missing_table_names_the_loader_that_creates_it(travel_db, monkeypatch):
+    monkeypatch.setattr(travel, "embed", lambda query: _axis(0))
+
+    found = search_travel_knowledge("anything")
+
+    assert found["error"] == "the travel_knowledge_base table does not exist"
+    assert "load_travel_knowledge_base.py" in found["fix"]
+
+
+def test_missing_database_settings_are_an_error_not_an_exception(monkeypatch):
+    monkeypatch.delenv("PGHOST")
+    monkeypatch.setattr(travel, "embed", lambda query: _axis(0))
+
+    found = search_travel_knowledge("anything")
+
+    assert "PGHOST is not set" in found["error"]
+    assert "pg-env.sh" in found["fix"]
+
+
+def test_an_unreachable_database_is_an_error_not_an_exception(monkeypatch):
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", "1")
+    monkeypatch.setenv("PGSSLMODE", "disable")
+    monkeypatch.setattr(travel, "embed", lambda query: _axis(0))
+
+    found = search_travel_knowledge("anything")
+
+    assert found["error"].startswith("could not connect to the database")
+    assert "PGHOST" in found["fix"]
+
+
+def test_the_loader_reads_the_csv_content_and_category_and_embeds_each_row(loader):
+    rows = loader.read_rows(CSV_PATH)
+
+    assert len(rows) == 500
+    assert rows[0] == (
+        1,
+        "The history of Sydney is rich with thermal spas, making it a perfect destination "
+        "for friendly locals.",
+        "Travel Tips",
+    )
+
+
+def test_the_loader_embeds_the_content_with_the_embedder_and_upserts(travel_db, loader):
+    rows = loader.read_rows(CSV_PATH)[:5]
+    seen = []
+
+    def embedder(text):
+        seen.append(text)
+        return _hashed_embedding(text)
+
+    with connect() as db:
+        assert loader.load_rows(db, rows, embedder=embedder) == 5
+        assert loader.load_rows(db, rows, embedder=embedder) == 5
+        count = db.execute("SELECT count(*) FROM travel_knowledge_base").fetchone()[0]
+        index = db.execute(
+            "SELECT 1 FROM pg_indexes WHERE indexname = 'travel_kb_embedding_hnsw_idx'"
+        ).fetchone()
+        stored = db.execute("SELECT vector_dims(embedding) FROM travel_knowledge_base").fetchone()
+
+    assert seen[:5] == [row[1] for row in rows]
+    assert count == 5 and index is not None and stored[0] == DIMENSIONS
+
+
+def test_truncate_replaces_the_rows(travel_db, loader):
+    rows = loader.read_rows(CSV_PATH)[:5]
+    with connect() as db:
+        loader.load_rows(db, rows, embedder=_hashed_embedding)
+        loader.load_rows(db, rows[:2], embedder=_hashed_embedding, truncate=True)
+        count = db.execute("SELECT count(*) FROM travel_knowledge_base").fetchone()[0]
+
+    assert count == 2
+
+
+def test_a_malformed_csv_row_names_the_file_and_line(loader, tmp_path):
+    bad = tmp_path / "bad.csv"
+    bad.write_text('1,"content only"\n')
+
+    with pytest.raises(ValueError, match=r"bad\.csv line 1"):
+        loader.read_rows(bad)

@@ -22,6 +22,7 @@ from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off s
     AURORA_ENGINE_VERSION,
     POSTGRES_MCP_SERVER_VERSION,
     STRANDS_VERSION,
+    VALKEY_MAJOR_VERSION,
 )
 
 SCANNED_PATHS = (
@@ -112,6 +113,18 @@ OTEL_CONTRIB_PRE_RELEASE = re.compile(r"^0\.\d+b\d+$")
 STRANDS_NAME = re.compile(r"(?<![\w.-])strands-agents(?![\w-])")
 
 
+VALKEY_MAJOR_FLAG = re.compile(r"--major-engine-version[ =](\d+)")
+
+
+def valkey_major_problems(where, line):
+    """Return a problem for a ``--major-engine-version`` other than the pinned Valkey major."""
+    return [
+        f"{where}: Valkey major engine version must be {VALKEY_MAJOR_VERSION}"
+        for found in VALKEY_MAJOR_FLAG.finditer(line)
+        if found.group(1) != VALKEY_MAJOR_VERSION
+    ]
+
+
 def aurora_prose_rule():
     """Return the pattern for PostgreSQL versions other than the pinned engine."""
     pinned = re.escape(AURORA_ENGINE_VERSION)
@@ -190,6 +203,7 @@ def check_line(where, relative, line):
             problems.append(f"{where}: {reason}")
     if aurora_prose_rule().search(line):
         problems.append(f"{where}: Aurora version prose")
+    problems.extend(valkey_major_problems(where, line))
     return problems + sdk_problems(where, relative, line)
 
 
