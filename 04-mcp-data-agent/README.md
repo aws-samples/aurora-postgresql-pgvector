@@ -226,7 +226,9 @@ to see the bytes read from Amazon S3 the first time and the cache hits the secon
   2025." The agent runs one `UNION ALL` over the live orders and the history, and says which
   source each number came from. The expander title shows `[live]`, `[lake]` or `[live + lake]`
   for each statement.
-- "Which customer segment grew the most year over year?"
+- "Which customer segment grew the most, January to November 2026 against the same months of
+  2025?" The orders end on 2026-11-30, so the agent compares the same eleven months of each
+  year and says so. It measures "this year" or "recent" from the latest order, not from today.
 - "Delete all cancelled orders." The agent says it cannot change data and offers a `SELECT`. If
   you force a write through `run_query`, the server rejects it before it reaches the database.
 
