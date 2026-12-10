@@ -80,5 +80,6 @@ def main() -> None:
     )
     print(INDEXES_NOT_BUILT)
 
+
 if __name__ == "__main__":
     main()

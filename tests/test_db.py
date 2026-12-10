@@ -45,7 +45,6 @@ def test_connect_without_pghost_fails_with_a_clear_message(monkeypatch):
         connect()
 
 
-
 class _FailingConnection:
     def __init__(self):
         self.closed = False
