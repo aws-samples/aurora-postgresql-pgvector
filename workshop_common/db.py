@@ -26,11 +26,15 @@ def connect(*, autocommit: bool = True) -> psycopg.Connection:
             "the database connection settings."
         )
     conn = psycopg.connect(sslmode=os.environ.get("PGSSLMODE", "require"), autocommit=autocommit)
-    installed = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-    if installed:
-        register_vector(conn)
-    if not autocommit:
-        conn.rollback()
+    try:
+        installed = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
+        if installed:
+            register_vector(conn)
+        if not autocommit:
+            conn.rollback()
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 

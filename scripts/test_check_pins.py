@@ -448,3 +448,42 @@ def test_isolated_mode_run_imports_pins_from_any_directory(tmp_path):
         cwd=tmp_path, capture_output=True, text=True, check=False)
     assert "ModuleNotFoundError" not in result.stderr, result.stderr
     assert result.stdout.splitlines()[-1].startswith("check_pins: ")
+
+
+# --- Lock pre-releases ------------------------------------------------------------------------
+
+def lock_entry(name, version):
+    return f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ registry = "x" }}\n'
+
+
+def prerelease_problems(checker, tmp_path, name, version):
+    found = problems_for(checker, tmp_path, "uv.lock", lock_entry(name, version))
+    return [p for p in found if "pre-release" in p]
+
+
+def test_current_lock_has_no_disallowed_pre_release():
+    module = load_checker()
+    found = [p for p in module.check_file(REPO / "uv.lock") if "pre-release" in p]
+    assert found == []
+
+
+@pytest.mark.parametrize("name,version", [
+    ("requests", "2.0.0b1"),
+    ("requests", "2.0.0rc1"),
+    ("requests", "2.0.0a3"),
+    ("requests", "2.0.0.dev4"),
+    ("opentelemetry-sdk", "1.0.0rc1"),
+    ("opentelemetry-sdk", "1.40.0b2"),
+])
+def test_pre_release_in_lock_is_flagged(checker, tmp_path, name, version):
+    found = prerelease_problems(checker, tmp_path, name, version)
+    assert len(found) == 1 and f"{name} {version}" in found[0], found
+
+
+@pytest.mark.parametrize("name,version", [
+    ("opentelemetry-instrumentation", "0.67b1"),
+    ("requests", "2.34.0"),
+    ("python-dateutil", "2.9.0.post0"),
+])
+def test_allowed_versions_in_lock_pass(checker, tmp_path, name, version):
+    assert prerelease_problems(checker, tmp_path, name, version) == []

@@ -1,5 +1,6 @@
 """Tests for workshop_common.db against a real PostgreSQL with pgvector."""
 
+import psycopg
 import pytest
 
 from workshop_common.db import connect, table_exists
@@ -42,3 +43,23 @@ def test_connect_without_pghost_fails_with_a_clear_message(monkeypatch):
     with pytest.raises(RuntimeError, match="PGHOST"):
         connect()
 
+
+
+class _FailingConnection:
+    def __init__(self):
+        self.closed = False
+
+    def execute(self, *args, **kwargs):
+        raise psycopg.OperationalError("extension lookup failed")
+
+    def close(self):
+        self.closed = True
+
+
+def test_connect_closes_the_connection_when_setup_fails(monkeypatch):
+    failing = _FailingConnection()
+    monkeypatch.setenv("PGHOST", "localhost")
+    monkeypatch.setattr(psycopg, "connect", lambda **kwargs: failing)
+    with pytest.raises(psycopg.OperationalError, match="extension lookup failed"):
+        connect()
+    assert failing.closed

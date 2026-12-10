@@ -44,3 +44,8 @@ def test_word_boundary_is_preferred_over_a_mid_word_cut():
 def test_invalid_size_or_overlap_fails_fast(size, overlap):
     with pytest.raises(ValueError, match="overlap"):
         chunk_text("text", size=size, overlap=overlap)
+
+
+def test_whitespace_gap_never_yields_an_empty_chunk():
+    chunks = chunk_text("a" + " " * 2000 + "b")
+    assert chunks and all(chunk for chunk in chunks)

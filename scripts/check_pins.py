@@ -93,6 +93,9 @@ SDK_CODE = re.compile(r"^\s*(?:import|from)\s+(?:langchain\w*|anthropic(?!\w))")
 SDK_REQUIREMENT = re.compile(r"""^\s*["']?(?:langchain[\w-]*|anthropic)(?![\w.])""")
 SDK_PIP = re.compile(r"pip3?\s+install\b[^\n]*\s(?:langchain[\w-]*|anthropic)(?![\w.])")
 LOCK_VERSION_LINE = f'version = "{STRANDS_VERSION}"'
+LOCK_ENTRY = re.compile(r'^name = "([^"]+)"\nversion = "([^"]+)"', re.MULTILINE)
+PRE_RELEASE = re.compile(r"\d(?:a|b|rc)\d*(?:\.|$)|\.?dev\d*(?:\.|$)")
+OTEL_CONTRIB_PRE_RELEASE = re.compile(r"^0\.\d+b\d+$")
 STRANDS_NAME = re.compile(r"(?<![\w.-])strands-agents(?![\w-])")
 
 
@@ -205,6 +208,19 @@ def check_strands(relative, lines):
     return problems
 
 
+def check_lock_pre_releases(relative, text):
+    """Return a problem for each locked package at a pre-release version not allowed."""
+    problems = []
+    for match in LOCK_ENTRY.finditer(text):
+        name, version = match.groups()
+        # OpenTelemetry Python contrib: no stable channel upstream; pinned through strands-agents.
+        allowed = name.startswith("opentelemetry-") and OTEL_CONTRIB_PRE_RELEASE.match(version)
+        if PRE_RELEASE.search(version) and not allowed:
+            number = text.count("\n", 0, match.start()) + 1
+            problems.append(f"{relative}:{number}: pre-release {name} {version} in the lock")
+    return problems
+
+
 def notebook_units(relative, text):
     """Return ``(where, line)`` pairs from each notebook cell's source and any problems."""
     try:
@@ -230,6 +246,8 @@ def check_file(file):
         lines = text.splitlines()
         units, problems = [(f"{relative}:{n}", line) for n, line in enumerate(lines, 1)], []
         problems.extend(check_strands(relative, lines))
+        if relative.endswith("uv.lock"):
+            problems.extend(check_lock_pre_releases(relative, text))
     for where, line in units:
         problems.extend(check_line(where, relative, line))
     return problems

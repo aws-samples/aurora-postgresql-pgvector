@@ -52,7 +52,9 @@ def chunk_text(text: str, *, size: int = 1000, overlap: int = 150) -> list[str]:
     start = 0
     while text:
         end = _cut_point(text, start, size)
-        chunks.append(text[start:end].strip())
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
         if end >= len(text):
             break
         start = max(_next_start(text, end, overlap), start + 1)
