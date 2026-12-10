@@ -20,3 +20,20 @@ def conn():
         bootstrap.execute("CREATE EXTENSION IF NOT EXISTS vector")
     with connect() as connection:
         yield connection
+
+
+@pytest.fixture
+def load_lab_module():
+    """Return a loader for a module in a lab directory (lab names have hyphens: not importable)."""
+    import importlib.util
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+
+    def load(lab: str, name: str):
+        spec = importlib.util.spec_from_file_location(f"{lab}.{name}", root / lab / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    return load

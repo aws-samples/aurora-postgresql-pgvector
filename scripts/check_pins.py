@@ -51,7 +51,6 @@ REMOVED_LAB_DIRS = (
     "09-knowledge-base-agent",
     "10-capstone-agent",
 )
-NON_CLAUDE_DIRS = ("02-agentic-rag/question-answering-opensource",)
 SDK_BANNED_PREFIXES = (
     "02-agentic-rag/", "03-aurora-ml/chatbot-legacy/", "05-valkey-cache-memory/",
     "workshop_common/")
@@ -129,11 +128,6 @@ def check_scan_roots():
     return [f"{name}: scan root missing" for name in SCANNED_PATHS if not (ROOT / name).exists()]
 
 
-def is_non_claude(relative):
-    """Return True for labs that call non-Bedrock models and may set sampling."""
-    return any(relative.startswith(prefix) for prefix in NON_CLAUDE_DIRS)
-
-
 def sdk_banned(relative):
     """Return True where LangChain and the Anthropic SDK must not appear."""
     return relative in SDK_BANNED_FILES or relative.startswith(SDK_BANNED_PREFIXES)
@@ -174,7 +168,7 @@ def sampling_hit(line):
 def check_line(where, relative, line):
     """Return the problems on one line of one file or notebook cell."""
     problems = model_problems(where, line)
-    if sampling_hit(line) and not is_non_claude(relative):
+    if sampling_hit(line):
         problems.append(f"{where}: sampling parameter on a Claude call")
     for reason, pattern in LINE_RULES:
         if pattern.search(line):

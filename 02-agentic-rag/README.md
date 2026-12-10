@@ -1,61 +1,147 @@
-# Retrieval Augmented Generation
+# Lab 2: agentic RAG with two retrievers
 
-This module contains three RAG examples that use Aurora PostgreSQL with pgvector as the retrieval store.
+This lab builds one Strands agent that answers questions from documents. The agent has two
+retrievers and decides which one to call:
 
-## Submodules
+- `search_documents` searches PDF chunks that you load into Amazon Aurora PostgreSQL with
+  pgvector.
+- `retrieve_from_knowledge_base` searches an Amazon Bedrock Knowledge Base (module 3, Knowledge
+  Base task).
 
-- `question-answering-opensource/` — Hugging Face embeddings and an open-source question-answering flow. Entry point: `streamlit run app.py`
-- `question-answering-bedrock/` — Amazon Bedrock embeddings and model selection (Claude Sonnet 5, Amazon Nova) through the Streamlit app. Entry points: `streamlit run rag_app.py` (recommended) or `streamlit run app.py`
-- `response-streaming/` — Bedrock-backed RAG with streaming responses. Entry points: `streamlit run streaming_app.py` (recommended) or `streamlit run app.py`
+The agent answers only from the passages the tools return, cites the source of every claim,
+searches again with different words when the results are weak, and says so when nothing relevant
+is found.
 
-## Shared Code
+## How the two retrievers differ
 
-`rag_shared.py` and `htmlTemplates.py` at this directory level are shared by all three apps. Each app adds `..` to `sys.path` at startup so these are importable without installation.
+| | pgvector in Aurora | Amazon Bedrock Knowledge Base |
+|---|---|---|
+| Who ingests | You: `ingest.py` reads the PDFs, splits them and calls Titan V2 | The Knowledge Base syncs its data source |
+| Chunking | You choose it: 1,000 characters with 150 overlap (`workshop_common/chunking.py`) | The Knowledge Base manages it |
+| Query | Your SQL: cosine distance on `rag.documents.embedding` | The `Retrieve` API |
+| Result | `source`, `chunk_no`, `content`, `distance` (smaller is closer) | `content`, `source_uri`, `score` (larger is closer) |
 
-## Common Database Setup
+The two stores hold different documents. `data/` has three PDFs:
 
-Enable pgvector in the target Aurora PostgreSQL database:
+| File | Where it goes |
+|------|---------------|
+| `Amazon Aurora FAQs.pdf` | Ingested into Aurora by default |
+| `Amazon Bedrock FAQs.pdf` | Ingested into Aurora by default |
+| `postgresql-16-US.pdf` | You upload it to the Knowledge Base's S3 bucket in the Knowledge Base task |
 
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
+A question about Aurora or Bedrock is answered from the database. A question about PostgreSQL 16
+is answered from the Knowledge Base. A question that needs both uses both tools.
 
-## Prerequisites
+## Files
 
-- Python 3.9 or higher
-- An AWS account with **Amazon Bedrock model access** enabled for the models you plan to use (see [Request access to an Amazon Bedrock foundation model](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html))
-- An Amazon Aurora PostgreSQL cluster with the `vector` extension installed
-- For the opensource app: a Hugging Face account and API token
+| File | Purpose |
+|------|---------|
+| `ingest.py` | Creates `rag.documents` and its HNSW index, then ingests PDFs |
+| `agent.py` | `build_agent(with_kb=...)` and a command-line entry point |
+| `app.py` | Streamlit chat that shows each tool call |
+| `env.example` | The environment variables the lab reads |
+| `../workshop_common/tools/rag.py` | The `search_documents` tool |
+| `../workshop_common/tools/kb.py` | The `retrieve_from_knowledge_base` tool |
 
-## Environment Setup
+## Run it in the workshop
 
-Each submodule ships an `env.example`. Copy it and fill in your values:
+Run every command from the repository root, in a terminal where you have run
+`source ~/.workshop/pg-env.sh`.
+
+1. Ingest the two FAQ PDFs (about 40 seconds):
+
+   ```bash
+   uv run python 02-agentic-rag/ingest.py
+   ```
+
+   The script prints the number of chunks stored for each file. To ingest other PDFs, name them:
+   `uv run python 02-agentic-rag/ingest.py path/to/file.pdf`. Running the script again for a file
+   replaces that file's rows, so the table never holds duplicates.
+
+2. Ask the agent one question from the command line:
+
+   ```bash
+   uv run python 02-agentic-rag/agent.py "How many copies of my data does Aurora keep?"
+   ```
+
+   The script prints each tool call with its result count, then the cited answer.
+
+3. Start the chat app:
+
+   ```bash
+   uv run streamlit run 02-agentic-rag/app.py
+   ```
+
+   Each answer shows an expander per tool call with the tool, the query and the number of
+   results. The sidebar uploader ingests more PDFs into Aurora.
+
+## Add the Knowledge Base
+
+In the module 3 Knowledge Base task you create the Knowledge Base and upload
+`02-agentic-rag/data/postgresql-16-US.pdf` to its bucket. Then set its ID in the terminal that
+starts the agent or the app:
 
 ```bash
-cp env.example .env
-# then edit .env
+export KB_ID=<your knowledge base id>
+uv run python 02-agentic-rag/agent.py --kb "What does the VACUUM command do?"
 ```
 
-The Bedrock-backed apps read standard PostgreSQL environment variables:
+In the app, `KB_ID` enables the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
+conversation when you switch the toggle. The tool calls the Knowledge Base in `AWS_REGION`, or in
+your session's Region when `AWS_REGION` is not set.
 
+## Run it locally
+
+You need Python 3.13, [uv](https://docs.astral.sh/uv/) 0.11.21, a PostgreSQL 18 database with
+pgvector 0.8 or later, and AWS credentials that can call `amazon.titan-embed-text-v2:0` and the
+Claude model the agent uses in your Region.
+
+```bash
+uv sync --locked
+export AWS_REGION=us-west-2
+export PGHOST=... PGPORT=5432 PGUSER=... PGPASSWORD=... PGDATABASE=...
 ```
-PGUSER=<username>
-PGPASSWORD=<password>
-PGHOST=<aurora-cluster-endpoint>
-PGPORT=5432
-PGDATABASE=<database-name>
-AWS_REGION=<aws-region>          # defaults to us-west-2
-BEDROCK_MODEL_ID=<model-id>      # optional override; see app README
+
+`env.example` lists these variables and `KB_ID`. Set `PGSSLMODE=disable` only for a local
+database without TLS; the default is `require`.
+
+## Tool contracts
+
+Both tools return a JSON-serializable dict. When a prerequisite is missing they return
+`{"error": ..., "fix": ...}` instead of raising, and the agent tells you the fix.
+
+```python
+search_documents(query: str, k: int = 5) -> dict
 ```
 
-The open-source app also accepts the older `PGVECTOR_*` env names.
+Returns `{"results": [{"source", "chunk_no", "content", "distance"}]}` ordered by cosine
+distance, nearest first. `k` is clamped to 1 through 10. `error` and `fix` are returned when the
+query is blank, `PGHOST` is not set, the database is unreachable, or `rag.documents` does not
+exist (run `ingest.py`, module 3, task 1). Other database errors raise.
 
-## Model IDs
+```python
+retrieve_from_knowledge_base(query: str, k: int = 5) -> dict
+```
 
-| Use | Default model ID |
-|-----|-----------------|
-| Generation (bedrock app) | `global.anthropic.claude-sonnet-5` (override: `global.anthropic.claude-sonnet-5`) |
-| Generation (streaming app) | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| Embeddings | `amazon.titan-embed-text-v2:0` (1024 dimensions) |
+Calls `bedrock-agent-runtime` `retrieve` for the Knowledge Base in `KB_ID` and returns
+`{"results": [{"content", "source_uri", "score"}]}`. `k` is clamped to 1 through 10 and sent as
+`numberOfResults`. `source_uri` is the S3 URI (or web URL) of the source document, or `null` when
+the Knowledge Base gives none. `error` and `fix` are returned when the query is blank, `KB_ID` is
+not set, or the Knowledge Base does not exist. Other service errors, such as access denied, raise.
 
-Override the generation model by setting `BEDROCK_MODEL_ID` in your `.env`.
+## `rag.documents`
+
+```sql
+CREATE TABLE rag.documents (
+    id bigserial PRIMARY KEY,
+    source text NOT NULL,        -- the file name
+    chunk_no int NOT NULL,       -- position in the file, from 0
+    content text NOT NULL,
+    embedding vector(1024) NOT NULL,
+    UNIQUE (source, chunk_no)
+);
+CREATE INDEX documents_embedding_idx ON rag.documents USING hnsw (embedding vector_cosine_ops);
+```
+
+Each file is ingested in one transaction: its old rows are deleted and the new chunks inserted,
+so a failure leaves the previous rows in place.

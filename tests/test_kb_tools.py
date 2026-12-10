@@ -1,0 +1,154 @@
+"""Tests for the retrieve_from_knowledge_base tool and the lab 2 agent's tool list."""
+
+import json
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from botocore.stub import Stubber
+
+from workshop_common.tools import kb
+from workshop_common.tools.kb import retrieve_from_knowledge_base
+
+KB_ID = "ABCDEFGHIJ"
+LAB = "02-agentic-rag"
+
+
+def _request(query: str, number: int) -> dict:
+    return {
+        "knowledgeBaseId": KB_ID,
+        "retrievalQuery": {"text": query},
+        "retrievalConfiguration": {"vectorSearchConfiguration": {"numberOfResults": number}},
+    }
+
+
+def _hit(text: str, location: dict, score: float) -> dict:
+    return {"content": {"type": "TEXT", "text": text}, "location": location, "score": score}
+
+
+S3 = {"type": "S3", "s3Location": {"uri": "s3://bucket/postgresql-16-US.pdf"}}
+
+
+@pytest.fixture
+def agent_runtime(monkeypatch):
+    """Point the tool at a stubbed bedrock-agent-runtime client and set KB_ID."""
+    client = boto3.client(
+        "bedrock-agent-runtime",
+        region_name="us-west-2",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    monkeypatch.setattr(kb, "agent_runtime_client", lambda: client)
+    monkeypatch.setenv("KB_ID", KB_ID)
+    with Stubber(client) as stubber:
+        yield stubber
+
+
+def test_retrieve_sends_the_exact_request_and_maps_the_response(agent_runtime):
+    agent_runtime.add_response(
+        "retrieve",
+        {"retrievalResults": [_hit("VACUUM reclaims storage.", S3, 0.83)]},
+        _request("what does vacuum do", 5),
+    )
+    result = retrieve_from_knowledge_base("what does vacuum do")
+
+    assert result == {
+        "results": [
+            {
+                "content": "VACUUM reclaims storage.",
+                "source_uri": "s3://bucket/postgresql-16-US.pdf",
+                "score": 0.83,
+            }
+        ]
+    }
+    agent_runtime.assert_no_pending_responses()
+    json.dumps(result)
+
+
+@pytest.mark.parametrize(("requested", "sent"), [(50, 10), (0, 1), (-1, 1), (3, 3)])
+def test_k_is_clamped_between_1_and_10(agent_runtime, requested, sent):
+    agent_runtime.add_response("retrieve", {"retrievalResults": []}, _request("q", sent))
+
+    assert retrieve_from_knowledge_base("q", k=requested) == {"results": []}
+    agent_runtime.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ({"type": "WEB", "webLocation": {"url": "https://a.example/doc"}}, "https://a.example/doc"),
+        ({"type": "CUSTOM", "customDocumentLocation": {"id": "doc-7"}}, None),
+    ],
+)
+def test_source_uri_follows_the_location_type(agent_runtime, location, expected):
+    agent_runtime.add_response(
+        "retrieve", {"retrievalResults": [_hit("text", location, 0.5)]}, _request("q", 5)
+    )
+
+    assert retrieve_from_knowledge_base("q")["results"][0]["source_uri"] == expected
+
+
+def test_missing_kb_id_returns_the_error_dict_without_calling_bedrock(monkeypatch):
+    monkeypatch.delenv("KB_ID", raising=False)
+
+    def fail():
+        raise AssertionError("no client may be built when KB_ID is unset")
+
+    monkeypatch.setattr(kb, "agent_runtime_client", fail)
+    result = retrieve_from_knowledge_base("anything")
+
+    assert "KB_ID" in result["error"]
+    assert "module 3" in result["fix"]
+    assert "Knowledge Base" in result["fix"]
+
+
+def test_blank_query_returns_the_error_dict(agent_runtime):
+    result = retrieve_from_knowledge_base("  ")
+
+    assert "blank" in result["error"]
+
+
+def test_unknown_knowledge_base_returns_the_error_dict(agent_runtime):
+    agent_runtime.add_client_error(
+        "retrieve", service_error_code="ResourceNotFoundException", http_status_code=404
+    )
+    result = retrieve_from_knowledge_base("anything")
+
+    assert KB_ID in result["error"]
+    assert "KB_ID" in result["fix"]
+
+
+def test_other_service_errors_are_raised(agent_runtime):
+    agent_runtime.add_client_error(
+        "retrieve", service_error_code="AccessDeniedException", http_status_code=403
+    )
+    with pytest.raises(ClientError, match="AccessDenied"):
+        retrieve_from_knowledge_base("anything")
+
+
+@pytest.mark.parametrize(
+    ("with_kb", "expected"),
+    [
+        (False, ["search_documents"]),
+        (True, ["search_documents", "retrieve_from_knowledge_base"]),
+    ],
+)
+def test_agent_exposes_the_tools_for_each_mode(load_lab_module, with_kb, expected):
+    agent = load_lab_module(LAB, "agent").build_agent(with_kb=with_kb)
+
+    assert agent.tool_names == expected
+
+
+def test_result_helpers_read_tool_blocks_and_describe_the_outcome(load_lab_module):
+    agent = load_lab_module(LAB, "agent")
+    use = {"toolUseId": "t1", "name": "x", "input": {}}
+    call = {"role": "assistant", "content": [{"toolUse": use}]}
+    done = {"toolUseId": "t1", "content": [{"text": json.dumps({"results": [1, 2]})}]}
+    failed = {"toolUseId": "t2", "content": [{"text": json.dumps({"error": "no table"})}]}
+    garbled = {"toolUseId": "t3", "content": [{"text": "boom"}]}
+
+    assert agent.tool_uses(call)[0]["name"] == "x"
+    assert agent.tool_results({"role": "user", "content": [{"toolResult": done}]}) == [done]
+    assert agent.describe_result(agent.parse_result(done)) == "2 results"
+    assert agent.describe_result(agent.parse_result(failed)) == "error: no table"
+    assert agent.describe_result(agent.parse_result(garbled)) == "error: boom"

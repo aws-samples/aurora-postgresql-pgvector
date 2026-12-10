@@ -1,0 +1,214 @@
+"""Tests for the search_documents tool and the lab 2 ingest functions on a real PostgreSQL."""
+
+import json
+import zlib
+from pathlib import Path
+
+import numpy as np
+import psycopg
+import pytest
+from pypdf import PdfWriter
+
+from workshop_common.db import connect
+from workshop_common.tools import rag
+from workshop_common.tools.rag import search_documents
+
+DIMENSIONS = 1024
+SCRATCH_DATABASE = "rag_tools_test"
+LAB = "02-agentic-rag"
+SAMPLE_PDF = Path(__file__).resolve().parent.parent / LAB / "data" / "Amazon Bedrock FAQs.pdf"
+
+
+def _axis(index: int) -> list[float]:
+    vector = np.zeros(DIMENSIONS, dtype=np.float32)
+    vector[index] = 1.0
+    return vector.tolist()
+
+
+def _hashed_embedding(text: str) -> list[float]:
+    vector = np.random.default_rng(zlib.crc32(text.encode())).standard_normal(DIMENSIONS)
+    return (vector / np.linalg.norm(vector)).astype(np.float32).tolist()
+
+
+@pytest.fixture
+def ingest(load_lab_module):
+    return load_lab_module(LAB, "ingest")
+
+
+@pytest.fixture
+def rag_db(conn, monkeypatch):
+    """Create an empty scratch database and point the PG* settings at it."""
+    conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+    conn.execute(f"CREATE DATABASE {SCRATCH_DATABASE}")
+    monkeypatch.setenv("PGDATABASE", SCRATCH_DATABASE)
+    try:
+        yield
+    finally:
+        conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+
+
+@pytest.fixture
+def documents(rag_db, ingest, monkeypatch):
+    """Ingest three one-chunk documents whose embeddings are axes 0, 1 and 2."""
+    vectors = {"alpha text": _axis(0), "beta text": _axis(1), "gamma text": _axis(2)}
+    monkeypatch.setattr(ingest, "embed", vectors.__getitem__)
+    monkeypatch.setattr(rag, "embed", lambda query: _axis(0))
+    with connect() as db:
+        ingest.ensure_schema(db)
+        for name, text in (("a.pdf", "alpha text"), ("b.pdf", "beta text")):
+            ingest.ingest_document(db, name, text)
+        ingest.ingest_document(db, "c.pdf", "gamma text")
+
+
+def _count(sql: str = "SELECT count(*) FROM rag.documents", *params) -> int:
+    with connect() as db:
+        return db.execute(sql, params).fetchone()[0]
+
+
+def test_nearer_chunk_comes_first_with_its_distance(documents, monkeypatch):
+    monkeypatch.setattr(rag, "embed", lambda query: _axis(1))
+    result = search_documents("anything", k=3)
+
+    assert [row["source"] for row in result["results"]][0] == "b.pdf"
+    assert result["results"][0]["distance"] == pytest.approx(0.0, abs=1e-6)
+    assert [row["distance"] for row in result["results"]] == sorted(
+        row["distance"] for row in result["results"]
+    )
+
+
+def test_results_carry_the_documented_fields_and_serialize_to_json(documents):
+    result = search_documents("anything", k=1)
+
+    assert set(result) == {"results"}
+    assert set(result["results"][0]) == {"source", "chunk_no", "content", "distance"}
+    assert result["results"][0]["content"] == "alpha text"
+    json.dumps(result)
+
+
+@pytest.mark.parametrize(("requested", "expected"), [(50, 10), (0, 1), (-3, 1), (2, 2)])
+def test_k_is_clamped_between_1_and_10(rag_db, ingest, monkeypatch, requested, expected):
+    monkeypatch.setattr(ingest, "embed", _hashed_embedding)
+    monkeypatch.setattr(rag, "embed", _hashed_embedding)
+    with connect() as db:
+        ingest.ensure_schema(db)
+        for number in range(15):
+            ingest.ingest_document(db, f"doc-{number}.pdf", f"text {number}")
+
+    assert len(search_documents("text 3", k=requested)["results"]) == expected
+
+
+def test_missing_table_returns_the_error_dict(rag_db, monkeypatch):
+    monkeypatch.setattr(rag, "embed", lambda query: _axis(0))
+    with psycopg.connect(autocommit=True) as db:
+        db.execute("CREATE EXTENSION vector")
+    result = search_documents("anything")
+
+    assert "rag.documents" in result["error"]
+    assert "module 3, task 1" in result["fix"]
+    assert "ingest.py" in result["fix"]
+
+
+def test_missing_pghost_returns_the_error_dict_without_calling_bedrock(monkeypatch):
+    monkeypatch.delenv("PGHOST", raising=False)
+
+    def fail(text):
+        raise AssertionError("embed must not run when the database settings are missing")
+
+    monkeypatch.setattr(rag, "embed", fail)
+    result = search_documents("anything")
+
+    assert "PGHOST" in result["error"]
+    assert "pg-env.sh" in result["fix"]
+
+
+def test_unreachable_database_returns_the_error_dict(monkeypatch):
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", "1")
+    monkeypatch.setattr(rag, "embed", lambda query: _axis(0))
+    result = search_documents("anything")
+
+    assert "database" in result["error"]
+    assert "PGHOST" in result["fix"]
+
+
+def test_blank_query_returns_the_error_dict(documents):
+    result = search_documents("   ")
+
+    assert "blank" in result["error"]
+
+
+def test_reingesting_a_source_replaces_its_rows(rag_db, ingest, monkeypatch):
+    monkeypatch.setattr(ingest, "embed", _hashed_embedding)
+    long_text = "word " * 600
+    with connect() as db:
+        ingest.ensure_schema(db)
+        first = ingest.ingest_document(db, "a.pdf", long_text)
+        ingest.ingest_document(db, "b.pdf", "other")
+        again = ingest.ingest_document(db, "a.pdf", long_text)
+        shorter = ingest.ingest_document(db, "a.pdf", "short")
+
+    assert first == again > 1
+    assert shorter == 1
+    assert _count("SELECT count(*) FROM rag.documents WHERE source = 'a.pdf'") == 1
+    assert _count("SELECT count(*) FROM rag.documents WHERE source = 'b.pdf'") == 1
+
+
+def test_failed_embedding_keeps_the_previous_rows(rag_db, ingest, monkeypatch):
+    monkeypatch.setattr(ingest, "embed", _hashed_embedding)
+    with connect() as db:
+        ingest.ensure_schema(db)
+        ingest.ingest_document(db, "a.pdf", "original")
+
+        def boom(text):
+            raise RuntimeError("bedrock down")
+
+        monkeypatch.setattr(ingest, "embed", boom)
+        with pytest.raises(RuntimeError):
+            ingest.ingest_document(db, "a.pdf", "replacement")
+
+    assert _count("SELECT count(*) FROM rag.documents WHERE content = 'original'") == 1
+
+
+def test_ensure_schema_is_idempotent_and_builds_the_hnsw_index(rag_db, ingest):
+    with connect() as db:
+        ingest.ensure_schema(db)
+        ingest.ensure_schema(db)
+        index = db.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'rag' AND tablename = 'documents'"
+        ).fetchall()
+
+    assert any("hnsw" in row[0] and "vector_cosine_ops" in row[0] for row in index)
+
+
+def test_pdf_ingest_stores_the_file_name_and_numbers_the_chunks(rag_db, ingest, monkeypatch):
+    monkeypatch.setattr(ingest, "embed", _hashed_embedding)
+    with connect() as db:
+        ingest.ensure_schema(db)
+        stored = ingest.ingest_pdf(db, SAMPLE_PDF)
+        rows = db.execute("SELECT DISTINCT source FROM rag.documents").fetchall()
+        numbers = [r[0] for r in db.execute("SELECT chunk_no FROM rag.documents ORDER BY 1")]
+
+    assert rows == [("Amazon Bedrock FAQs.pdf",)]
+    assert stored > 10
+    assert numbers == list(range(stored))
+
+
+def test_pdf_without_text_fails_with_a_clear_message(rag_db, ingest, tmp_path):
+    blank = tmp_path / "blank.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    with blank.open("wb") as handle:
+        writer.write(handle)
+
+    with connect() as db:
+        ingest.ensure_schema(db)
+        with pytest.raises(ValueError, match="blank.pdf.*no extractable text"):
+            ingest.ingest_pdf(db, blank)
+
+
+def test_default_documents_are_the_two_faq_pdfs(ingest):
+    assert [path.name for path in ingest.default_documents()] == [
+        "Amazon Aurora FAQs.pdf",
+        "Amazon Bedrock FAQs.pdf",
+    ]
+    assert all(path.is_file() for path in ingest.default_documents())

@@ -389,7 +389,7 @@ def test_a_surviving_03_aurora_ml_directory_is_not_a_removed_lab(checker, tmp_pa
 
 def test_no_checker_path_names_an_old_lab_directory():
     module = load_checker()
-    paths = (*module.SDK_BANNED_PREFIXES, *module.NON_CLAUDE_DIRS)
+    paths = module.SDK_BANNED_PREFIXES
     stale = [p for p in paths
              if any(old.startswith(p) or p.startswith(old) for old in OLD_LAB_DIRS)]
     assert not stale, stale

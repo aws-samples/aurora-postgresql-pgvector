@@ -1,0 +1,90 @@
+"""The ``retrieve_from_knowledge_base`` agent tool: search an Amazon Bedrock Knowledge Base.
+
+The Knowledge Base manages ingestion, chunking and the vector index itself. This tool only sends
+the question to the ``Retrieve`` API of the Knowledge Base named by ``KB_ID`` and maps the
+passages it returns.
+"""
+
+import functools
+import os
+from typing import Any
+
+import boto3
+from botocore.exceptions import ClientError
+from strands import tool
+
+from workshop_common.bedrock import client_config
+
+MIN_RESULTS = 1
+MAX_RESULTS = 10
+UNSET_KB_FIX = (
+    "Create the Knowledge Base in module 3 (the Knowledge Base task), then run "
+    "`export KB_ID=<knowledge base id>` in the terminal that starts this agent."
+)
+
+
+@functools.cache
+def agent_runtime_client():
+    """Return the shared bedrock-agent-runtime client for ``AWS_REGION`` (else the session's)."""
+    return boto3.client(
+        "bedrock-agent-runtime", region_name=os.environ.get("AWS_REGION"), config=client_config()
+    )
+
+
+def _source_uri(location: dict[str, Any]) -> str | None:
+    """Return the document URI or URL from a retrieval ``location``, or None if it has none."""
+    for key in ("s3Location", "webLocation"):
+        details = location.get(key) or {}
+        uri = details.get("uri") or details.get("url")
+        if uri:
+            return uri
+    return None
+
+
+@tool
+def retrieve_from_knowledge_base(query: str, k: int = 5) -> dict:
+    """Search the Amazon Bedrock Knowledge Base by meaning.
+
+    Use this for questions about the documents stored in the Knowledge Base's data source. Each
+    result is a passage with the document it came from (``source_uri``) and a relevance
+    ``score`` (higher is closer). Search again with different words when the results do not
+    answer the question.
+
+    Args:
+        query: The question or topic to look for, in plain words.
+        k: How many passages to return, clamped to 1 through 10.
+
+    Returns:
+        A dict with ``results``, a list of items with ``content``, ``source_uri`` and ``score``;
+        or ``error`` and ``fix`` when the query is blank, ``KB_ID`` is not set, or the Knowledge
+        Base does not exist.
+    """
+    if not query.strip():
+        return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
+    knowledge_base_id = os.environ.get("KB_ID")
+    if not knowledge_base_id:
+        return {"error": "KB_ID is not set, so no Knowledge Base is selected", "fix": UNSET_KB_FIX}
+    limit = max(MIN_RESULTS, min(MAX_RESULTS, int(k)))
+    try:
+        response = agent_runtime_client().retrieve(
+            knowledgeBaseId=knowledge_base_id,
+            retrievalQuery={"text": query},
+            retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": limit}},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
+        return {
+            "error": f"the Knowledge Base {knowledge_base_id} was not found in this Region",
+            "fix": UNSET_KB_FIX,
+        }
+    return {
+        "results": [
+            {
+                "content": hit["content"]["text"],
+                "source_uri": _source_uri(hit.get("location", {})),
+                "score": hit.get("score"),
+            }
+            for hit in response["retrievalResults"]
+        ]
+    }
