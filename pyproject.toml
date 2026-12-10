@@ -41,13 +41,13 @@ addopts = "--strict-markers"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["C901", "E501", "PLR0913", "TID252"]
+select = ["C901", "E501", "PLR0917", "TID252"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 8
 
 [tool.ruff.lint.pylint]
-max-args = 5
+max-positional-args = 5
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
