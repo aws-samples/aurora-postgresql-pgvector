@@ -125,6 +125,8 @@ jobs:
   unit:
     name: Unit and database tests
     runs-on: ubuntu-latest
+    # The job took 1 to 2.5 minutes in December 2026; a hung test fails it at 15, not 360.
+    timeout-minutes: 15
     services:
       postgres:
         image: pgvector/pgvector:0.8.2-pg18
