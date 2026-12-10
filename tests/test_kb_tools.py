@@ -100,8 +100,7 @@ def test_hits_without_text_are_skipped_and_counted(agent_runtime):
 
 
 def test_agent_runtime_client_uses_the_workshop_region(monkeypatch):
-    monkeypatch.setattr(kb, "REGION", "eu-west-1")
-    monkeypatch.setenv("AWS_REGION", "ap-south-1")
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
     kb.agent_runtime_client.cache_clear()
     try:
         client = kb.agent_runtime_client()

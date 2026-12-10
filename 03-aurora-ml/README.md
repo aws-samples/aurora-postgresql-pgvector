@@ -32,7 +32,7 @@ cosine distance. The embedding model is `amazon.titan-embed-text-v2:0`; the revi
     --db-cluster-identifier <your-cluster-id> \
     --role-arn arn:aws:iam::<account-id>:role/<your-bedrock-role> \
     --feature-name Bedrock \
-    --region ${AWS_REGION:-us-west-2}
+    --region "$AWS_REGION"
   ```
 
   See [Setting up Aurora PostgreSQL to use Aurora machine learning](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br).

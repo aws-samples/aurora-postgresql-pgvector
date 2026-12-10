@@ -248,6 +248,19 @@ def test_a_missing_lake_bucket_exits_1_naming_the_variable(seed, catalog_db, mon
     assert snapshot() == before
 
 
+def test_no_region_exits_1_with_the_fix_before_connecting(seed, monkeypatch, tmp_path, capsys):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
+    monkeypatch.setattr(seed, "connect", lambda: pytest.fail("connected without a Region"))
+
+    with pytest.raises(SystemExit) as stop:
+        seed.main()
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out.startswith("No AWS Region is set")
+
+
 def test_a_bad_bucket_name_exits_1_before_any_write(seed, catalog_db, monkeypatch, capsys):
     run_seed(seed)
     before = snapshot()

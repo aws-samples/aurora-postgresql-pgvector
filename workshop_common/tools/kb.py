@@ -13,7 +13,7 @@ import boto3
 from botocore.exceptions import ClientError
 from strands import tool
 
-from workshop_common.bedrock import REGION, client_config
+from workshop_common.bedrock import client_config, region
 
 MIN_RESULTS = 1
 MAX_RESULTS = 10
@@ -25,8 +25,8 @@ UNSET_KB_FIX = (
 
 @functools.cache
 def agent_runtime_client():
-    """Return the shared bedrock-agent-runtime client in the model's Region (``REGION``)."""
-    return boto3.client("bedrock-agent-runtime", region_name=REGION, config=client_config())
+    """Return the shared bedrock-agent-runtime client in the model's Region."""
+    return boto3.client("bedrock-agent-runtime", region_name=region(), config=client_config())
 
 
 def _source_uri(location: dict[str, Any]) -> str | None:

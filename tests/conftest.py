@@ -71,6 +71,17 @@ class FlakyClusterClient(ClusterLikeClient):
         return super().execute_command(*args, **options)
 
 
+@pytest.fixture(autouse=True)
+def workshop_region(monkeypatch):
+    """Set ``AWS_REGION`` as the workshop's ``pg-env.sh`` does, unless the shell sets one.
+
+    The labs never guess a Region, and CI has no AWS configuration. Tests of the Region
+    lookup itself remove the variable again.
+    """
+    if not os.environ.get("AWS_REGION"):
+        monkeypatch.setenv("AWS_REGION", "us-west-2")
+
+
 @pytest.fixture
 def cluster_like_client():
     """Return a fake Valkey that refuses multi-key commands and transactions."""

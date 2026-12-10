@@ -87,8 +87,9 @@ uv run python 02-agentic-rag/agent.py --kb "What does the VACUUM command do?"
 ```
 
 In the app, `KB_ID` enables the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
-conversation when you switch the toggle. The tool calls the Knowledge Base in `AWS_REGION`, or in
-`us-west-2` when `AWS_REGION` is not set, the same Region as the model and the embeddings.
+conversation when you switch the toggle. The tool calls the Knowledge Base in the same Region as
+the model and the embeddings: `AWS_REGION`, or the `region` in `~/.aws/config` when `AWS_REGION` is
+not set. With neither, the agent stops and says how to set one.
 
 ## Run it locally
 

@@ -13,7 +13,11 @@ from strands.types.exceptions import ModelThrottledException
 
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
-REGION = os.environ.get("AWS_REGION", "us-west-2")
+NO_REGION = (
+    "No AWS Region is set, so the labs do not know where to call Amazon Bedrock. Run "
+    "`aws configure set region us-west-2` (or us-east-1), or `export AWS_REGION=us-west-2` in "
+    "this terminal, with the Region your workshop resources are in. Then run this again."
+)
 MAX_ATTEMPTS = 5
 CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 60
@@ -31,6 +35,22 @@ _TRANSIENT_STREAM_ERRORS = frozenset(
         "InternalServerException",
     }
 )
+
+
+def region() -> str:
+    """Return the Region the labs call: ``AWS_REGION``, else the AWS configuration's Region.
+
+    The AWS configuration covers ``AWS_DEFAULT_REGION`` and the ``region`` of the active
+    profile in ``~/.aws/config``, which the workshop environment writes. The Region is read on
+    each call, never guessed.
+
+    Raises:
+        RuntimeError: If neither names a Region.
+    """
+    found = os.environ.get("AWS_REGION") or boto3.session.Session().region_name
+    if not found:
+        raise RuntimeError(NO_REGION)
+    return found
 
 
 def client_config() -> Config:
@@ -68,7 +88,7 @@ def agent_model(model_id: str = CLAUDE_SONNET) -> RetryingBedrockModel:
     """
     return RetryingBedrockModel(
         model_id=model_id,
-        region_name=REGION,
+        region_name=region(),
         boto_client_config=client_config(),
         max_tokens=MAX_TOKENS,
         cache_config=CacheConfig(strategy="auto"),
@@ -78,7 +98,7 @@ def agent_model(model_id: str = CLAUDE_SONNET) -> RetryingBedrockModel:
 @functools.cache
 def runtime_client():
     """Return the shared bedrock-runtime client."""
-    return boto3.client("bedrock-runtime", region_name=REGION, config=client_config())
+    return boto3.client("bedrock-runtime", region_name=region(), config=client_config())
 
 
 def embed(text: str) -> list[float]:

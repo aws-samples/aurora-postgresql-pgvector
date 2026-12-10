@@ -125,3 +125,63 @@ def test_other_client_errors_surface_unchanged(failing_stream):
     with pytest.raises(ClientError) as raised:
         drain(bedrock.agent_model())
     assert raised.value.response["Error"]["Code"] == "ValidationException"
+
+
+# --- Region -----------------------------------------------------------------------------------
+
+@pytest.fixture
+def no_region(monkeypatch, tmp_path):
+    """Remove every Region source: the two variables and the AWS configuration file."""
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    config = tmp_path / "config"
+    config.write_text("")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    bedrock.runtime_client.cache_clear()
+    yield config
+    bedrock.runtime_client.cache_clear()
+
+
+def test_aws_region_comes_first(no_region, monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
+    no_region.write_text("[default]\nregion = ap-south-1\n")
+
+    assert bedrock.region() == "us-east-1"
+
+
+def test_the_aws_configuration_names_the_region_when_aws_region_is_unset(no_region):
+    no_region.write_text("[default]\nregion = us-east-1\n")
+
+    assert bedrock.region() == "us-east-1"
+
+
+def test_aws_default_region_also_counts(no_region, monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+
+    assert bedrock.region() == "us-east-1"
+
+
+def test_no_region_fails_with_the_fix_instead_of_guessing(no_region):
+    with pytest.raises(RuntimeError) as raised:
+        bedrock.region()
+
+    message = str(raised.value)
+    assert message.startswith("No AWS Region is set")
+    assert "aws configure set region" in message and "export AWS_REGION" in message
+
+
+def test_the_agent_model_never_falls_back_to_a_region(no_region):
+    with pytest.raises(RuntimeError, match="No AWS Region is set"):
+        bedrock.agent_model()
+
+
+def test_the_agent_model_and_runtime_client_use_the_resolved_region(no_region):
+    no_region.write_text("[default]\nregion = us-east-1\n")
+
+    assert bedrock.agent_model().client.meta.region_name == "us-east-1"
+    assert bedrock.runtime_client().meta.region_name == "us-east-1"
+
+
+def test_no_module_reads_a_region_at_import_time():
+    assert not hasattr(bedrock, "REGION")

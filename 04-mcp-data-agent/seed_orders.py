@@ -70,7 +70,7 @@ import psycopg
 from setup_reader import ROLE, grant_view_access, reader_views
 
 from workshop_common import lake
-from workshop_common.bedrock import REGION
+from workshop_common.bedrock import region
 from workshop_common.db import connect, table_exists
 
 SEED = 20261416
@@ -774,6 +774,11 @@ def main(s3_client=None) -> None:
         s3_client: An S3 client; built for the lab's Region when omitted.
     """
     try:
+        aws_region = region()
+    except RuntimeError as error:
+        print(error)
+        sys.exit(1)
+    try:
         conn = connect()
     except (RuntimeError, psycopg.OperationalError) as error:
         print(f"Could not connect to the database: {error}")
@@ -788,12 +793,12 @@ def main(s3_client=None) -> None:
             sys.exit(1)
         counts, lake_lines = seed(conn)
         files = lake.parquet_files(lake_lines)
-        client = s3_client or boto3.client("s3", region_name=REGION)
+        client = s3_client or boto3.client("s3", region_name=aws_region)
         failure = lake.upload_history(client, bucket, files)
         if failure:
             print(f"{failure}\nThe shop tables are seeded; run this script again after the fix.")
             sys.exit(1)
-        attach_lake(conn, bucket, REGION)
+        attach_lake(conn, bucket, aws_region)
         grants = regrant_reader(conn)
         total = lake_row_count(conn)
     mismatch = lake_count_problem(len(lake_lines), total)
