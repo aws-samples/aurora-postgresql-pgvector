@@ -1228,3 +1228,96 @@ def test_main_runs_the_permissions_rule(checker, tmp_path, capsys):
 
     assert checker.main() == 1
     assert f".github/workflows/ci.yml:1: {NO_PERMISSIONS}" in capsys.readouterr().out
+
+
+# --- root project requirements ----------------------------------------------------------------
+
+PROJECT_LOCK = lock_entry("boto3", "1.43.121") + lock_entry("ruff", "0.17.6")
+
+
+def project_tree(tmp_path, *, dependencies='"boto3==1.43.121"', dev='"ruff==0.17.6"'):
+    """Write a root pyproject (dependencies on line 3, the dev group on line 6) and its lock."""
+    write(tmp_path, "pyproject.toml",
+          f'[project]\nname = "x"\ndependencies = [{dependencies}]\n\n'
+          f'[dependency-groups]\ndev = [{dev}]\n')
+    write(tmp_path, "uv.lock", PROJECT_LOCK)
+
+
+def test_exact_and_locked_project_requirements_pass(checker, tmp_path):
+    project_tree(tmp_path)
+
+    assert checker.check_project_requirements() == []
+
+
+@pytest.mark.parametrize("spec", ["ruff", "ruff>=0.17.6", "ruff~=0.17.6", "ruff>=0.17,<0.18"])
+def test_a_dev_group_requirement_that_is_not_exact_is_flagged(checker, tmp_path, spec):
+    project_tree(tmp_path, dev=f'"{spec}"')
+
+    assert checker.check_project_requirements() == [
+        f"pyproject.toml:6: {spec} must name an exact == version"]
+
+
+def test_a_runtime_requirement_that_is_not_exact_is_flagged(checker, tmp_path):
+    project_tree(tmp_path, dependencies='"boto3>=1.43"')
+
+    assert checker.check_project_requirements() == [
+        "pyproject.toml:3: boto3>=1.43 must name an exact == version"]
+
+
+def test_a_requirement_that_differs_from_the_lock_is_flagged(checker, tmp_path):
+    project_tree(tmp_path, dev='"ruff==0.17.5"')
+
+    assert checker.check_project_requirements() == [
+        "pyproject.toml:6: ruff==0.17.5 differs from uv.lock 0.17.6; run uv lock"]
+
+
+def test_a_requirement_missing_from_the_lock_is_flagged(checker, tmp_path):
+    project_tree(tmp_path, dev='"ruff==0.17.6", "pytest==9.2.0"')
+
+    assert checker.check_project_requirements() == [
+        "pyproject.toml:6: pytest==9.2.0 is not in uv.lock; run uv lock"]
+
+
+def test_every_dependency_group_is_held(checker, tmp_path):
+    project_tree(tmp_path)
+    with (tmp_path / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
+        pyproject.write('lint = ["ruff"]\nall = [{include-group = "dev"}]\n')
+
+    assert checker.check_project_requirements() == [
+        "pyproject.toml:7: ruff must name an exact == version"]
+
+
+def test_requirement_names_match_the_lock_after_normalizing(checker, tmp_path):
+    project_tree(tmp_path, dependencies='"Boto3==1.43.121"')
+
+    assert checker.check_project_requirements() == []
+
+
+def test_a_pyproject_that_is_not_valid_toml_is_reported(checker, tmp_path):
+    write(tmp_path, "pyproject.toml", '[project]\ndependencies = ["ruff==0.17.6"\n')
+
+    found = checker.check_project_requirements()
+
+    assert len(found) == 1 and found[0].startswith("pyproject.toml:1: not valid TOML ("), found
+
+
+def test_a_missing_root_pyproject_is_left_to_the_python_rule(checker):
+    assert checker.check_project_requirements() == []
+
+
+def test_the_real_project_requirements_are_exact_and_locked():
+    assert load_checker().check_project_requirements() == []
+
+
+def test_the_real_dev_group_holds_ruff():
+    assert re.search(r'"ruff==\d+\.\d+\.\d+"', (REPO / "pyproject.toml").read_text())
+
+
+def test_main_runs_the_project_requirements_rule(checker, tmp_path, capsys):
+    python_tree(tmp_path)
+    write(tmp_path, CI_PATH, f'permissions:\n  contents: read\npython-version: "{python_pins()}"\n')
+    with (tmp_path / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
+        pyproject.write('dependencies = ["ruff"]\n')
+
+    assert checker.main() == 1
+    assert "pyproject.toml:3: ruff must name an exact == version" in capsys.readouterr().out

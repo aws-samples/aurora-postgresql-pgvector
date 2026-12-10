@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["fakeredis==2.41.0", "nbconvert==7.17.2", "pytest==9.2.0"]
+dev = ["fakeredis==2.41.0", "nbconvert==7.17.2", "pytest==9.2.0", "ruff==0.17.6"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["workshop_common"]
@@ -36,3 +36,18 @@ packages = ["workshop_common"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "scripts"]
 addopts = "--strict-markers"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["C901", "E501", "PLR0913", "TID252"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-args = 5
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"

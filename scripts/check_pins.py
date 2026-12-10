@@ -13,6 +13,7 @@ import json
 import re
 import shlex
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -333,6 +334,57 @@ def check_workflow_pip_installs():
     return problems
 
 
+PROJECT_PYPROJECT = "pyproject.toml"
+PROJECT_LOCK = "uv.lock"
+
+
+def project_requirements(data):
+    """Return the root project's requirements: its dependencies and every dependency group."""
+    requirements = list(data.get("project", {}).get("dependencies", []))
+    for group in data.get("dependency-groups", {}).values():
+        requirements.extend(item for item in group if isinstance(item, str))
+    return requirements
+
+
+def requirement_problem(where, requirement, locked):
+    """Return the problem for one root requirement, or an empty list."""
+    exact = PIP_EXACT_REQUIREMENT.match(requirement)
+    if not exact:
+        return [f"{where}: {requirement} must name an exact == version"]
+    locked_version = locked.get(normalized_name(exact.group(1)))
+    if locked_version is None:
+        return [f"{where}: {requirement} is not in {PROJECT_LOCK}; run uv lock"]
+    if locked_version != exact.group(2):
+        return [f"{where}: {requirement} differs from {PROJECT_LOCK} {locked_version}; run uv lock"]
+    return []
+
+
+def check_project_requirements():
+    """Return problems unless every root requirement, dev tools included, is exact and locked.
+
+    Covers ``[project] dependencies`` and each ``[dependency-groups]`` group, so a tool pinned
+    only for development, such as ruff, is held like a runtime package. A missing root
+    ``pyproject.toml`` is reported by the Python version rule.
+    """
+    path = ROOT / PROJECT_PYPROJECT
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        return [f"{PROJECT_PYPROJECT}:1: not valid TOML ({error})"]
+    lock = ROOT / PROJECT_LOCK
+    lock_text = lock.read_text(encoding="utf-8") if lock.is_file() else ""
+    locked = {normalized_name(name): version for name, version in LOCK_ENTRY.findall(lock_text)}
+    problems = []
+    for requirement in project_requirements(data):
+        index = text.find(f'"{requirement}"')
+        number = text.count("\n", 0, index) + 1 if index >= 0 else 1
+        problems.extend(requirement_problem(f"{PROJECT_PYPROJECT}:{number}", requirement, locked))
+    return problems
+
+
 WORKFLOW_PERMISSIONS = re.compile(r"^permissions:", re.MULTILINE)
 
 
@@ -545,7 +597,8 @@ def collect_problems():
 def main():
     """Run every check and report."""
     problems = (collect_problems() + check_ci_workflow() + check_python_version()
-                + check_workflow_pip_installs() + check_workflow_permissions())
+                + check_workflow_pip_installs() + check_workflow_permissions()
+                + check_project_requirements())
     for problem in problems:
         print(problem)
     print(f"check_pins: {len(problems)} problem(s)")

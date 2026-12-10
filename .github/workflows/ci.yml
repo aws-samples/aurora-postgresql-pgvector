@@ -185,6 +185,8 @@ jobs:
         run: python3 -m pip install uv==0.11.21
       - name: Install locked dependencies
         run: uv sync --locked --group dev
+      - name: Check the coding limits with ruff
+        run: uv run --locked ruff check .
       - name: Install the locked PostgreSQL MCP server
         run: uv sync --locked --project 04-mcp-data-agent/mcp-server
       - name: Run the tests
