@@ -132,6 +132,17 @@ def test_seed_gives_the_same_revenue_and_row_counts_everywhere(real):
     assert len(split.orders) + len({line[0] for line in split.lake_lines}) == 20000
 
 
+def test_the_readme_says_how_the_orders_split_between_aurora_and_the_lake(real):
+    split = lake.split_history(real.orders, real.items)
+    lake_orders = {line[0] for line in split.lake_lines}
+    text = " ".join(README.read_text().split())
+
+    assert {row[2].year for row in split.orders} == {2026}
+    assert {line[2].year for line in split.lake_lines} == {2025}
+    assert f"{len(split.orders):,} orders from 2026 are in Aurora" in text
+    assert f"{len(lake_orders):,} orders from 2025 ({len(split.lake_lines):,} order lines)" in text
+
+
 def test_the_readme_table_states_seeds_revenue_and_growth(real):
     rows = {}
     for line in README.read_text().splitlines():
