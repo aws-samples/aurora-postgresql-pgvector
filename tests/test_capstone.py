@@ -699,3 +699,12 @@ def test_the_page_and_its_title_name_lab_6(lab):
         page_title="Lab 6: Capstone: Multi-Agent Assistant", page_icon=None
     )
     lab.app.st.title.assert_called_once_with("Lab 6: Capstone: Multi-Agent Assistant")
+
+
+def test_each_prerequisite_note_names_its_lab_as_the_cover_does(lab):
+    notes = lab.specialists
+
+    assert "Lab 1 (pgvector Fundamentals)" in notes.CATALOG_PREREQUISITE
+    assert "Lab 2, task 1" in notes.KNOWLEDGE_PREREQUISITE
+    assert "Lab 2, task 3" in notes.KNOWLEDGE_PREREQUISITE
+    assert "Lab 4 (Query Your Data with MCP)" in notes.ANALYTICS_PREREQUISITE

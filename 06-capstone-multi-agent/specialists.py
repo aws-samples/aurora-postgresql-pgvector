@@ -42,17 +42,17 @@ from workshop_common.tools.products import search_products
 from workshop_common.tools.rag import search_documents
 
 CATALOG_PREREQUISITE = (
-    "ask_catalog needs the products table that Lab 1 (pgvector fundamentals) loads and "
+    "ask_catalog needs the products table that Lab 1 (pgvector Fundamentals) loads and "
     "embeds, and the database settings from `source ~/.workshop/pg-env.sh`."
 )
 KNOWLEDGE_PREREQUISITE = (
-    "ask_knowledge needs the rag.documents table that Lab 2 loads with "
+    "ask_knowledge needs the rag.documents table that Lab 2, task 1 loads with "
     "`uv run python 02-agentic-rag/ingest.py`, the database settings from "
-    "`source ~/.workshop/pg-env.sh`, and, for the Knowledge Base, KB_ID from Lab 2's "
-    "Knowledge Base task."
+    "`source ~/.workshop/pg-env.sh`, and, for the Knowledge Base, KB_ID from Lab 2, "
+    "task 3."
 )
 ANALYTICS_PREREQUISITE = (
-    "ask_analytics needs Lab 4 (the MCP data agent): its orders data, the read-only reader "
+    "ask_analytics needs Lab 4 (Query Your Data with MCP): its orders data, the read-only reader "
     "secret, and DB_CLUSTER_ARN and MCP_READER_SECRET_ARN in ~/.workshop/pg-env.sh."
 )
 
