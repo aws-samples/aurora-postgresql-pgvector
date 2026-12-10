@@ -6,9 +6,13 @@ before ``MCPClient.stop`` runs (what GitHub's Ubuntu runner showed), or the left
 other order are garbage collected at once instead of at some later point.
 """
 
+import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -27,6 +31,11 @@ CONNECTION = {
     "database": "postgres",
 }
 REJECTED_SECRET = "=arn:aws:secretsmanager:us-east-2:123456789012:secret:x"
+READER_SECRET = "arn:aws:secretsmanager:us-east-2:123456789012:secret:apgpg-mcp-reader-AbCdEf"
+SILENT_START_SECONDS = 15
+SILENT_SERVER = (
+    "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(3600)"
+)
 
 ORDERS = ["as it happens", "loop ends before stop", "garbage collected at once"]
 NOISE = (
@@ -91,6 +100,26 @@ app.st = types.SimpleNamespace(session_state={}, error=shown.append)
 agents = [app.current_agent(), app.current_agent()]
 gc.collect()
 print(f"agents built: {agents}, errors shown: {len(shown)}")
+"""
+
+WAIT_FOR_A_SILENT_SERVER = """
+import sys
+import time
+
+from workshop_common.tools import analytics
+
+SERVER = [sys.executable, "-c", %(server)r, %(pidfile)r]
+analytics.server_command = lambda arguments: SERVER
+analytics.STARTUP_TIMEOUT_SECONDS = 2
+analytics.connection_details = lambda rds_client=None: %(connection)r
+
+import agent
+
+began = time.monotonic()
+problem = agent.start_agent()
+print(f"start_agent returned after {time.monotonic() - began:.1f} s")
+print(problem["error"])
+print(problem["fix"])
 """
 
 
@@ -206,5 +235,60 @@ def test_each_app_rerun_after_a_refused_start_shows_the_message_again_and_nothin
     assert output.count("forced: loop ends before stop") == 2, output
     assert "agents built: [None, None], errors shown: 2" in output
     assert output.count("Invalid --secret_arn value") == 2
+    for noise in NOISE:
+        assert noise not in output, output
+
+
+def kill_if_running(pidfile: Path) -> bool:
+    """Return whether the server whose pid is in ``pidfile`` is still running, and kill it if so.
+
+    A killed child counts as running until it is reaped, so this waits up to two seconds.
+    """
+    if not pidfile.exists():
+        return False
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)
+    return True
+
+
+def test_a_server_that_never_answers_or_exits_is_ended_at_the_startup_timeout(
+    tmp_path, monkeypatch
+):
+    pidfile = tmp_path / "server.pid"
+    runner = tmp_path / "runner.py"
+    runner.write_text(
+        WAIT_FOR_A_SILENT_SERVER
+        % {"server": SILENT_SERVER, "pidfile": str(pidfile), "connection": CONNECTION}
+    )
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", READER_SECRET)
+    monkeypatch.setenv("PYTHONPATH", f"{ROOT}:{LAB_DIR}")
+
+    try:
+        result = subprocess.run(
+            [sys.executable, str(runner)],
+            capture_output=True,
+            text=True,
+            timeout=SILENT_START_SECONDS * 2,
+            cwd=ROOT,
+            check=False,
+        )
+    finally:
+        survived = kill_if_running(pidfile)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert pidfile.exists() and not survived, output
+    took = float(re.search(r"start_agent returned after ([\d.]+) s", output)[1])
+    assert took < SILENT_START_SECONDS, output
+    assert "The PostgreSQL MCP server did not start." in output
+    assert "did not answer within 2 seconds" in output
     for noise in NOISE:
         assert noise not in output, output

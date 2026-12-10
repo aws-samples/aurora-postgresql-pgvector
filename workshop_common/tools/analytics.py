@@ -14,15 +14,19 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import TracebackType
 from typing import Any
 
+import anyio
 import boto3
+from anyio.abc import ObjectReceiveStream, ObjectSendStream
 from botocore.exceptions import BotoCoreError, ClientError
 from mcp import StdioServerParameters, stdio_client
+from mcp.shared.message import SessionMessage
+from mcp.types import JSONRPCError, JSONRPCResponse
 from strands.tools.mcp import MCPClient
 from strands.types.exceptions import MCPClientInitializationError, ToolProviderException
 
@@ -241,21 +245,74 @@ def reporting_a_failed_start() -> Iterator[None]:
             logger.removeFilter(_START_FAILURE_LOGS)
 
 
+class _AnswerDeadline(ObjectReceiveStream[SessionMessage | Exception]):
+    """The server's messages, ended at ``deadline`` unless the server has answered by then.
+
+    Strands builds its ``ClientSession`` without a read timeout and ``MCPClient`` has no setting
+    for one. So after Strands' own start-up timeout its background thread keeps waiting in
+    ``session.initialize()`` until the server answers or exits, and ``stop`` waits for that
+    thread. Ending this stream at the deadline is what the MCP SDK sees when a server exits:
+    the pending request fails with "Connection closed", Strands reports a failed start, and
+    ``stdio_client`` closes the server's stdin and then ends its process group. The first
+    JSON-RPC response, the answer to ``initialize``, removes the deadline; a notification does
+    not.
+    """
+
+    def __init__(
+        self, stream: ObjectReceiveStream[SessionMessage | Exception], deadline: float
+    ) -> None:
+        self._stream = stream
+        self._deadline: float | None = deadline
+
+    async def receive(self) -> SessionMessage | Exception:
+        """Return the server's next message, or end the stream once the deadline has passed."""
+        if self._deadline is None:
+            return await self._stream.receive()
+        with anyio.CancelScope(deadline=self._deadline):
+            message = await self._stream.receive()
+            if _is_answer(message):
+                self._deadline = None
+            return message
+        raise anyio.EndOfStream
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
+def _is_answer(message: SessionMessage | Exception) -> bool:
+    return isinstance(message, SessionMessage) and isinstance(
+        message.message.root, (JSONRPCResponse, JSONRPCError)
+    )
+
+
+@asynccontextmanager
+async def _stdio_answering_within(
+    parameters: StdioServerParameters, seconds: float
+) -> AsyncIterator[tuple[_AnswerDeadline, ObjectSendStream[SessionMessage]]]:
+    """Start the server over stdio and end its messages if it has not answered in ``seconds``."""
+    deadline = anyio.current_time() + seconds
+    async with stdio_client(parameters) as (read_stream, write_stream):
+        yield _AnswerDeadline(read_stream, deadline), write_stream
+
+
 def launch_client(arguments: list[str]) -> MCPClient:
     """Return an MCP client that starts the server with ``arguments`` and keeps two tools.
 
     The server also offers ``create_cluster`` and ``connect_to_database``; the allow-list hides
     them from the agent. With no ``--db_type`` among the arguments the server starts without
     connecting to a database, which is how the tests list its tools offline. The client's
-    ``stop`` leaves nothing behind that Python warns about (see ``_PlainStopClient``).
+    ``stop`` leaves nothing behind that Python warns about (see ``_PlainStopClient``). A server
+    that has not answered within ``STARTUP_TIMEOUT_SECONDS`` is ended, so a start that fails
+    returns by then plus the MCP SDK's few seconds of shutdown (see ``_AnswerDeadline``).
     """
     command = server_command(arguments)
     parameters = StdioServerParameters(
         command=command[0], args=command[1:], env=server_environment()
     )
+    seconds = STARTUP_TIMEOUT_SECONDS
     return _PlainStopClient(
-        lambda: stdio_client(parameters),
-        startup_timeout=STARTUP_TIMEOUT_SECONDS,
+        lambda: _stdio_answering_within(parameters, seconds),
+        startup_timeout=seconds,
         tool_filters={"allowed": list(ALLOWED_TOOLS)},
     )
 

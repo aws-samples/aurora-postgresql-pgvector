@@ -4,6 +4,7 @@ import asyncio
 import gc
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -24,6 +25,16 @@ STRANDS_MCP_LOG = "strands.tools.mcp.mcp_client"
 STOP_SECONDS = 15
 CLOSE_COROUTINE_WARNING = "coroutine 'MCPClient.stop.<locals>._set_close_event' was never awaited"
 REFUSING_SERVER = "import sys; print('refused', file=sys.stderr); sys.exit(3)"
+NOTIFY_THEN_STALL = """
+import json
+import os
+import time
+
+open(%(pidfile)r, "w").write(str(os.getpid()))
+log = {"level": "info", "data": "starting"}
+print(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": log}))
+time.sleep(3600)
+"""
 FAKE_SERVER = '''
 import os
 from pathlib import Path
@@ -478,3 +489,45 @@ def test_a_stop_during_interpreter_exit_leaves_the_session_to_end_with_the_proce
         stop(client)
 
     assert still_listed == {"run_query", "get_table_schema"}
+
+
+def kill_if_running(pidfile) -> bool:
+    """Return whether the server whose pid is in ``pidfile`` is still running, and kill it if so."""
+    if not pidfile.exists():
+        return False
+    pid = int(pidfile.read_text())
+    if is_gone(pid):
+        return False
+    os.kill(pid, signal.SIGKILL)
+    return True
+
+
+def test_a_server_that_only_sends_a_notification_is_ended_at_the_startup_deadline(
+    serve, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(analytics, "STARTUP_TIMEOUT_SECONDS", 2)
+    pidfile = tmp_path / "server.pid"
+    client = serve(NOTIFY_THEN_STALL % {"pidfile": str(pidfile)})
+
+    try:
+        with pytest.raises(MCPClientInitializationError):
+            start(client)
+    finally:
+        survived = kill_if_running(pidfile)
+
+    assert pidfile.exists() and not survived
+
+
+def test_a_server_that_answered_is_not_cut_off_when_the_startup_deadline_passes(
+    serve, monkeypatch
+):
+    monkeypatch.setattr(analytics, "STARTUP_TIMEOUT_SECONDS", 1)
+    client = serve(FAKE_SERVER)
+    start(client)
+    try:
+        time.sleep(1.5)
+        answer = client.call_tool_sync("call-1", "run_query", {"sql": "SELECT 1"})
+    finally:
+        stop(client)
+
+    assert answer["status"] == "success" and answer["content"][0]["text"] == "SELECT 1"
