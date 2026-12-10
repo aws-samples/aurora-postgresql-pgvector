@@ -161,7 +161,7 @@ IGNORED_PYTHON_DIRS = frozenset({
 REQUIRES_PYTHON = re.compile(r'^\s*requires-python\s*=\s*"([^"]*)"', re.MULTILINE)
 CI_PYTHON_VERSION = re.compile(r"^\s*python-version:\s*[\"']?([^\"'\s#]*)", re.MULTILINE)
 README_PYTHON_VERSION = re.compile(
-    r"\bPython (\d+\.\d+(?:\.\d+)?\+?)(?![\w.])"
+    r"\bPython (\d+\.\d+(?:\.\d+)?\+?)(?!\d|\.\d)"
     r"|\bPython-(\d+(?:\.\d+)*)(?:%2B|\+)?(?![\d.])"
     r"|^\|\s*Python\s*\|\s*([^|]*?)\s*\|",
     re.MULTILINE,

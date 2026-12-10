@@ -1022,3 +1022,74 @@ def test_an_exact_labelled_badge_with_the_pin_passes(checker, tmp_path):
             "(#development-environment)\n")
 
     assert readme_problems(checker, tmp_path, "README.md", text) == []
+
+
+# --- python version: sentence ends, escape hatch wording, badge anchor ------------------------
+
+@pytest.mark.parametrize("text", [
+    "You need Python 3.13.\n",
+    "Written for Python 3.14.6. Then more.\n",
+    "Needs Python 3.13+.\n",
+])
+def test_a_stale_version_at_the_end_of_a_sentence_is_flagged(checker, tmp_path, text):
+    found = readme_problems(checker, tmp_path, "README.md", text)
+
+    assert found == [f"README.md:1: Python version must be {python_pins()}"]
+
+
+def test_the_pinned_version_at_the_end_of_a_sentence_passes(checker, tmp_path):
+    text = f"You need Python {python_pins()}.\nUse Python {python_pins()}. Then go.\n"
+
+    assert readme_problems(checker, tmp_path, "README.md", text) == []
+
+
+@pytest.mark.parametrize("text", ["Python 3.14.11.2 is not a release.\n",
+                                  "Python 3.14.1.2 is not a release.\n"])
+def test_a_longer_dotted_number_is_not_read_as_a_partial_python_version(
+        checker, tmp_path, text):
+    assert readme_problems(checker, tmp_path, "README.md", text) == []
+
+
+ESCAPE_HATCH = (
+    "Option for a laptop only: if you cannot install 3.14.11, run `export UV_PYTHON=3.14` to "
+    "make uv use any 3.14.x interpreter. Results may differ from CI and the hosted environment, "
+    "which run 3.14.11. `UV_PYTHON` affects every uv project in that shell, so run "
+    "`unset UV_PYTHON` when you are done."
+)
+
+
+@pytest.mark.parametrize("relative", [
+    "README.md", "01-pgvector-fundamentals/README.md", "02-agentic-rag/README.md",
+    "05-valkey-cache-memory/README.md"])
+def test_the_uv_python_escape_hatch_reads_the_same_everywhere(relative):
+    text = " ".join((REPO / relative).read_text(encoding="utf-8").split())
+
+    assert ESCAPE_HATCH in text
+
+
+def github_slug(heading):
+    kept = re.sub(r"[^\w\- ]", "", heading.strip().lower())
+    return kept.replace(" ", "-")
+
+
+def readme_badge_fragment(text):
+    badge = re.search(r"\[!\[Python\]\([^)]*\)\]\(#([^)]+)\)", text)
+    assert badge, "the Python badge must link to a section of the README"
+    return badge.group(1)
+
+
+def readme_heading_slugs(text):
+    return {github_slug(m.group(1)) for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", text, re.M)}
+
+
+def test_the_python_badge_links_to_a_heading_of_the_root_readme():
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+
+    assert readme_badge_fragment(text) in readme_heading_slugs(text)
+
+
+def test_the_badge_anchor_check_fails_when_the_heading_is_renamed():
+    text = (REPO / "README.md").read_text(encoding="utf-8")
+    renamed = text.replace("## Development Environment", "## Dev Environment")
+
+    assert readme_badge_fragment(renamed) not in readme_heading_slugs(renamed)
