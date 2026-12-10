@@ -22,8 +22,10 @@ being quantity times unit price over delivered and shipped orders):
   ``Sports & Outdoors`` about +25% and ``Baby Products`` about -15%, while ``Toys & Games``, the
   largest category, grows with the store. Every other category draws a target within 5 points
   of the store's growth, and those targets shift down together to give up the share the named
-  ones gain (``category_trends``), so the rest of the catalog grows more slowly than the store.
-  A category of a few products sells a few dozen lines a year, so its growth swings widely.
+  ones gain (``category_trends``). On lab 1's catalog they shift down, so the rest of the catalog
+  taken together grows more slowly than the store. One at a time the other categories vary: a
+  category with fewer than about 100 products sells at most a few hundred lines a year, so its
+  growth swings widely.
 - Seasonality applies in both years: January and February are slow, July has a Prime Day bump,
   November is the busiest month, and Black Friday to Cyber Monday (2025-11-28 to 2025-12-01 and
   2026-11-27 to 2026-11-30) run at three times the surrounding daily rate.
@@ -33,10 +35,12 @@ being quantity times unit price over delivered and shipped orders):
 - Orders are ``shipped`` only in the last 14 days of the window (most of those are); older
   orders are delivered, cancelled (about 6%) or returned (about 6%).
 
-Order sizes, statuses, products and quantities come from evenly spread sequences (``_Spread``)
-rather than independent draws, so every segment's and category's totals follow the design to
-within a few lines. The story therefore holds for almost any seed, not only ``SEED``: the tests
-check it on 20 seeds.
+Order sizes, products and quantities come from evenly spread sequences (``_Spread``) rather than
+independent draws, so every segment's and category's lines follow the design to within a few lines.
+Statuses are independent draws, so whether an order is cancelled or returned does not depend on its
+value or its categories. That chance moves a named category's revenue growth by a few points from
+seed to seed: the tests check that each named category lands within 7 points of its target for at
+least 15 of the 20 seeds from ``SEED``, and within 5 points for ``SEED`` itself.
 
 Orders before 2026-01-01 are history: they go to Amazon S3 as Parquet files (one per quarter of
 2025, in the bucket named by ``LAKE_BUCKET``), and Aurora reads them in place through the
@@ -67,7 +71,7 @@ from workshop_common import lake
 from workshop_common.bedrock import REGION
 from workshop_common.db import connect, table_exists
 
-SEED = 20261395
+SEED = 20261416
 CUSTOMERS = 2000
 ORDERS = 20000
 WINDOW_START = datetime(2025, 1, 1, tzinfo=timezone.utc)
@@ -84,7 +88,6 @@ REGION_WEIGHTS = (40, 30, 20, 10)
 SHIPPING_DAYS = 14
 RECENT_STATUSES = (("shipped", "delivered", "cancelled"), (80, 12, 8))
 SETTLED_STATUSES = (("delivered", "cancelled", "returned"), (88, 6, 6))
-REVENUE_STATUSES = frozenset({"delivered", "shipped"})
 MAX_ITEMS_PER_ORDER = 4
 QUANTITY_PROFILES = {
     "consumer": ((1, 2, 3, 4, 5), (60, 25, 8, 5, 2)),
@@ -535,42 +538,11 @@ class _Placed(NamedTuple):
     size: int
 
 
-class _Statuses:
-    """Order statuses that cost every segment and category the same share of revenue.
-
-    An order is lost (cancelled or returned; only cancelled in the last ``SHIPPING_DAYS``) or
-    kept (delivered, or shipped in the last ``SHIPPING_DAYS``). Each ``(segment, category)``
-    tracks the revenue it should have lost so far, at the status weights' lost share, minus the
-    revenue it has lost. An order is lost when that balance is positive for its lead category,
-    the category of its largest line, and every category in the order then adds its revenue to
-    its balance. So no category's year is moved by a run of chance cancellations. Which lost or
-    kept status an order gets comes from evenly spread picks per segment.
-    """
-
-    def __init__(self, rng: random.Random):
-        self.owed: dict[tuple[str, str], float] = collections.defaultdict(float)
-        self.spreads = {
-            (segment, recent, lost): _Spread(rng, SILVER_STEP)
-            for segment in SEGMENTS
-            for recent in (False, True)
-            for lost in (False, True)
-        }
-
-    def pick(self, segment: str, placed: datetime, revenue: dict[str, float]) -> str:
-        """Return the status of an order, given its revenue in each of its categories."""
-        recent = placed > WINDOW_END - timedelta(days=SHIPPING_DAYS)
-        names, weights = RECENT_STATUSES if recent else SETTLED_STATUSES
-        lost_weight = sum(w for n, w in zip(names, weights) if n not in REVENUE_STATUSES)
-        lead = max(sorted(revenue), key=revenue.__getitem__)
-        lost = self.owed[(segment, lead)] > 0
-        for category, amount in revenue.items():
-            self.owed[(segment, category)] += amount * lost_weight / sum(weights)
-            self.owed[(segment, category)] -= amount if lost else 0.0
-        group = [(n, w) for n, w in zip(names, weights) if (n in REVENUE_STATUSES) != lost]
-        index = self.spreads[(segment, recent, lost)].pick(
-            list(itertools.accumulate(w for _, w in group))
-        )
-        return group[index][0]
+def _status(rng: random.Random, placed: datetime) -> str:
+    """Draw an order's status on its own: ``shipped`` only in the last ``SHIPPING_DAYS``."""
+    recent = placed > WINDOW_END - timedelta(days=SHIPPING_DAYS)
+    names, weights = RECENT_STATUSES if recent else SETTLED_STATUSES
+    return rng.choices(names, weights)[0]
 
 
 def _order_items(shelf: _Shelf, order_id: int, placed: _Placed) -> list[tuple[Any, ...]]:
@@ -634,8 +606,7 @@ def generate_orders(
     Orders are spread over the window by seasonality and by each segment's trend (see the module
     docstring) and numbered in time order. An order is placed while its customer is active:
     after signup and before any churn. Each item takes its ``unit_price`` from the product's
-    price. Statuses cost every segment and category the same share of its revenue in every
-    stretch of time (``_Statuses``).
+    price, and each order's status is drawn on its own (``_status``).
 
     Args:
         rng: The seeded generator; the only source of randomness.
@@ -653,18 +624,12 @@ def generate_orders(
     for order in placed:
         lines_per_cell[(order.day, order.segment)] += order.size
     shelf.plan(rng, lines_per_cell)
-    statuses = _Statuses(rng)
     orders: list[tuple[Any, ...]] = []
     items: list[tuple[Any, ...]] = []
     for order_id, order in enumerate(placed, start=1):
         customer = roster.pick(rng, order.segment, order.when)
-        lines = _order_items(shelf, order_id, order)
-        revenue: dict[str, float] = collections.defaultdict(float)
-        for _, product_id, quantity, price in lines:
-            revenue[shelf.category[product_id]] += float(quantity * price)
-        status = statuses.pick(order.segment, order.when, revenue)
-        orders.append((order_id, customer.customer_id, order.when, status))
-        items.extend(lines)
+        orders.append((order_id, customer.customer_id, order.when, _status(rng, order.when)))
+        items.extend(_order_items(shelf, order_id, order))
     return orders, items
 
 

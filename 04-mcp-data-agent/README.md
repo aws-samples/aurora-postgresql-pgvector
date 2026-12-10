@@ -16,23 +16,24 @@ gives:
 
 | Segment or category | Jan-Nov 2025 | Jan-Nov 2026 | Growth |
 | --- | ---: | ---: | ---: |
-| Whole store | $978,880 | $1,145,168 | +17% |
-| `consumer` | $514,977 | $598,076 | +16% |
-| `small_business` | $273,594 | $368,080 | +35% |
-| `enterprise` | $190,309 | $179,012 | -6% |
-| Home & Kitchen | $137,135 | $186,493 | +36% |
-| Sports & Outdoors | $95,708 | $119,898 | +25% |
-| Toys & Games | $472,303 | $544,002 | +15% |
-| Baby Products | $30,701 | $25,440 | -17% |
+| Whole store | $949,318 | $1,111,661 | +17% |
+| `consumer` | $496,145 | $579,140 | +17% |
+| `small_business` | $271,041 | $357,127 | +32% |
+| `enterprise` | $182,132 | $175,395 | -4% |
+| Home & Kitchen | $127,848 | $171,857 | +34% |
+| Sports & Outdoors | $98,444 | $122,059 | +24% |
+| Toys & Games | $451,706 | $522,379 | +16% |
+| Baby Products | $29,477 | $24,981 | -15% |
 
 The customer segments diverge: `small_business` grows the most, `consumer` grows with the store
 and `enterprise` shrinks, although enterprise customers buy in bulk and so bring a bigger share
 of revenue than of orders. The product categories diverge too. `Toys & Games` holds two thirds
-of lab 1's priced products, earns about half the revenue and grows with the store; `Home &
-Kitchen` and `Sports & Outdoors` climb fastest and `Baby Products` declines. The other categories
-grow more slowly than the store, and a category with only a few products sells a few dozen order
-lines a year, so its growth swings widely. Inside each category a few products sell far more
-than the rest.
+of lab 1's priced products, earns about half the revenue and grows with the store. Of the
+categories with at least 100 products, `Home & Kitchen` and `Sports & Outdoors` climb fastest and
+`Baby Products` declines. Taken together, the other categories grow more slowly than the store;
+one at a time they vary, and a category with fewer than about 100 products sells at most a few
+hundred order lines a year, so its growth swings widely. Inside each category with at least 100
+products, a few products sell far more than the rest.
 
 Sales are seasonal in both years: January and February are slow, July has a bump, November is
 the busiest month, and Black Friday through Cyber Monday are the four busiest days of the year.
