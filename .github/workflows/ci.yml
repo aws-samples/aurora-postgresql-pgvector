@@ -29,6 +29,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Install pytest
+        run: python3 -m pip install "pytest==9.2.0"
+      - name: Test the pin checker
+        run: python3 -m pytest -q scripts/test_check_pins.py
       - name: Check pinned models, engine version and removed labs
         run: python3 -I scripts/check_pins.py
 

@@ -1,0 +1,295 @@
+"""Tests for scripts/check_pins.py. Run: python3 -m pytest -q scripts/test_check_pins.py."""
+
+import ast
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+LAB = "03-retrieval-augmented-generation"
+
+
+def load_checker():
+    spec = importlib.util.spec_from_file_location("check_pins", REPO / "scripts" / "check_pins.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def checker(tmp_path, monkeypatch):
+    module = load_checker()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "SCANNED_PATHS", (LAB,))
+    return module
+
+
+def write(tmp_path, relative, text):
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def notebook(*sources):
+    cells = [{"cell_type": "code", "metadata": {}, "outputs": [], "execution_count": None,
+              "source": source.splitlines(keepends=True)} for source in sources]
+    return json.dumps({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+
+
+def problems_for(checker, tmp_path, relative, text):
+    write(tmp_path, f"{LAB}/{relative}", text)
+    return checker.collect_problems()
+
+
+# --- thinking ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", [
+    '"thinking": {"type": "enabled"}',
+    "thinking={'type': 'disabled'}",
+    'additional = {"thinking": {"type": "adaptive"}}',
+    "thinking = 'off'",
+])
+def test_any_thinking_key_is_flagged(checker, tmp_path, line):
+    found = problems_for(checker, tmp_path, "a.py", line + "\n")
+    assert any(p.startswith(f"{LAB}/a.py:1: thinking parameter") for p in found), found
+
+
+def test_thinking_prose_without_assignment_passes(checker, tmp_path):
+    assert problems_for(checker, tmp_path, "a.md", "Sonnet 5.5 does its own thinking.\n") == []
+
+
+# --- notebooks --------------------------------------------------------------------------------
+
+def test_notebook_sampling_is_found_per_cell_and_line(checker, tmp_path):
+    cell = 'import json\nbody = {\n    "temperature": 0.5,\n}\n'
+    found = problems_for(checker, tmp_path, "n.ipynb", notebook("x = 1\n", cell))
+    assert f"{LAB}/n.ipynb:cell 1:line 3: sampling parameter on a Claude call" in found
+
+
+def test_notebook_index_parsing_is_found(checker, tmp_path):
+    cell = 'text = body["content"][0]["text"]\n'
+    found = problems_for(checker, tmp_path, "n.ipynb", notebook(cell))
+    assert f"{LAB}/n.ipynb:cell 0:line 1: index-based Claude output parsing" in found
+
+
+def test_notebook_outputs_are_not_scanned(checker, tmp_path):
+    nb = json.loads(notebook("x = 1\n"))
+    nb["cells"][0]["outputs"] = [{"output_type": "stream", "text": ['"temperature": 0.5']}]
+    assert problems_for(checker, tmp_path, "n.ipynb", json.dumps(nb)) == []
+
+
+def test_invalid_notebook_json_is_a_problem(checker, tmp_path):
+    found = problems_for(checker, tmp_path, "n.ipynb", "{not json")
+    assert [p for p in found if p.startswith(f"{LAB}/n.ipynb: invalid notebook JSON")]
+
+
+# --- sampling ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "SELECT temperature, humidity FROM weather;",
+    "Lower the temperature, then rerun the cell.",
+    "WHERE reading_temperature_c IS NULL",
+    "the top_k, top_p knobs are not used",
+])
+def test_sampling_rule_ignores_prose_and_sql(checker, tmp_path, text):
+    assert problems_for(checker, tmp_path, "a.sql", text + "\n") == []
+
+
+@pytest.mark.parametrize("text", [
+    "temperature = 0.5",
+    "client.converse(temperature=0.2)",
+    'cfg = {"temperature": 0.7}',
+    "cfg = {'temperature' : 0.7}",
+    "SELECT jsonb_build_object('temperature', 0.5, 'maxTokens', 10);",
+    "SELECT json_build_object('temperature', 0.5);",
+    'inferenceConfig={"maxTokens": 10, "topP": 0.9}',
+    'model_kwargs = {"top_k": 5}',
+    "model_kwargs=dict(top_p=0.9)",
+    '"topK": 40,',
+])
+def test_sampling_rule_flags_assignments_and_keys(checker, tmp_path, text):
+    found = problems_for(checker, tmp_path, "a.py", text + "\n")
+    assert f"{LAB}/a.py:1: sampling parameter on a Claude call" in found
+
+
+def test_retrieval_top_k_argument_is_not_sampling(checker, tmp_path):
+    assert problems_for(checker, tmp_path, "a.py", "search(query, top_k=5)\n") == []
+
+
+# --- index parsing ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "text = content[0]['text']",
+    "text = response.content[0].text",
+    'text = body["content"][0]["text"]',
+    "SELECT r -> 'content' -> 0 ->> 'text' FROM t;",
+    "SELECT r->'content'->0 FROM t;",
+])
+def test_index_parsing_is_flagged_in_py_and_sql(checker, tmp_path, text):
+    found = problems_for(checker, tmp_path, "a.py", text + "\n")
+    assert f"{LAB}/a.py:1: index-based Claude output parsing" in found
+
+
+def test_content_without_index_zero_passes(checker, tmp_path):
+    assert problems_for(checker, tmp_path, "a.py", "blocks = message['content']\n") == []
+
+
+# --- scan roots -------------------------------------------------------------------------------
+
+def test_missing_scan_root_is_a_problem(checker, tmp_path):
+    assert checker.collect_problems() == [f"{LAB}: scan root missing"]
+
+
+def test_scanned_paths_cover_python_project_files():
+    module = load_checker()
+    for name in ("pyproject.toml", "uv.lock", "workshop_common"):
+        assert name in module.SCANNED_PATHS
+    for name in ("tests", "scripts"):
+        assert name not in module.SCANNED_PATHS
+
+
+# --- Aurora version ---------------------------------------------------------------------------
+
+def test_aurora_version_comes_from_pins(checker):
+    sys.path.insert(0, str(REPO))
+    from workshop_common import pins
+
+    assert checker.AURORA_ENGINE_VERSION is pins.AURORA_ENGINE_VERSION == "18.6"
+
+
+def test_aurora_prose_rule_uses_the_pinned_version(checker, tmp_path, monkeypatch):
+    found = problems_for(checker, tmp_path, "a.md", "PostgreSQL 16.4 and PostgreSQL 18.6\n")
+    assert found == [f"{LAB}/a.md:1: Aurora version prose"]
+    monkeypatch.setattr(checker, "AURORA_ENGINE_VERSION", "18.7")
+    assert problems_for(checker, tmp_path, "a.md", "PostgreSQL 18.7\n") == []
+
+
+# --- Strands pin ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name,text", [
+    ("requirements.txt", "strands-agents>=1.0\n"),
+    ("requirements-dev.txt", "strands-agents\n"),
+    ("requirements.txt", "strands-agents[otel]==1.47.0\n"),
+    ("pyproject.toml", 'dependencies = ["strands-agents~=1.48"]\n'),
+    ("uv.lock", 'name = "strands-agents"\nversion = "1.47.0"\n'),
+])
+def test_strands_other_than_exact_pin_is_flagged(checker, tmp_path, name, text):
+    found = problems_for(checker, tmp_path, name, text)
+    assert [p for p in found if "strands-agents must be pinned to ==1.48.0" in p], found
+
+
+@pytest.mark.parametrize("name,text", [
+    ("requirements.txt", "strands-agents==1.48.0\nboto3==1.43.121\n"),
+    ("requirements.txt", "strands-agents[otel]==1.48.0\n"),
+    ("pyproject.toml", 'dependencies = ["strands-agents==1.48.0"]\n'),
+    ("uv.lock", 'name = "strands-agents"\nversion = "1.48.0"\n'),
+    ("uv.lock", 'dependencies = [{ name = "strands-agents" }]\n'),
+])
+def test_strands_exact_pin_passes(checker, tmp_path, name, text):
+    assert problems_for(checker, tmp_path, name, text) == []
+
+
+# --- LangChain and Anthropic SDK --------------------------------------------------------------
+
+@pytest.mark.parametrize("name,text", [
+    ("a.py", "import langchain\n"),
+    ("a.py", "from langchain_aws import ChatBedrock\n"),
+    ("a.py", "import anthropic\n"),
+    ("a.py", "from anthropic import AnthropicBedrock\n"),
+    ("requirements.txt", "langchain-aws==0.2.1\n"),
+    ("requirements.txt", "anthropic==0.40.0\n"),
+    ("requirements.txt", "anthropic[bedrock]==0.40.0\n"),
+    ("a.md", "```\npip install langchain-aws\n```\n"),
+])
+def test_langchain_and_anthropic_sdk_are_flagged_in_labs(checker, tmp_path, name, text):
+    found = problems_for(checker, tmp_path, name, text)
+    assert [p for p in found if "LangChain or Anthropic SDK" in p], found
+
+
+@pytest.mark.parametrize("text", [
+    '"anthropic_version": "bedrock-2023-05-31"\n',
+    'MODEL = "global.anthropic.claude-sonnet-5-5"\n',
+    "Anthropic's Claude is called through Bedrock.\n",
+    "langchain-free retrieval\n",
+])
+def test_anthropic_payload_fields_and_model_ids_pass(checker, tmp_path, text):
+    assert problems_for(checker, tmp_path, "a.py", text) == []
+
+
+def test_langchain_is_allowed_outside_the_scoped_labs(checker, tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, "SCANNED_PATHS", ("01-semantic-search",))
+    write(tmp_path, "01-semantic-search/a.py", "from langchain_aws import BedrockEmbeddings\n")
+    assert checker.collect_problems() == []
+
+
+# --- unchanged behavior -----------------------------------------------------------------------
+
+def test_disallowed_model_id_is_flagged(checker, tmp_path):
+    found = problems_for(checker, tmp_path, "a.py", 'M = "anthropic.claude-3-sonnet-20240229"\n')
+    assert any("model ID anthropic.claude-3-sonnet-20240229 is not allowed" in p for p in found)
+
+
+def test_removed_lab_directory_is_flagged(checker, tmp_path):
+    (tmp_path / "05-blaize-bazaar").mkdir()
+    write(tmp_path, f"{LAB}/a.py", "x = 1\n")
+    assert "05-blaize-bazaar: removed lab directory still present" in checker.collect_problems()
+
+
+def test_tests_directories_are_not_scanned(checker, tmp_path):
+    write(tmp_path, f"{LAB}/tests/test_x.py", "import anthropic\n")
+    write(tmp_path, f"{LAB}/a.py", "x = 1\n")
+    assert checker.collect_problems() == []
+
+
+def test_main_prints_summary_and_exit_code(checker, tmp_path, capsys):
+    write(tmp_path, f"{LAB}/a.py", "temperature = 0.5\n")
+    assert checker.main() == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"{LAB}/a.py:1: sampling parameter on a Claude call"
+    assert out[-1] == "check_pins: 1 problem(s)"
+    write(tmp_path, f"{LAB}/a.py", "x = 1\n")
+    assert checker.main() == 0
+
+
+# --- workshop_common --------------------------------------------------------------------------
+
+def test_workshop_common_init_is_empty():
+    assert (REPO / "workshop_common" / "__init__.py").read_text() == ""
+
+
+def test_pins_module_imports_only_the_standard_library():
+    tree = ast.parse((REPO / "workshop_common" / "pins.py").read_text())
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "relative import in pins.py"
+            imported.add((node.module or "").split(".")[0])
+    assert imported <= set(sys.stdlib_module_names), imported
+
+
+def test_pins_values():
+    sys.path.insert(0, str(REPO))
+    from workshop_common import pins
+
+    assert pins.CLAUDE_SONNET == "global.anthropic.claude-sonnet-5-5"
+    assert pins.CLAUDE_HAIKU == "global.anthropic.claude-haiku-5-5"
+    assert pins.EMBEDDING_MODEL == "amazon.titan-embed-text-v2:0"
+    assert pins.EMBEDDING_DIMENSIONS == 1024
+    assert pins.ALLOWED_MODEL_IDS == {pins.CLAUDE_SONNET, pins.CLAUDE_HAIKU, pins.EMBEDDING_MODEL}
+    assert (pins.STRANDS_VERSION, pins.AURORA_ENGINE_VERSION, pins.PGVECTOR_VERSION) == (
+        "1.48.0", "18.6", "0.8.2")
+
+
+def test_isolated_mode_run_imports_pins_from_any_directory(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-I", str(REPO / "scripts" / "check_pins.py")],
+        cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert "ModuleNotFoundError" not in result.stderr, result.stderr
+    assert result.stdout.splitlines()[-1].startswith("check_pins: ")

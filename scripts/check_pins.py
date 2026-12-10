@@ -5,20 +5,23 @@ Run from the repository root:
 
     python3 -I scripts/check_pins.py
 
-Prints one ``path:line: reason`` per problem and exits 1 if there are any.
+Prints one ``path:line: reason`` per problem (``path:cell N:line M: reason`` inside
+notebooks, with N counted from 0) and exits 1 if there are any.
 """
 
+import json
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
-AURORA_ENGINE_VERSION = "18.6"
-CLAUDE_SONNET = "global.anthropic.claude-sonnet-5-5"
-CLAUDE_HAIKU = "global.anthropic.claude-haiku-5-5"
-EMBEDDING_MODEL = "amazon.titan-embed-text-v2:0"
-ALLOWED_MODEL_IDS = frozenset({CLAUDE_SONNET, CLAUDE_HAIKU, EMBEDDING_MODEL})
+from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off sys.path
+    ALLOWED_MODEL_IDS,
+    AURORA_ENGINE_VERSION,
+    STRANDS_VERSION,
+)
 
 SCANNED_PATHS = (
     "01-semantic-search",
@@ -28,33 +31,61 @@ SCANNED_PATHS = (
     "07-aurora-ml-chatbot",
     "08-valkey-chatbot",
     "cloudformation",
+    "workshop_common",
+    "pyproject.toml",
+    "uv.lock",
     "README.md",
 )
-SCANNED_SUFFIXES = frozenset({".py", ".sql", ".md", ".yml", ".yaml", ".ipynb", ".txt", ".sh"})
-SKIPPED_DIR_NAMES = frozenset({"data", "datasets", ".venv", "venv", "__pycache__"})
+SCANNED_SUFFIXES = frozenset(
+    {".py", ".sql", ".md", ".yml", ".yaml", ".ipynb", ".txt", ".sh", ".toml", ".lock"})
+SKIPPED_DIR_NAMES = frozenset(
+    {"data", "datasets", ".venv", "venv", "__pycache__", "tests", "scripts"})
 NON_CLAUDE_DIRS = ("03-retrieval-augmented-generation/question-answering-opensource",)
+SDK_BANNED_PREFIXES = ("03-", "07-", "08-", "09-", "10-", "workshop_common/")
+SDK_BANNED_FILES = frozenset({"pyproject.toml"})
+REQUIREMENT_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml)$")
+STRANDS_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml|uv\.lock)$")
 
 MODEL_ID = re.compile(
     r"(?:global\.|us\.|eu\.|apac\.)?"
     r"(?:anthropic\.claude|amazon\.(?:titan|nova)|cohere\.|meta\.llama|mistral\.)"
     r"[a-z0-9.:-]*[a-z0-9]"
 )
-SAMPLING = re.compile(r"""(?:\b|['"])(?:temperature|top_p|topP|top_k|topK)['"]?\s*[:=,]""")
-RULES = (
-    ("disabled thinking (Sonnet 5.5 returns 400)", re.compile(r"thinking[^\n]{0,80}disabled")),
+SAMPLING = re.compile(
+    r"""(?<!\w)temperature\s*=(?!=)"""
+    r"""|['"]temperature['"]\s*:"""
+    r"""|['"](?:topP|top_p|topK|top_k)['"]\s*:"""
+    r"""|(?:inferenceConfig|model_kwargs)[^\n]*\b(?:topP|top_p|topK|top_k)\s*[=:]"""
+    r"""|json[b]?_build_object\s*\(.*['"]temperature['"]\s*,""",
+    re.IGNORECASE,
+)
+LINE_RULES = (
+    ("thinking parameter on a Claude call (Sonnet 5.5 returns 400)",
+     re.compile(r"""['"]?\bthinking['"]?\s*[:=]""")),
     ("index-based Claude output parsing", re.compile(
-        r"""\[['"]content['"]\]\s*\[0\]|->\s*'content'\s*->\s*0|\.content\[0\]""")),
+        r"""content['"]?\s*\]?\s*\[\s*0\s*\]|->\s*'content'\s*->\s*0""")),
     ("reference to a removed lab", re.compile(
         r"05-blaize-bazaar|06-incident-detection|blaize|incident detection", re.IGNORECASE)),
     ("retired Claude or Nova name", re.compile(
         r"Claude (?:2|3|Instant|Sonnet 4|Haiku 4|Opus 4|Sonnet 5(?!\.5)|Haiku 3)\b"
         r"|\bNova (?:Micro|Lite|Pro)\b")),
-    ("Aurora version prose", re.compile(r"PostgreSQL (?!18\.6\b)\d{2}\.\d+\b")),
 )
+SDK_REASON = "LangChain or Anthropic SDK in a lab"
+SDK_CODE = re.compile(r"^\s*(?:import|from)\s+(?:langchain\w*|anthropic(?!\w))")
+SDK_REQUIREMENT = re.compile(r"""^\s*["']?(?:langchain[\w-]*|anthropic)(?![\w.])""")
+SDK_PIP = re.compile(r"pip3?\s+install\b[^\n]*\s(?:langchain[\w-]*|anthropic)(?![\w.])")
+LOCK_VERSION_LINE = f'version = "{STRANDS_VERSION}"'
+STRANDS_NAME = re.compile(r"(?<![\w.-])strands-agents(?![\w-])")
+
+
+def aurora_prose_rule():
+    """Return the pattern for PostgreSQL versions other than the pinned engine."""
+    pinned = re.escape(AURORA_ENGINE_VERSION)
+    return re.compile(rf"PostgreSQL (?!{pinned}\b)\d{{2}}\.\d+\b")
 
 
 def scanned_files():
-    """Yield every file under SCANNED_PATHS whose suffix is scanned."""
+    """Yield every file under the existing SCANNED_PATHS whose suffix is scanned."""
     for name in SCANNED_PATHS:
         path = ROOT / name
         candidates = [path] if path.is_file() else sorted(path.rglob("*"))
@@ -66,24 +97,106 @@ def scanned_files():
             yield file
 
 
+def check_scan_roots():
+    """Return a problem for each scan root that does not exist."""
+    return [f"{name}: scan root missing" for name in SCANNED_PATHS if not (ROOT / name).exists()]
+
+
 def is_non_claude(relative):
     """Return True for labs that call non-Bedrock models and may set sampling."""
     return any(relative.startswith(prefix) for prefix in NON_CLAUDE_DIRS)
 
 
-def check_line(relative, number, line):
-    """Return the problems on one line of one file."""
+def sdk_banned(relative):
+    """Return True where LangChain and the Anthropic SDK must not appear."""
+    return relative in SDK_BANNED_FILES or relative.startswith(SDK_BANNED_PREFIXES)
+
+
+def model_problems(where, line):
+    """Return a problem for each model ID on the line that is not allowed."""
     problems = []
     for match in MODEL_ID.finditer(line):
         if line[match.end():match.end() + 1] == "*":
             continue
         if match.group(0) not in ALLOWED_MODEL_IDS:
-            problems.append(f"{relative}:{number}: model ID {match.group(0)} is not allowed")
+            problems.append(f"{where}: model ID {match.group(0)} is not allowed")
+    return problems
+
+
+def sdk_problems(where, relative, line):
+    """Return a problem when the line imports or requires LangChain or the Anthropic SDK."""
+    if not sdk_banned(relative):
+        return []
+    is_requirement = bool(REQUIREMENT_FILE.search(relative))
+    hit = SDK_CODE.search(line) or SDK_PIP.search(line)
+    hit = hit or (is_requirement and SDK_REQUIREMENT.search(line))
+    return [f"{where}: {SDK_REASON}"] if hit else []
+
+
+def check_line(where, relative, line):
+    """Return the problems on one line of one file or notebook cell."""
+    problems = model_problems(where, line)
     if SAMPLING.search(line) and not is_non_claude(relative):
-        problems.append(f"{relative}:{number}: sampling parameter on a Claude call")
-    for reason, pattern in RULES:
+        problems.append(f"{where}: sampling parameter on a Claude call")
+    for reason, pattern in LINE_RULES:
         if pattern.search(line):
-            problems.append(f"{relative}:{number}: {reason}")
+            problems.append(f"{where}: {reason}")
+    if aurora_prose_rule().search(line):
+        problems.append(f"{where}: Aurora version prose")
+    return problems + sdk_problems(where, relative, line)
+
+
+def strands_problem(where, line):
+    """Return a problem for a strands-agents requirement that is not exactly pinned."""
+    match = STRANDS_NAME.search(line)
+    if not match or re.search(rf"==\s*{re.escape(STRANDS_VERSION)}(?![\w.])", line[match.end():]):
+        return []
+    return [f"{where}: strands-agents must be pinned to =={STRANDS_VERSION}"]
+
+
+def check_strands(relative, lines):
+    """Return problems for strands-agents requirements in dependency files."""
+    if not STRANDS_FILE.search(relative):
+        return []
+    problems = []
+    for number, line in enumerate(lines, start=1):
+        where = f"{relative}:{number}"
+        if relative.endswith("uv.lock"):
+            version = lines[number].strip() if number < len(lines) else ""
+            if line.strip() == 'name = "strands-agents"' and version != LOCK_VERSION_LINE:
+                problems.append(f"{where}: strands-agents must be pinned to =={STRANDS_VERSION}")
+        else:
+            problems.extend(strands_problem(where, line))
+    return problems
+
+
+def notebook_units(relative, text):
+    """Return ``(where, line)`` pairs from each notebook cell's source and any problems."""
+    try:
+        cells = json.loads(text)["cells"]
+    except (ValueError, KeyError, TypeError) as error:
+        return [], [f"{relative}: invalid notebook JSON ({error})"]
+    units = []
+    for index, cell in enumerate(cells):
+        source = cell.get("source", "")
+        source = "".join(source) if isinstance(source, list) else source
+        for number, line in enumerate(source.splitlines(), start=1):
+            units.append((f"{relative}:cell {index}:line {number}", line))
+    return units, []
+
+
+def check_file(file):
+    """Return every problem in one scanned file."""
+    relative = file.relative_to(ROOT).as_posix()
+    text = file.read_text(encoding="utf-8", errors="replace")
+    if file.suffix == ".ipynb":
+        units, problems = notebook_units(relative, text)
+    else:
+        lines = text.splitlines()
+        units, problems = [(f"{relative}:{n}", line) for n, line in enumerate(lines, 1)], []
+        problems.extend(check_strands(relative, lines))
+    for where, line in units:
+        problems.extend(check_line(where, relative, line))
     return problems
 
 
@@ -93,14 +206,17 @@ def check_removed_dirs():
             for name in ("05-blaize-bazaar", "06-incident-detection") if (ROOT / name).exists()]
 
 
+def collect_problems():
+    """Run every check and return the problems."""
+    problems = check_removed_dirs() + check_scan_roots()
+    for file in scanned_files():
+        problems.extend(check_file(file))
+    return problems
+
+
 def main():
     """Run every check and report."""
-    problems = check_removed_dirs()
-    for file in scanned_files():
-        relative = file.relative_to(ROOT).as_posix()
-        text = file.read_text(encoding="utf-8", errors="replace")
-        for number, line in enumerate(text.splitlines(), start=1):
-            problems.extend(check_line(relative, number, line))
+    problems = collect_problems()
     for problem in problems:
         print(problem)
     print(f"check_pins: {len(problems)} problem(s)")
