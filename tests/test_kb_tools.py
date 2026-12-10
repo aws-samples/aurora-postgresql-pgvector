@@ -48,9 +48,9 @@ def test_retrieve_sends_the_exact_request_and_maps_the_response(agent_runtime):
     agent_runtime.add_response(
         "retrieve",
         {"retrievalResults": [_hit("VACUUM reclaims storage.", S3, 0.83)]},
-        _request("what does vacuum do", 5),
+        _request("Which VACUUM options are new in PostgreSQL 16?", 5),
     )
-    result = retrieve_from_knowledge_base("what does vacuum do")
+    result = retrieve_from_knowledge_base("Which VACUUM options are new in PostgreSQL 16?")
 
     assert result == {
         "results": [

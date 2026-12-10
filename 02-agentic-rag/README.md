@@ -27,10 +27,10 @@ The two stores hold different documents. `data/` has three PDFs:
 |------|---------------|
 | `Amazon Aurora FAQs.pdf` | Ingested into Aurora by default |
 | `Amazon Bedrock FAQs.pdf` | Ingested into Aurora by default |
-| `postgresql-16-US.pdf` | You upload it to the Knowledge Base's S3 bucket in the Knowledge Base task |
+| `postgresql-16-US.pdf` | The PostgreSQL 16 release notes. You upload them to the Knowledge Base's S3 bucket in the Knowledge Base task |
 
 A question about Aurora or Bedrock is answered from the database. A question about PostgreSQL 16
-is answered from the Knowledge Base. A question that needs both uses both tools.
+is answered from the PostgreSQL 16 release notes in the Knowledge Base. A question that needs both uses both tools.
 
 ## Files
 
@@ -77,13 +77,13 @@ Run every command from the repository root, in a terminal where you have run
 
 ## Add the Knowledge Base
 
-In the Lab 2 Knowledge Base task you create the Knowledge Base and upload
-`02-agentic-rag/data/postgresql-16-US.pdf` to its bucket. Then set its ID in the terminal that
+In the Lab 2 Knowledge Base task you create the Knowledge Base and upload the PostgreSQL 16 release
+notes (`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket. Then set its ID in the terminal that
 starts the agent or the app:
 
 ```bash
 export KB_ID=<your knowledge base id>
-uv run python 02-agentic-rag/agent.py --kb "What does the VACUUM command do?"
+uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
 ```
 
 In the app, `KB_ID` enables the sidebar toggle "Add the Knowledge Base tool". The agent keeps its

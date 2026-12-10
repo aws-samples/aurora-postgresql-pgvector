@@ -3,7 +3,9 @@
 Run from the repository root:
 
     uv run python 02-agentic-rag/agent.py "What is Amazon Aurora?"
-    uv run python 02-agentic-rag/agent.py --kb "What does VACUUM do?"   # needs KB_ID
+    uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
+
+The second needs ``KB_ID``: the PostgreSQL 16 release notes are only in the Knowledge Base.
 
 ``--kb`` adds the Knowledge Base tool next to ``search_documents``.
 """
