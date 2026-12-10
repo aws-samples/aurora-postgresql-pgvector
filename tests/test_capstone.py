@@ -649,7 +649,23 @@ def test_a_search_contributes_only_its_best_results_as_sources(lab):
     assert lab.specialists.sources_from([call]) == [f"product {n}: P{n}" for n in range(5)]
 
 
+def test_the_sidebar_names_the_lab_behind_each_specialist(lab):
+    assert [label for _, label in lab.app.SPECIALISTS] == [
+        "products (Lab 1)",
+        "documents and the Knowledge Base (Lab 2)",
+        "orders through the MCP server (Lab 4)",
+    ]
+
+
 def test_a_session_error_that_wraps_a_valkey_timeout_says_valkey_stopped_answering(lab):
+    """A Valkey error behind a ``SessionException`` is reported as a Valkey problem.
+
+    Strands 1.48.0 and ``ValkeySessionRepository`` do not wrap Valkey errors in
+    ``SessionException`` today: the repository raises it only for missing data, and Strands'
+    ``RepositorySessionManager`` passes repository errors through. Strands' S3 and file session
+    managers do chain their errors (``raise SessionException(...) from error``), so this test
+    guards the cause-chain walk in ``startup_error`` for when a release does the same here.
+    """
     timeout = ValkeyTimeoutError("Timeout reading from socket")
     error = SessionException("could not read the session")
     error.__cause__ = timeout

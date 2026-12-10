@@ -1,12 +1,12 @@
 """The three specialists: Claude Haiku 5.5 agents that the orchestrator calls as tools.
 
-``ask_catalog`` (lab 1), ``ask_knowledge`` (lab 2) and ``ask_analytics`` (lab 4) each build a
+``ask_catalog`` (Lab 1), ``ask_knowledge`` (Lab 2) and ``ask_analytics`` (Lab 4) each build a
 fresh ``Agent`` for one question, let it call its own tools, and return a dict:
 
     {"answer": str, "tool_calls": [{"name", "input", "outcome"}], "sources": [str]}
 
 When the specialist's tools could not run because a prerequisite is missing, the dict is the
-tool's own ``{"error", "fix"}`` instead, with the module that creates the prerequisite named.
+tool's own ``{"error", "fix"}`` instead, with the lab that creates the prerequisite named.
 The orchestrator relays it to the participant.
 """
 

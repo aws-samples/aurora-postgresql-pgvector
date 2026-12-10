@@ -36,9 +36,9 @@ TURN = "turn"
 TITLE = "Lab 6: Capstone: Multi-Agent Assistant"
 LABEL_CHARS = 70
 SPECIALISTS = (
-    ("ask_catalog", "products (lab 1)"),
-    ("ask_knowledge", "documents and the Knowledge Base (lab 2)"),
-    ("ask_analytics", "orders through the MCP server (lab 4)"),
+    ("ask_catalog", "products (Lab 1)"),
+    ("ask_knowledge", "documents and the Knowledge Base (Lab 2)"),
+    ("ask_analytics", "orders through the MCP server (Lab 4)"),
 )
 
 logger = logging.getLogger(__name__)
