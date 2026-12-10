@@ -21,6 +21,17 @@ jobs:
         run: |
           find . -name "*.py" -not -path "*/node_modules/*" | xargs python -m py_compile
 
+  pins:
+    name: Model and engine pins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check pinned models, engine version and removed labs
+        run: python3 -I scripts/check_pins.py
+
   notebooks-valid:
     name: Validate notebooks
     runs-on: ubuntu-latest
