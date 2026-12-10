@@ -136,6 +136,14 @@ def test_set_up_once_clones_the_repository_before_it_installs_the_packages():
     assert section.index("git clone") < section.index("uv sync --locked")
 
 
+def test_resources_link_the_agent_framework_the_labs_use():
+    section = README.read_text(encoding="utf-8").split("\n## Resources\n", 1)[1]
+    section = section.split("\n## ", 1)[0]
+
+    assert "[Strands Agents Documentation](https://strandsagents.com/docs/)" in section
+    assert "bedrock/latest/userguide/agents.html" not in section
+
+
 def test_the_lab_table_uses_the_cover_names():
     text = README.read_text(encoding="utf-8")
     rows = re.findall(r"^\| (\d) \| \[([^\]]+)\]\(([^)]+)\) \|", text, re.MULTILINE)
