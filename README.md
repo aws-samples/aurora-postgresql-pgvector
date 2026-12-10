@@ -24,19 +24,15 @@ Use the hosted Workshop Studio experience when you want the fastest path through
 - Product and movie recommendation flows powered by embeddings and similarity search.
 - RAG applications built with LangChain (LCEL) that retrieve context from Aurora PostgreSQL and generate answers through the Bedrock Converse API.
 - Streamlit apps, notebooks, and Lambda functions that show how these patterns fit into real application workflows.
-- Agentic incident remediation two ways: managed Bedrock Agents and a code-first Strands Agents implementation.
 - Semantic caching with ElastiCache for Valkey to cut latency and model cost on repeated queries.
 
 ## Workshop Labs
 
 | Lab | Focus | You build | Primary services |
 | --- | --- | --- | --- |
-| [01 - Semantic Search](01-semantic-search/) | Vector search basics | Hotel-review semantic search with Hugging Face embeddings | Aurora PostgreSQL, pgvector |
 | [02 - Product Recommendations](02-product-recommendations/) | Similarity search | Product discovery and recommendations with open-source and Bedrock embeddings | Aurora PostgreSQL, pgvector, Amazon Bedrock, SageMaker |
 | [03 - RAG](03-retrieval-augmented-generation/) | Retrieval augmented generation | Q&A apps that retrieve context from pgvector and generate grounded responses | Aurora PostgreSQL, Amazon Bedrock, Streamlit |
 | [04 - Movie Recommendations](04-aurora-ml-movie-recommendations/) | Aurora ML | Movie recommendations using in-database calls to Bedrock-backed ML functions | Aurora PostgreSQL, Aurora ML, Amazon Bedrock |
-| [05 - Blaize Bazaar](05-blaize-bazaar/) | E-commerce app patterns | A catalog experience with semantic search, product insights, and recommendations | Aurora PostgreSQL, Amazon Bedrock, Streamlit |
-| [06 - Incident Detection](06-incident-detection/) | Operations and agents | Incident analysis, alert retrieval, and remediation workflows | Aurora PostgreSQL, Lambda, API Gateway, Bedrock Agents, Strands Agents |
 | [07 - Aurora ML Chatbot](07-aurora-ml-chatbot/) | In-database chatbot | A chatbot that performs embedding search and generation from database-side functions | Aurora PostgreSQL, Aurora ML, Amazon Bedrock |
 | [08 - Valkey Chatbot](08-valkey-chatbot/) | Semantic caching | A travel chatbot with Aurora-backed retrieval and Valkey-backed response caching | Aurora PostgreSQL, ElastiCache for Valkey, Amazon Bedrock |
 
@@ -49,10 +45,9 @@ Use the hosted Workshop Studio experience when you want the fastest path through
 
 ### Recommended Lab Order
 
-- **Foundations:** `01 -> 02 -> 03`
+- **Foundations:** `02 -> 03`
 - **In-database inference:** `04 -> 07`
-- **Application patterns:** `05 -> 08`
-- **Operations and agents:** `06`
+- **Application patterns:** `08`
 
 Each lab is intentionally scoped so you can run it independently after the required AWS resources and environment variables are in place.
 

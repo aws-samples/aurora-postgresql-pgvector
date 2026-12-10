@@ -1,16 +1,6 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    directory: /01-semantic-search
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
     directory: /02-product-recommendations
     open-pull-requests-limit: 0
     schedule:
@@ -52,42 +42,6 @@ updates:
 
   - package-ecosystem: pip
     directory: /04-aurora-ml-movie-recommendations
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /05-blaize-bazaar
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /06-incident-detection/script/misc/lambda/s3upload
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: docker
-    directory: /06-incident-detection/script/misc/lambda/s3upload
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-
-  - package-ecosystem: pip
-    directory: /06-incident-detection/ui
     open-pull-requests-limit: 0
     schedule:
       interval: weekly
