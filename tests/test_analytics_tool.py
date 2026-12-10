@@ -23,6 +23,7 @@ CLUSTER_ARN = "arn:aws:rds:us-east-2:123456789012:cluster:apgpg-cluster"
 SECRET_ARN = "arn:aws:secretsmanager:us-east-2:123456789012:secret:apgpg-mcp-reader-AbCdEf"
 STRANDS_MCP_LOG = "strands.tools.mcp.mcp_client"
 STOP_SECONDS = 15
+ANSWERED_DEADLINE_SECONDS = 5
 CLOSE_COROUTINE_WARNING = "coroutine 'MCPClient.stop.<locals>._set_close_event' was never awaited"
 REFUSING_SERVER = "import sys; print('refused', file=sys.stderr); sys.exit(3)"
 NOTIFY_THEN_STALL = """
@@ -521,11 +522,12 @@ def test_a_server_that_only_sends_a_notification_is_ended_at_the_startup_deadlin
 def test_a_server_that_answered_is_not_cut_off_when_the_startup_deadline_passes(
     serve, monkeypatch
 ):
-    monkeypatch.setattr(analytics, "STARTUP_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(analytics, "STARTUP_TIMEOUT_SECONDS", ANSWERED_DEADLINE_SECONDS)
     client = serve(FAKE_SERVER)
+    started = time.monotonic()
     start(client)
     try:
-        time.sleep(1.5)
+        time.sleep(max(0.0, started + ANSWERED_DEADLINE_SECONDS + 0.5 - time.monotonic()))
         answer = client.call_tool_sync("call-1", "run_query", {"sql": "SELECT 1"})
     finally:
         stop(client)
