@@ -234,7 +234,8 @@ def check_ci_python_version():
         text = path.read_text(encoding="utf-8")
         found = list(CI_PYTHON_VERSION.finditer(text))
         if not found and relative == CI_WORKFLOW:
-            problems.append(f"{relative}:1: no setup-python step sets python-version {PYTHON_VERSION}")
+            problems.append(
+                f"{relative}:1: no setup-python step sets python-version {PYTHON_VERSION}")
         problems.extend(
             f"{relative}:{text.count(chr(10), 0, match.start(1)) + 1}: "
             f"python-version must be {PYTHON_VERSION}"

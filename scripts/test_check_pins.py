@@ -234,7 +234,7 @@ def test_scanned_paths_cover_python_project_files():
     ("f.py", "temperature = 0.5", "sampling parameter on a Claude call"),
 ])
 def test_code_files_under_data_directories_are_scanned(
-        checker, tmp_path, name, relative, text, reason):
+        checker, tmp_path, name, *, relative, text, reason):
     found = problems_for(checker, tmp_path, f"{name}/{relative}", text + "\n")
     assert f"{LAB}/{name}/{relative}:1: {reason}" in found
 
@@ -313,16 +313,19 @@ def pinned_image():
     return pins.VALKEY_BUNDLE_IMAGE
 
 
+def indented_lines(text: str):
+    """Yield ``(indent, stripped line)`` for each line that is not blank or a comment."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            yield len(line) - len(line.lstrip()), stripped
+
+
 def service_names(workflow: str, job: str) -> list[str]:
     """Return the keys under ``jobs.<job>.services`` (plain text, as this job has no PyYAML)."""
-    lines = workflow.splitlines()
     in_job = in_services = False
     names = []
-    for line in lines:
-        indent = len(line) - len(line.lstrip())
-        text = line.strip()
-        if not text or text.startswith("#"):
-            continue
+    for indent, text in indented_lines(workflow):
         if indent == 2:
             in_job, in_services = text == f"{job}:", False
         elif in_job and indent == 4:
@@ -1103,7 +1106,8 @@ LOCK_FOR_PIP = lock_entry("pytest", "9.2.0") + lock_entry("nbformat", "5.11.1")
 
 def pip_workflow(tmp_path, *run_lines, name="ci.yml"):
     body = "".join(f"        run: {line}\n" for line in run_lines)
-    write(tmp_path, f".github/workflows/{name}", f"jobs:\n  a:\n    steps:\n      - name: x\n{body}")
+    write(tmp_path, f".github/workflows/{name}",
+          f"jobs:\n  a:\n    steps:\n      - name: x\n{body}")
     write(tmp_path, "uv.lock", LOCK_FOR_PIP)
     write(tmp_path, SERVER_LOCK_PATH, lock_entry("uvicorn", "0.56.0"))
 
