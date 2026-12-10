@@ -188,10 +188,10 @@ def test_without_the_secret_variable_it_names_where_the_secret_comes_from(
 
     assert stop.value.code == 1
     assert capsys.readouterr().out.strip() == (
-        "MCP_READER_SECRET_ARN is not set. The workshop stack creates the secret. Run "
-        "`workshop-refresh-env` if MCP_READER_SECRET_ARN is missing, then "
-        "`source ~/.workshop/pg-env.sh`. Your role needs secretsmanager:GetSecretValue on the "
-        "secret."
+        "MCP_READER_SECRET_ARN is not set. The workshop stack creates the secret, and "
+        "`workshop-refresh-env` writes its ARN to ~/.workshop/pg-env.sh. Run "
+        "`workshop-refresh-env`, then `source ~/.workshop/pg-env.sh`. Your role needs "
+        "secretsmanager:GetSecretValue on the secret."
     )
 
 
@@ -224,6 +224,7 @@ def test_a_variable_that_is_not_a_secret_arn_exits_1_and_is_never_printed(
         "a stray `=`",
     ):
         assert hint in captured.out
+    assert captured.out.count("MCP_READER_SECRET_ARN") == 1
 
 
 UNUSABLE_SECRETS = {
@@ -262,7 +263,7 @@ def test_a_secret_it_cannot_use_exits_1_and_never_prints_the_password(modules, c
     captured = capsys.readouterr()
     assert stop.value.code == 1
     assert password not in captured.out + captured.err
-    assert "MCP_READER_SECRET_ARN" in captured.out
+    assert captured.out.count("MCP_READER_SECRET_ARN") == 1
 
 
 def test_a_secret_for_another_user_is_refused(modules, catalog_db, seed_lab4, capsys):

@@ -30,11 +30,12 @@ ROLE = "mcp_reader"
 STATEMENT_TIMEOUT = "10s"
 SECRET_ARN = re.compile(r"^arn:aws[\w-]*:secretsmanager:(?P<region>[a-z0-9-]+):\d{12}:secret:.+$")
 SEED_FIX = "Run `uv run python 04-mcp-data-agent/seed_orders.py` first; it creates the views."
-SECRET_FIX = (
-    "The workshop stack creates the secret. Run `workshop-refresh-env` if "
-    "MCP_READER_SECRET_ARN is missing, then `source ~/.workshop/pg-env.sh`. Your role needs "
-    "secretsmanager:GetSecretValue on the secret."
+SECRET_SOURCE = (
+    "The workshop stack creates the secret, and `workshop-refresh-env` writes its ARN to "
+    "~/.workshop/pg-env.sh. Run `workshop-refresh-env`, then `source ~/.workshop/pg-env.sh`. "
+    "Your role needs secretsmanager:GetSecretValue on the secret."
 )
+SECRET_FIX = f"Check MCP_READER_SECRET_ARN. {SECRET_SOURCE}"
 NOT_A_SECRET_ARN = (
     "MCP_READER_SECRET_ARN does not look like a Secrets Manager secret ARN "
     "(arn:aws:secretsmanager:<region>:<account>:secret:<name>). The usual mistakes are a secret "
@@ -146,7 +147,7 @@ def secrets_client_for(secret_arn: str):
     """
     match = SECRET_ARN.match(secret_arn)
     if not match:
-        fail(f"{NOT_A_SECRET_ARN}\n{SECRET_FIX}")
+        fail(f"{NOT_A_SECRET_ARN}\n{SECRET_SOURCE}")
     return boto3.client("secretsmanager", region_name=match["region"])
 
 
@@ -159,7 +160,7 @@ def main(secrets_client=None, secret_arn: str | None = None) -> None:
     """
     secret_arn = secret_arn or os.environ.get("MCP_READER_SECRET_ARN", "")
     if not secret_arn:
-        fail(f"MCP_READER_SECRET_ARN is not set. {SECRET_FIX}")
+        fail(f"MCP_READER_SECRET_ARN is not set. {SECRET_SOURCE}")
     password = read_password(secrets_client or secrets_client_for(secret_arn), secret_arn)
     try:
         conn = connect()
