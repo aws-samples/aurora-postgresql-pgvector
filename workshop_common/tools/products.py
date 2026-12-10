@@ -195,8 +195,8 @@ def products_state(conn: psycopg.Connection) -> ProductsState:
 def embedding_problem(state: ProductsState) -> str | None:
     """Return why ``products`` is not a loaded catalog, else None.
 
-    A loaded catalog has rows and an embedding in every row. The Lab 1 check and
-    ``load_products.py`` both decide with this function.
+    A loaded catalog has rows and an embedding in every row. The Lab 4 and Lab 6 checks, the
+    ``search_products`` tool and ``load_products.py`` all decide with this function.
     """
     if not state.exists:
         return "the products table does not exist"
