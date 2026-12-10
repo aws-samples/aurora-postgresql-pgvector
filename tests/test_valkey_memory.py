@@ -471,3 +471,69 @@ def test_a_turn_that_ends_on_an_unanswered_tool_use_prints_no_result(
 
     printed = capsys.readouterr().out
     assert 'tool: search_travel_knowledge({"query": "Sydney"}) -> no result' in printed
+
+
+# --- the command line while Valkey does not answer --------------------------------------------
+
+def run_command_line(lab_agent, monkeypatch, question):
+    monkeypatch.setattr(sys, "argv", ["agent.py", "--session", "trip", question])
+    lab_agent.main()
+
+
+@pytest.fixture
+def flaky_valkey(lab_agent, flaky_cluster_client, monkeypatch):
+    """Give the command line a fake cluster at ``cache.example:6379`` that can stop answering."""
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.delenv("VALKEY_PORT", raising=False)
+    monkeypatch.setattr(lab_agent, "valkey_client", lambda: flaky_cluster_client)
+    return flaky_cluster_client
+
+
+def test_while_valkey_is_down_the_command_stops_with_the_endpoint_and_the_next_run_continues(
+    lab_agent, flaky_valkey, monkeypatch, capsys
+):
+    use_model(lab_agent, monkeypatch, text_turn("Sydney has thermal spas."), text_turn("By ferry."))
+    run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    flaky_valkey.down = True
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "And how do I get around?")
+    flaky_valkey.down = False
+    run_command_line(lab_agent, monkeypatch, "And how do I get around?")
+
+    message = stopped.value.code
+    assert message.startswith("Could not reach Valkey at cache.example:6379: ")
+    assert flaky_valkey.LOST_NODE in message and "VALKEY_HOST" in message
+    printed = capsys.readouterr().out
+    assert "session trip: 2 earlier messages restored" in printed
+    assert printed.rstrip().endswith("By ferry.")
+
+
+def test_valkey_failing_during_the_turn_stops_the_command_with_the_endpoint(
+    lab_agent, flaky_valkey, monkeypatch
+):
+    class LosesValkey(ScriptedModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            flaky_valkey.down = True
+            async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+                yield event
+
+    model = LosesValkey([text_turn("Sydney has thermal spas.")])
+    monkeypatch.setattr(lab_agent, "agent_model", lambda model_id: model)
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    assert stopped.value.code.startswith("Could not reach Valkey at cache.example:6379: ")
+
+
+def test_a_failure_that_is_not_from_valkey_is_raised_as_it_is(lab_agent, flaky_valkey, monkeypatch):
+    class Broken(ScriptedModel):
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+            raise ValueError("the model failed")
+            yield
+
+    monkeypatch.setattr(lab_agent, "agent_model", lambda model_id: Broken([]))
+
+    with pytest.raises(ValueError, match="the model failed"):
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")

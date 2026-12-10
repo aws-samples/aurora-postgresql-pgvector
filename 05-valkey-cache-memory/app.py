@@ -11,7 +11,6 @@ Every turn lists the cache check with its outcome, similarity and latency. The a
 conversation in Valkey under the session ID shown in the sidebar.
 """
 
-import os
 import time
 import uuid
 
@@ -19,27 +18,14 @@ import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
 from strands.hooks import MessageAddedEvent
 from strands.types.exceptions import SessionException
-from valkey.exceptions import ResponseError, ValkeyClusterException, ValkeyError
+from valkey.exceptions import ResponseError
 
-from agent import DEFAULT_PORT, build_agent, valkey_client
+from agent import VALKEY_ERRORS, build_agent, valkey_client, valkey_problem
 from cache import LookupResult, SemanticCache
 from workshop_common import streamlit_chat
 from workshop_common.pins import VALKEY_MAJOR_VERSION
 
 CACHE_CALL = "semantic_cache"
-# ValkeyCluster raises ValkeyClusterException, which is not a ValkeyError, when it drops its only
-# node after a lost connection and has none left to reconnect to.
-CACHE_ERRORS = (ValkeyError, ValkeyClusterException)
-NETWORK_HINT = (
-    "Check VALKEY_HOST and VALKEY_PORT, and run this app from a host inside the cache's VPC: "
-    "the cache has no public endpoint and requires TLS."
-)
-
-
-def endpoint() -> str:
-    """Return ``host:port`` of the Valkey endpoint the app was told to use."""
-    port = os.environ.get("VALKEY_PORT", DEFAULT_PORT)
-    return f"{os.environ.get('VALKEY_HOST', '<unset>')}:{port}"
 
 
 def lacks_vector_search(error: ResponseError) -> bool:
@@ -56,10 +42,8 @@ def startup_error(error: Exception) -> str:
             f"`--engine valkey --major-engine-version {VALKEY_MAJOR_VERSION}` (module 6, "
             "'Create the cache'): vector search needs Valkey 9.0 or later."
         )
-    if isinstance(error, ResponseError):
-        return f"Valkey at {endpoint()} returned an error: {error}. {NETWORK_HINT}"
-    if isinstance(error, CACHE_ERRORS):
-        return f"Could not reach Valkey at {endpoint()}: {error}. {NETWORK_HINT}"
+    if isinstance(error, VALKEY_ERRORS):
+        return valkey_problem(error)
     if isinstance(error, SessionException):
         return (
             f"The saved conversation cannot be loaded: {error}. Choose New conversation in the "
@@ -86,7 +70,7 @@ def current_agent():
     except RuntimeError as error:
         st.error(str(error))
         return None
-    except (*CACHE_ERRORS, SessionException, BotoCoreError, ClientError) as e:
+    except (*VALKEY_ERRORS, SessionException, BotoCoreError, ClientError) as e:
         st.error(startup_error(e))
         return None
     st.session_state["agent"] = agent
@@ -128,7 +112,7 @@ def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
     started = time.perf_counter()
     try:
         found = cache.lookup(question)
-    except CACHE_ERRORS as error:
+    except VALKEY_ERRORS as error:
         outcome = f"error: {error}; asked the agent instead"
         return None, _cache_call(question, {"error": str(error)}, outcome)
     milliseconds = _milliseconds(started)
@@ -157,7 +141,7 @@ def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
         return "not stored: a tool returned an error"
     try:
         cache.store(question, text)
-    except CACHE_ERRORS as error:
+    except VALKEY_ERRORS as error:
         return f"not stored: {error}"
     return "stored in the cache"
 

@@ -300,6 +300,7 @@ def test_an_unreachable_valkey_is_shown_with_the_endpoint_and_a_hint(lab, monkey
     message = fail_startup(lab, monkeypatch, error)
 
     assert str(error) in message and "cache.example:6379" in message and "TLS" in message
+    assert ".." not in message
 
 
 def test_a_session_error_is_shown_with_the_fix_not_a_traceback(lab, monkeypatch):

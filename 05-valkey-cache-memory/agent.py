@@ -7,6 +7,8 @@ loading the knowledge base:
     uv run python 05-valkey-cache-memory/agent.py --session trip "And how do I get around?"
 
 The second run uses the same session ID, so the agent sees the first question and answer.
+When Valkey does not answer, the command stops with a message that names the endpoint; the
+conversation stays in Valkey, so a later run with the same session ID continues it.
 """
 
 import argparse
@@ -16,7 +18,9 @@ import os
 from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 from strands.session import RepositorySessionManager
+from strands.types.exceptions import EventLoopException
 from valkey.cluster import ValkeyCluster
+from valkey.exceptions import ResponseError, ValkeyClusterException, ValkeyError
 
 from memory import ValkeySessionRepository
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
@@ -29,6 +33,13 @@ WINDOW_SIZE = 20
 DEFAULT_PORT = 6379
 CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 10
+# ValkeyCluster raises ValkeyClusterException, which is not a ValkeyError, when a lost connection
+# leaves it no startup node to rediscover the cluster from.
+VALKEY_ERRORS = (ValkeyError, ValkeyClusterException)
+NETWORK_HINT = (
+    "Check VALKEY_HOST and VALKEY_PORT, and run the lab from a host inside the cache's VPC: "
+    "the cache has no public endpoint and requires TLS."
+)
 
 SYSTEM_PROMPT = """You are the AZFlights travel assistant. You answer questions about
 destinations, food, history, transportation and travel tips.
@@ -71,6 +82,33 @@ def valkey_client(*, tls: bool = True) -> ValkeyCluster:
     )
 
 
+def endpoint() -> str:
+    """Return ``host:port`` of the Valkey endpoint the lab was told to use."""
+    port = os.environ.get("VALKEY_PORT", DEFAULT_PORT)
+    return f"{os.environ.get('VALKEY_HOST', '<unset>')}:{port}"
+
+
+def valkey_problem(error: Exception) -> str:
+    """Return the message for a Valkey error: the endpoint, the error and what to check."""
+    detail = str(error).rstrip(".")
+    if isinstance(error, ResponseError):
+        return f"Valkey at {endpoint()} returned an error: {detail}. {NETWORK_HINT}"
+    return f"Could not reach Valkey at {endpoint()}: {detail}. {NETWORK_HINT}"
+
+
+def valkey_cause(error: BaseException | None) -> Exception | None:
+    """Return the Valkey error behind ``error``, or None.
+
+    Strands wraps an error raised while it saves the agent's reply in ``EventLoopException``
+    (``raise ... from``), so the Valkey error can be a cause rather than the error itself.
+    """
+    while error is not None:
+        if isinstance(error, VALKEY_ERRORS):
+            return error
+        error = error.__cause__
+    return None
+
+
 def build_agent(session_id: str, *, client: ValkeyCluster | None = None) -> Agent:
     """Build the lab 5 agent with its conversation stored in Valkey under ``session_id``.
 
@@ -94,16 +132,12 @@ def build_agent(session_id: str, *, client: ValkeyCluster | None = None) -> Agen
     )
 
 
-def main() -> None:
+def ask_once(session_id: str, question: str) -> None:
     """Ask one question in a session and print the remembered turns, tool calls and answer."""
-    parser = argparse.ArgumentParser(description="Ask the lab 5 travel agent one question.")
-    parser.add_argument("question")
-    parser.add_argument("--session", default="travel-demo", help="the conversation to continue")
-    arguments = parser.parse_args()
-    agent = build_agent(arguments.session)
-    print(f"session {arguments.session}: {len(agent.messages)} earlier messages restored")
+    agent = build_agent(session_id)
+    print(f"session {session_id}: {len(agent.messages)} earlier messages restored")
     first_new = len(agent.messages)
-    result = agent(arguments.question)
+    result = agent(question)
     results_by_id = {
         found["toolUseId"]: found
         for message in agent.messages[first_new:]
@@ -116,6 +150,21 @@ def main() -> None:
             print(f"tool: {use['name']}({json.dumps(use['input'])}) -> {outcome}")
     print()
     print(result)
+
+
+def main() -> None:
+    """Run ``ask_once`` from the command line; a Valkey failure ends it with a plain message."""
+    parser = argparse.ArgumentParser(description="Ask the lab 5 travel agent one question.")
+    parser.add_argument("question")
+    parser.add_argument("--session", default="travel-demo", help="the conversation to continue")
+    arguments = parser.parse_args()
+    try:
+        ask_once(arguments.session, arguments.question)
+    except (*VALKEY_ERRORS, EventLoopException) as error:
+        cause = valkey_cause(error)
+        if cause is None:
+            raise
+        raise SystemExit(valkey_problem(cause)) from error
 
 
 if __name__ == "__main__":
