@@ -211,21 +211,28 @@ class _PlainStopClient(MCPClient):
             exc_tb: The traceback, when a ``with`` block exits with an exception.
 
         Raises:
-            RuntimeError: The connection to the server failed after it started (from Strands).
+            RuntimeError: The connection to the server failed after it started (from Strands),
+                or ``join`` refused a thread that Strands had not started yet. The stop flag
+                is reset either way, so the next ``start`` is not ended at once.
         """
         with self._stopping:
             thread = self._background_thread
             if thread is not None and not sys.is_finalizing():
                 self._stop_requested = True
-                loop = self._background_thread_event_loop
-                if loop is not None:
-                    loop.call_soon_threadsafe(self._end_start_or_session)
-                thread.join()
-                loop, self._background_thread_event_loop = self._background_thread_event_loop, None
-                if loop is not None:
-                    loop.close()
-                self._answers, self._stop_requested = None, False
+                try:
+                    self._end_the_thread(thread)
+                finally:
+                    self._answers, self._stop_requested = None, False
             super().stop(exc_type, exc_val, exc_tb)
+
+    def _end_the_thread(self, thread: threading.Thread) -> None:
+        loop = self._background_thread_event_loop
+        if loop is not None:
+            loop.call_soon_threadsafe(self._end_start_or_session)
+        thread.join()
+        loop, self._background_thread_event_loop = self._background_thread_event_loop, None
+        if loop is not None:
+            loop.close()
 
     def _end_start_or_session(self) -> None:
         """Release the background thread's wait; runs on that thread's event loop.

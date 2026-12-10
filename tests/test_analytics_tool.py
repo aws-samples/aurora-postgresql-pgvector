@@ -638,6 +638,21 @@ def test_two_stops_at_once_take_turns_and_both_return(serve):
     assert is_gone(pid)
 
 
+def test_a_stop_whose_join_raises_does_not_make_the_next_start_fail(serve):
+    client = serve(FAKE_SERVER)
+    client._background_thread = threading.Thread(target=client._background_task, daemon=True)
+    with pytest.raises(RuntimeError, match="cannot join thread before it is started"):
+        client.stop(None, None, None)
+
+    start(client)
+    try:
+        answer = client.call_tool_sync("call-1", "run_query", {"sql": "SELECT 1"})
+    finally:
+        stop(client)
+
+    assert answer["status"] == "success" and answer["content"][0]["text"] == "SELECT 1"
+
+
 @pytest.fixture
 def ctrl_c_handler_undone():
     """Undo what the Ctrl-C handler changes in the process, since its ``os._exit`` is patched."""
