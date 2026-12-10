@@ -1,67 +1,7 @@
 version: 2
 updates:
-  - package-ecosystem: pip
-    directory: /01-pgvector-fundamentals
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /02-agentic-rag/question-answering-bedrock
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /02-agentic-rag/question-answering-opensource
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /02-agentic-rag/response-streaming
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /03-aurora-ml
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /03-aurora-ml/chatbot-legacy
-    open-pull-requests-limit: 0
-    schedule:
-      interval: weekly
-    groups:
-      python-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directory: /05-valkey-cache-memory
+  - package-ecosystem: uv
+    directory: /
     open-pull-requests-limit: 0
     schedule:
       interval: weekly

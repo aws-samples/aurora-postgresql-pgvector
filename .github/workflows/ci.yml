@@ -115,31 +115,42 @@ jobs:
           # setuptools==65.5.0 was pinned only to make that build work.
           status=0
           for token in pandarallel 'setuptools==65.5.0'; do
-            if grep -rIn --include='*.ipynb' --include='requirements*.txt' -e "$token" .; then
+            if grep -rIn --include='*.ipynb' --include='pyproject.toml' --include='uv.lock' -e "$token" .; then
               echo "ERROR: '$token' was reintroduced (see matches above)"
               status=1
             fi
           done
           exit $status
 
-  requirements-resolve:
-    name: Requirements dry-run (${{ matrix.requirements }})
+  unit:
+    name: Unit and database tests
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        requirements:
-          - 01-pgvector-fundamentals/requirements.txt
-          - 02-agentic-rag/question-answering-bedrock/requirements.txt
-          - 02-agentic-rag/response-streaming/requirements.txt
-          - 02-agentic-rag/question-answering-opensource/requirements.txt
-          - 03-aurora-ml/requirements.txt
-          - 03-aurora-ml/chatbot-legacy/requirements.txt
-          - 05-valkey-cache-memory/requirements.txt
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.2-pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+      PGSSLMODE: disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Dry-run install ${{ matrix.requirements }}
-        run: pip install --dry-run --quiet -r ${{ matrix.requirements }}
+      - name: Install uv
+        run: python3 -m pip install uv==0.11.21
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+      - name: Run the tests
+        run: uv run pytest -q
