@@ -11,6 +11,7 @@ notebooks, with N counted from 0) and exits 1 if there are any.
 
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -261,6 +262,73 @@ def check_python_version():
             + check_ci_python_version() + check_readme_python_version())
 
 
+WORKFLOW_PIP_INSTALL = re.compile(r"\bpip3?\s+install\b(.*)")
+PIP_ARGUMENT_FLAGS = frozenset({"-r", "--requirement", "-c", "--constraint"})
+PIP_EXACT_REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^=\s]+)$")
+LOCK_FILES = ("uv.lock", SERVER_LOCK)
+
+
+def normalized_name(name):
+    """Return a package name in the form uv.lock uses."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def locked_versions():
+    """Return ``{name: [(lock file, version), ...]}`` from the root and server locks."""
+    found = {}
+    for relative in LOCK_FILES:
+        path = ROOT / relative
+        if path.is_file():
+            for name, version in LOCK_ENTRY.findall(path.read_text(encoding="utf-8")):
+                found.setdefault(normalized_name(name), []).append((relative, version))
+    return found
+
+
+def pip_requirements(command):
+    """Return the requirement arguments of one ``pip install`` command line."""
+    command = re.split(r"\s(?:&&|\|\||;|\|)\s|\s#", command)[0]
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return [command.strip()]
+    requirements, skip = [], False
+    for token in tokens:
+        if skip:
+            skip = False
+        elif token in PIP_ARGUMENT_FLAGS:
+            skip = True
+        elif not token.startswith("-"):
+            requirements.append(token)
+    return requirements
+
+
+def pip_problem(where, requirement, locked):
+    """Return the problem for one pip requirement, or an empty list."""
+    exact = PIP_EXACT_REQUIREMENT.match(requirement)
+    if not exact:
+        return [f"{where}: pip install {requirement} must name an exact == version"]
+    name, version = normalized_name(exact.group(1)), exact.group(2)
+    entries = locked.get(name, [])
+    if entries and all(version != locked_version for _, locked_version in entries):
+        lock_file, locked_version = entries[0]
+        return [f"{where}: pip install {requirement} differs from {lock_file} {locked_version}"]
+    return []
+
+
+def check_workflow_pip_installs():
+    """Return problems for each workflow ``pip install`` that is not exact or not as locked."""
+    locked = locked_versions()
+    workflows = ROOT / ".github" / "workflows"
+    problems = []
+    for path in sorted(workflows.glob("*.yml")) + sorted(workflows.glob("*.yaml")):
+        relative = relative_path(path)
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            found = WORKFLOW_PIP_INSTALL.search(line)
+            for requirement in pip_requirements(found.group(1)) if found else []:
+                problems.extend(pip_problem(f"{relative}:{number}", requirement, locked))
+    return problems
+
+
 def aurora_prose_rule():
     """Return the pattern for PostgreSQL versions other than the pinned engine."""
     pinned = re.escape(AURORA_ENGINE_VERSION)
@@ -455,7 +523,8 @@ def collect_problems():
 
 def main():
     """Run every check and report."""
-    problems = collect_problems() + check_ci_workflow() + check_python_version()
+    problems = (collect_problems() + check_ci_workflow() + check_python_version()
+                + check_workflow_pip_installs())
     for problem in problems:
         print(problem)
     print(f"check_pins: {len(problems)} problem(s)")

@@ -1093,3 +1093,88 @@ def test_the_badge_anchor_check_fails_when_the_heading_is_renamed():
     renamed = text.replace("## Development Environment", "## Dev Environment")
 
     assert readme_badge_fragment(renamed) not in readme_heading_slugs(renamed)
+
+
+# --- workflow pip installs --------------------------------------------------------------------
+
+LOCK_FOR_PIP = lock_entry("pytest", "9.2.0") + lock_entry("nbformat", "5.11.1")
+
+
+def pip_workflow(tmp_path, *run_lines, name="ci.yml"):
+    body = "".join(f"        run: {line}\n" for line in run_lines)
+    write(tmp_path, f".github/workflows/{name}", f"jobs:\n  a:\n    steps:\n      - name: x\n{body}")
+    write(tmp_path, "uv.lock", LOCK_FOR_PIP)
+    write(tmp_path, SERVER_LOCK_PATH, lock_entry("uvicorn", "0.56.0"))
+
+
+SERVER_LOCK_PATH = "04-mcp-data-agent/mcp-server/uv.lock"
+
+
+@pytest.mark.parametrize("line", [
+    'python3 -m pip install "pytest==9.2.0"',
+    "python3 -m pip install uv==0.11.21",
+    "pip install nbformat==5.11.1",
+    "pip3 install --upgrade pytest==9.2.0 uv==0.11.21",
+    "pip install -r requirements.lock --require-hashes",
+    "echo no installs here",
+])
+def test_pinned_workflow_pip_installs_pass(checker, tmp_path, line):
+    pip_workflow(tmp_path, line)
+
+    assert checker.check_workflow_pip_installs() == []
+
+
+@pytest.mark.parametrize("line, package", [
+    ("pip install nbformat", "nbformat"),
+    ("python3 -m pip install pytest", "pytest"),
+    ("pip install pytest>=9", "pytest>=9"),
+    ("pip install 'nbformat~=5.11'", "nbformat~=5.11"),
+    ("pip install nbformat==5.11.1 nbconvert", "nbconvert"),
+    ("pip install -U nbformat", "nbformat"),
+])
+def test_an_unpinned_workflow_pip_install_is_flagged(checker, tmp_path, line, package):
+    pip_workflow(tmp_path, line)
+
+    assert checker.check_workflow_pip_installs() == [
+        f".github/workflows/ci.yml:5: pip install {package} must name an exact == version"]
+
+
+def test_a_pip_install_that_differs_from_the_lock_is_flagged(checker, tmp_path):
+    pip_workflow(tmp_path, 'python3 -m pip install "pytest==9.1.0"')
+
+    assert checker.check_workflow_pip_installs() == [
+        ".github/workflows/ci.yml:5: pip install pytest==9.1.0 differs from uv.lock 9.2.0"]
+
+
+def test_a_pinned_package_missing_from_the_lock_passes(checker, tmp_path):
+    pip_workflow(tmp_path, "pip install uv==0.11.21")
+
+    assert checker.check_workflow_pip_installs() == []
+
+
+def test_the_server_lock_also_counts(checker, tmp_path):
+    pip_workflow(tmp_path, "pip install uvicorn==0.55.0")
+
+    assert checker.check_workflow_pip_installs() == [
+        ".github/workflows/ci.yml:5: pip install uvicorn==0.55.0 differs from "
+        "04-mcp-data-agent/mcp-server/uv.lock 0.56.0"]
+
+
+def test_every_workflow_file_is_scanned_for_pip_installs(checker, tmp_path):
+    pip_workflow(tmp_path, "pip install nbformat", name="release.yaml")
+
+    assert checker.check_workflow_pip_installs() == [
+        ".github/workflows/release.yaml:5: pip install nbformat must name an exact == version"]
+
+
+def test_the_real_workflows_pass_the_pip_install_rule():
+    assert load_checker().check_workflow_pip_installs() == []
+
+
+def test_main_runs_the_pip_install_rule(checker, tmp_path, capsys):
+    python_tree(tmp_path)
+    write(tmp_path, ".github/workflows/ci.yml",
+          f'python-version: "{python_pins()}"\nrun: pip install nbformat\n')
+
+    assert checker.main() == 1
+    assert "pip install nbformat must name an exact" in capsys.readouterr().out
