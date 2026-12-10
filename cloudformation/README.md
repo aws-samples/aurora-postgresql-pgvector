@@ -31,9 +31,9 @@ address. Clone this repository, or download `genai-pgvector-labs.yml` from this 
 
 In the CloudFormation console, choose **Create stack**, then **With new resources (standard)**.
 Under **Specify template**, choose **Upload a template file** and choose
-`cloudformation/genai-pgvector-labs.yml`. On the review page, select both acknowledgements. The
-stack creates IAM roles with custom names, and one nested template uses the CloudFormation
-language extensions transform.
+`cloudformation/genai-pgvector-labs.yml`. On the review page, select every acknowledgement it
+shows. The stack creates IAM roles with custom names, so the review page asks you to
+acknowledge that.
 
 With the AWS CLI, run these commands from the repository root. Set the Region first:
 
@@ -43,7 +43,7 @@ aws cloudformation create-stack \
   --region "$AWS_REGION" \
   --stack-name genai-pgvector-workshop \
   --template-body file://cloudformation/genai-pgvector-labs.yml \
-  --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
+  --capabilities CAPABILITY_NAMED_IAM \
   --parameters \
     ParameterKey=ParticipantRoleArn,ParameterValue=arn:aws:iam::ACCOUNT_ID:role/YOUR_ROLE
 ```

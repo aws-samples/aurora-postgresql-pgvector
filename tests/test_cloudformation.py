@@ -70,6 +70,19 @@ def test_the_readme_drops_what_the_template_no_longer_deploys(gone):
     assert gone.lower() not in README.read_text(encoding="utf-8").lower()
 
 
+def test_the_readme_asks_only_for_the_capability_the_stack_needs():
+    """No template of the stack declares a Transform, so it needs CAPABILITY_NAMED_IAM alone.
+
+    The nested templates live in the content repository; this test reads the root template.
+    """
+    text = README.read_text(encoding="utf-8")
+
+    assert "Transform" not in TEMPLATE.read_text(encoding="utf-8")
+    assert "--capabilities CAPABILITY_NAMED_IAM \\\n" in text
+    assert "AUTO_EXPAND" not in text
+    assert "transform" not in text.lower()
+
+
 def test_the_readme_deploys_the_template_from_the_file():
     """CloudFormation reads a template URL only from Amazon S3 or Systems Manager, not GitHub."""
     text = README.read_text(encoding="utf-8")
