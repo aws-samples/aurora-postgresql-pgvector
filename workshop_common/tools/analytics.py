@@ -204,11 +204,16 @@ class _PlainStopClient(MCPClient):
             RuntimeError: The connection to the server failed after it started (from Strands).
         """
         with self._stopping:
-            thread, loop = self._background_thread, self._background_thread_event_loop
-            if thread is not None and loop is not None and not sys.is_finalizing():
-                loop.call_soon_threadsafe(self._end_start_or_session)
+            thread = self._background_thread
+            if thread is not None and not sys.is_finalizing():
+                self._stop_requested = True
+                loop = self._background_thread_event_loop
+                if loop is not None:
+                    loop.call_soon_threadsafe(self._end_start_or_session)
                 thread.join()
-                loop.close()
+                loop = self._background_thread_event_loop
+                if loop is not None:
+                    loop.close()
                 self._background_thread_event_loop = None
                 self._answers, self._stop_requested = None, False
             super().stop(exc_type, exc_val, exc_tb)
@@ -217,11 +222,10 @@ class _PlainStopClient(MCPClient):
         """Release the background thread's wait; runs on that thread's event loop.
 
         A start still waiting for the server's answer ends as at the deadline, and a session
-        ends when ``_close_future`` is resolved. The background coroutine creates that future in
-        its first step and opens stdio after it, so if this runs before the first step,
-        ``_open_stdio`` sees ``_stop_requested`` and ends the start instead.
+        ends when ``_close_future`` is resolved. If the thread has not opened stdio yet, or has
+        not even made its loop when ``stop`` looks, ``_open_stdio`` sees ``_stop_requested``,
+        which ``stop`` sets first, and ends the start instead.
         """
-        self._stop_requested = True
         if self._answers is not None:
             self._answers.give_up()
         if self._close_future is not None and not self._close_future.done():

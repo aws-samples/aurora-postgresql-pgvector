@@ -562,6 +562,36 @@ def test_a_stop_while_the_start_waits_for_an_answer_ends_the_start_and_the_serve
     assert not survived
 
 
+
+def test_a_stop_before_the_background_loop_exists_still_ends_the_start(serve, monkeypatch):
+    client = serve(FAKE_SERVER)
+    make_the_loop = client._background_task
+    loop_seen_by_stop = []
+
+    def make_the_loop_late() -> None:
+        time.sleep(0.5)
+        make_the_loop()
+
+    monkeypatch.setattr(client, "_background_task", make_the_loop_late)
+    failures = []
+
+    def start_and_keep_the_error() -> None:
+        try:
+            client.start()
+        except MCPClientInitializationError as error:
+            failures.append(error)
+
+    starting = threading.Thread(target=start_and_keep_the_error, daemon=True)
+    starting.start()
+    while client._background_thread is None or not client._background_thread.is_alive():
+        time.sleep(0.01)
+    loop_seen_by_stop.append(client._background_thread_event_loop)
+    stop(client)
+    starting.join(STOP_SECONDS)
+
+    assert loop_seen_by_stop == [None]
+    assert not starting.is_alive() and len(failures) == 1
+
 @pytest.fixture
 def ctrl_c_handler_undone():
     """Undo what the Ctrl-C handler changes in the process, since its ``os._exit`` is patched."""
