@@ -21,6 +21,7 @@ from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off s
     ALLOWED_MODEL_IDS,
     AURORA_ENGINE_VERSION,
     POSTGRES_MCP_SERVER_VERSION,
+    PYTHON_VERSION,
     STRANDS_VERSION,
     VALKEY_BUNDLE_IMAGE,
     VALKEY_MAJOR_VERSION,
@@ -151,6 +152,77 @@ def check_ci_workflow():
     if VALKEY_BUNDLE_IMAGE not in text:
         problems.append(f"{CI_WORKFLOW}:1: no step runs the pinned Valkey image")
     return problems
+
+
+PYTHON_VERSION_FILE = ".python-version"
+PYTHON_PYPROJECTS = ("pyproject.toml", SERVER_PYPROJECT)
+IGNORED_PYTHON_VERSION_DIRS = frozenset({".git", ".local", ".venv", "venv", "node_modules"})
+REQUIRES_PYTHON = re.compile(r'^\s*requires-python\s*=\s*"([^"]*)"', re.MULTILINE)
+CI_PYTHON_VERSION = re.compile(r"^\s*python-version:\s*[\"']?([^\"'\s#]*)", re.MULTILINE)
+
+
+def python_version_files():
+    """Return the root ``.python-version`` and every other copy in the repository."""
+    copies = [
+        path for path in ROOT.rglob(PYTHON_VERSION_FILE)
+        if not IGNORED_PYTHON_VERSION_DIRS.intersection(path.relative_to(ROOT).parts)
+    ]
+    return sorted(copies)
+
+
+def check_python_version_files():
+    """Return problems unless the root and every other ``.python-version`` hold the pin."""
+    root_file = ROOT / PYTHON_VERSION_FILE
+    problems = []
+    if not root_file.is_file():
+        problems.append(f"{PYTHON_VERSION_FILE}:1: file missing, must contain {PYTHON_VERSION}")
+    for path in python_version_files():
+        if path.read_text(encoding="utf-8").strip() != PYTHON_VERSION:
+            relative = path.relative_to(ROOT).as_posix()
+            problems.append(f"{relative}:1: must contain {PYTHON_VERSION}")
+    return problems
+
+
+def check_requires_python():
+    """Return a problem for each project file whose ``requires-python`` is not the pinned minor."""
+    major, minor, _ = PYTHON_VERSION.split(".")
+    expected = f"=={major}.{minor}.*"
+    problems = []
+    for relative in PYTHON_PYPROJECTS:
+        path = ROOT / relative
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        found = REQUIRES_PYTHON.search(text)
+        if found and found.group(1) == expected:
+            continue
+        number = text.count("\n", 0, found.start()) + 1 if found else 1
+        problems.append(f'{relative}:{number}: requires-python must be "{expected}"')
+    return problems
+
+
+def check_ci_python_version():
+    """Return a problem for each CI ``python-version`` other than the pin, or for none at all.
+
+    A missing workflow is reported once, by ``check_ci_workflow``.
+    """
+    path = ROOT / CI_WORKFLOW
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8")
+    found = list(CI_PYTHON_VERSION.finditer(text))
+    if not found:
+        return [f"{CI_WORKFLOW}:1: no setup-python step sets python-version {PYTHON_VERSION}"]
+    return [
+        f"{CI_WORKFLOW}:{text.count(chr(10), 0, match.start(1)) + 1}: "
+        f"python-version must be {PYTHON_VERSION}"
+        for match in found if match.group(1) != PYTHON_VERSION
+    ]
+
+
+def check_python_version():
+    """Return problems wherever the interpreter version drifts from ``PYTHON_VERSION``."""
+    return check_python_version_files() + check_requires_python() + check_ci_python_version()
 
 
 def aurora_prose_rule():
@@ -347,7 +419,7 @@ def collect_problems():
 
 def main():
     """Run every check and report."""
-    problems = collect_problems() + check_ci_workflow()
+    problems = collect_problems() + check_ci_workflow() + check_python_version()
     for problem in problems:
         print(problem)
     print(f"check_pins: {len(problems)} problem(s)")

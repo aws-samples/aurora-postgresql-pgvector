@@ -553,7 +553,9 @@ def test_tests_directories_are_not_scanned(checker, tmp_path):
 
 
 def test_main_prints_summary_and_exit_code(checker, tmp_path, capsys):
-    write(tmp_path, ".github/workflows/ci.yml", f"run: docker run {pinned_image()}\n")
+    python_tree(tmp_path)
+    write(tmp_path, ".github/workflows/ci.yml",
+          f'run: docker run {pinned_image()}\npython-version: "{python_pins()}"\n')
     write(tmp_path, f"{LAB}/a.py", "temperature = 0.5\n")
     assert checker.main() == 1
     out = capsys.readouterr().out.splitlines()
@@ -768,3 +770,137 @@ def test_langchain_in_the_server_pyproject_is_flagged(server_checker, tmp_path):
     found = server_checker.collect_problems()
 
     assert [p for p in found if p.startswith(f"{SERVER}/pyproject.toml:3:") and "LangChain" in p]
+
+
+# --- python version ---------------------------------------------------------------------------
+
+SERVER_PYPROJECT_PATH = "04-mcp-data-agent/mcp-server/pyproject.toml"
+CI_PATH = ".github/workflows/ci.yml"
+
+
+def python_pins():
+    return load_checker().PYTHON_VERSION
+
+
+def python_tree(tmp_path, version=None, requires="==3.14.*", ci_versions=None):
+    """Write a repository tree that satisfies the Python rule, then let a test break one part."""
+    version = version or python_pins()
+    write(tmp_path, ".python-version", f"{version}\n")
+    write(tmp_path, "pyproject.toml", f'[project]\nrequires-python = "{requires}"\n')
+    write(tmp_path, SERVER_PYPROJECT_PATH, f'[project]\nrequires-python = "{requires}"\n')
+    ci_versions = ci_versions or [version, version]
+    steps = "".join(
+        f'      - uses: actions/setup-python@v5\n        with:\n          python-version: "{v}"\n'
+        for v in ci_versions)
+    write(tmp_path, CI_PATH, f"jobs:\n  a:\n    steps:\n{steps}")
+
+
+def test_python_version_is_a_full_patch_release_from_pins():
+    assert re.fullmatch(r"3\.\d+\.\d+", python_pins())
+
+
+def test_the_real_repository_passes_the_python_rule():
+    assert load_checker().check_python_version() == []
+
+
+def test_a_consistent_python_tree_passes(checker, tmp_path):
+    python_tree(tmp_path)
+
+    assert checker.check_python_version() == []
+
+
+def test_a_missing_python_version_file_is_flagged(checker, tmp_path):
+    python_tree(tmp_path)
+    (tmp_path / ".python-version").unlink()
+
+    assert checker.check_python_version() == [
+        f".python-version:1: file missing, must contain {python_pins()}"]
+
+
+@pytest.mark.parametrize("content", ["3.14.6\n", "3.13.18\n", "3.14\n", "\n"])
+def test_a_python_version_file_other_than_the_pin_is_flagged(checker, tmp_path, content):
+    python_tree(tmp_path)
+    write(tmp_path, ".python-version", content)
+
+    assert checker.check_python_version() == [
+        f".python-version:1: must contain {python_pins()}"]
+
+
+def test_every_python_version_copy_is_checked(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, "04-mcp-data-agent/mcp-server/.python-version", "3.13.18\n")
+
+    assert checker.check_python_version() == [
+        f"04-mcp-data-agent/mcp-server/.python-version:1: must contain {python_pins()}"]
+
+
+def test_a_python_version_copy_inside_a_virtualenv_is_ignored(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, ".venv/.python-version", "3.13.18\n")
+
+    assert checker.check_python_version() == []
+
+
+@pytest.mark.parametrize("relative", ["pyproject.toml", SERVER_PYPROJECT_PATH])
+@pytest.mark.parametrize("requires", ["==3.13.*", ">=3.14", "==3.14.11", "==3.15.*"])
+def test_a_requires_python_other_than_the_pinned_minor_is_flagged(
+        checker, tmp_path, relative, requires):
+    python_tree(tmp_path)
+    write(tmp_path, relative, f'[project]\nrequires-python = "{requires}"\n')
+
+    assert checker.check_python_version() == [
+        f'{relative}:2: requires-python must be "==3.14.*"']
+
+
+def test_a_pyproject_without_requires_python_is_flagged(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, "pyproject.toml", "[project]\nname = 'x'\n")
+
+    assert checker.check_python_version() == [
+        'pyproject.toml:1: requires-python must be "==3.14.*"']
+
+
+def test_requires_python_follows_the_pin_not_a_literal(checker, tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, "PYTHON_VERSION", "3.15.2")
+    python_tree(tmp_path, version="3.15.2", requires="==3.15.*")
+
+    assert checker.check_python_version() == []
+
+
+@pytest.mark.parametrize("version", ["3.13", "3.14", "3.14.6", "3.13.18"])
+def test_a_ci_python_version_other_than_the_pin_is_flagged(checker, tmp_path, version):
+    python_tree(tmp_path, ci_versions=[python_pins(), version, python_pins()])
+
+    assert checker.check_python_version() == [
+        f"{CI_PATH}:9: python-version must be {python_pins()}"]
+
+
+def test_every_ci_python_version_is_checked(checker, tmp_path):
+    python_tree(tmp_path, ci_versions=["3.13", "3.13", python_pins()])
+
+    found = checker.check_python_version()
+
+    assert [p.split(": ")[0] for p in found] == [f"{CI_PATH}:6", f"{CI_PATH}:9"]
+
+
+def test_a_ci_workflow_without_a_python_version_is_flagged(checker, tmp_path):
+    python_tree(tmp_path)
+    write(tmp_path, CI_PATH, "name: CI\n")
+
+    assert checker.check_python_version() == [
+        f"{CI_PATH}:1: no setup-python step sets python-version {python_pins()}"]
+
+
+def test_a_missing_ci_workflow_is_left_to_the_ci_check(checker, tmp_path):
+    python_tree(tmp_path)
+    (tmp_path / CI_PATH).unlink()
+
+    assert checker.check_python_version() == []
+
+
+def test_main_runs_the_python_rule(checker, tmp_path, capsys):
+    python_tree(tmp_path)
+    (tmp_path / ".python-version").unlink()
+
+    assert checker.main() == 1
+    assert ".python-version:1: file missing" in capsys.readouterr().out
