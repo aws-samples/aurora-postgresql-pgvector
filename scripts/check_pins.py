@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off sys.path
     ALLOWED_MODEL_IDS,
     AURORA_ENGINE_VERSION,
+    POSTGRES_MCP_SERVER_VERSION,
     STRANDS_VERSION,
 )
 
@@ -27,6 +28,7 @@ SCANNED_PATHS = (
     "01-pgvector-fundamentals",
     "02-agentic-rag",
     "03-aurora-ml",
+    "04-mcp-data-agent",
     "05-valkey-cache-memory",
     "cloudformation",
     "workshop_common",
@@ -52,7 +54,7 @@ REMOVED_LAB_DIRS = (
     "10-capstone-agent",
 )
 SDK_BANNED_PREFIXES = (
-    "02-agentic-rag/", "03-aurora-ml/", "05-valkey-cache-memory/",
+    "02-agentic-rag/", "03-aurora-ml/", "04-mcp-data-agent/", "05-valkey-cache-memory/",
     "workshop_common/")
 SDK_BANNED_FILES = frozenset({"pyproject.toml"})
 REQUIREMENT_FILE = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml)$")
@@ -91,6 +93,18 @@ SDK_REASON = "LangChain or Anthropic SDK in a lab"
 SDK_CODE = re.compile(r"^\s*(?:import|from)\s+(?:langchain\w*|anthropic(?!\w))")
 SDK_REQUIREMENT = re.compile(r"""^\s*["']?(?:langchain[\w-]*|anthropic)(?![\w.])""")
 SDK_PIP = re.compile(r"pip3?\s+install\b[^\n]*\s(?:langchain[\w-]*|anthropic)(?![\w.])")
+SERVER_ROOT = "04-mcp-data-agent"
+SERVER_PYPROJECT = f"{SERVER_ROOT}/mcp-server/pyproject.toml"
+SERVER_LOCK = f"{SERVER_ROOT}/mcp-server/uv.lock"
+SERVER_PACKAGE = "awslabs.postgres-mcp-server"
+SERVER_PIN_REASON = f"{SERVER_PACKAGE} must be pinned to =={POSTGRES_MCP_SERVER_VERSION}"
+SERVER_REQUIREMENT = re.compile(r"awslabs[._-]postgres[._-]mcp[._-]server(?![\w.-])")
+SERVER_EXACT_REQUIREMENT = re.compile(
+    r"awslabs[._-]postgres[._-]mcp[._-]server\s*==\s*"
+    + re.escape(POSTGRES_MCP_SERVER_VERSION) + r"(?![\w.])")
+SERVER_LOCK_ENTRY = (
+    f'name = "awslabs-postgres-mcp-server"\nversion = "{POSTGRES_MCP_SERVER_VERSION}"')
+SDK_LOCK_DIRECT = re.compile(r'requires-dist\s*=.*\bname\s*=\s*"(?:langchain[\w-]*|anthropic)"')
 LOCK_VERSION_LINE = f'version = "{STRANDS_VERSION}"'
 LOCK_ENTRY = re.compile(r'^name = "([^"]+)"\nversion = "([^"]+)"', re.MULTILINE)
 PRE_RELEASE = re.compile(r"\d(?:a|b|rc)\d*(?:\.|$)|\.?dev\d*(?:\.|$)")
@@ -151,6 +165,7 @@ def sdk_problems(where, relative, line):
     is_requirement = bool(REQUIREMENT_FILE.search(relative))
     hit = SDK_CODE.search(line) or SDK_PIP.search(line)
     hit = hit or (is_requirement and SDK_REQUIREMENT.search(line))
+    hit = hit or (relative.endswith("uv.lock") and SDK_LOCK_DIRECT.search(line))
     return [f"{where}: {SDK_REASON}"] if hit else []
 
 
@@ -215,6 +230,31 @@ def check_lock_pre_releases(relative, text):
     return problems
 
 
+def check_mcp_server(relative, text):
+    """Return problems for the PostgreSQL MCP server's requirement and lock entry.
+
+    The server runs from its own project, so the pin lives there and nowhere else: the
+    requirement must use ``==`` and the lock must hold the same version.
+    """
+    if relative == SERVER_PYPROJECT:
+        lines = text.splitlines()
+        named = [n for n, line in enumerate(lines, start=1) if SERVER_REQUIREMENT.search(line)]
+        loose = [n for n in named if not SERVER_EXACT_REQUIREMENT.search(lines[n - 1])]
+        if not named or loose:
+            return [f"{relative}:{(loose or [1])[0]}: {SERVER_PIN_REASON}"]
+    if relative == SERVER_LOCK and SERVER_LOCK_ENTRY not in text:
+        return [f"{relative}:1: {SERVER_PACKAGE} must be locked at =={POSTGRES_MCP_SERVER_VERSION}"]
+    return []
+
+
+def check_server_files():
+    """Return a problem for each server project file that is missing."""
+    if SERVER_ROOT not in SCANNED_PATHS:
+        return []
+    missing = ((SERVER_PYPROJECT, "server pyproject"), (SERVER_LOCK, "server lock"))
+    return [f"{path}: {label} missing" for path, label in missing if not (ROOT / path).is_file()]
+
+
 def notebook_units(relative, text):
     """Return ``(where, line)`` pairs from each notebook cell's source and any problems."""
     try:
@@ -240,6 +280,7 @@ def check_file(file):
         lines = text.splitlines()
         units, problems = [(f"{relative}:{n}", line) for n, line in enumerate(lines, 1)], []
         problems.extend(check_strands(relative, lines))
+        problems.extend(check_mcp_server(relative, text))
         if relative.endswith("uv.lock"):
             problems.extend(check_lock_pre_releases(relative, text))
     for where, line in units:
@@ -255,7 +296,7 @@ def check_removed_dirs():
 
 def collect_problems():
     """Run every check and return the problems."""
-    problems = check_removed_dirs() + check_scan_roots()
+    problems = check_removed_dirs() + check_scan_roots() + check_server_files()
     for file in scanned_files():
         problems.extend(check_file(file))
     return problems

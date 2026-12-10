@@ -1,0 +1,154 @@
+"""Tests for the lab 4 agent and Streamlit app, with Streamlit replaced by a recording double."""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from strands import tool
+
+LAB = "04-mcp-data-agent"
+LAB_DIR = Path(__file__).resolve().parent.parent / LAB
+CONNECTION = {
+    "connection_method": "rdsapi",
+    "cluster_identifier": "apgpg-cluster",
+    "db_endpoint": "apgpg-cluster.cluster-x.us-east-2.rds.amazonaws.com",
+    "database": "postgres",
+}
+
+
+@tool
+def run_query(sql: str) -> dict:
+    """Run a SQL query (a stand-in for the MCP tool of the same name)."""
+    return {}
+
+
+@tool
+def get_table_schema(table_name: str) -> dict:
+    """Describe a table (a stand-in for the MCP tool of the same name)."""
+    return {}
+
+
+@pytest.fixture
+def lab(load_lab_module, monkeypatch):
+    """Load lab 4's ``agent`` and ``app``; other labs have an ``agent`` module too, so evict it."""
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    sys.modules.pop("agent", None)
+    try:
+        agent = load_lab_module(LAB, "agent")
+        sys.modules["agent"] = agent
+        app = load_lab_module(LAB, "app")
+        fake = MagicMock()
+        fake.session_state = {}
+        monkeypatch.setattr(app, "st", fake)
+        yield SimpleNamespace(agent=agent, app=app)
+    finally:
+        sys.modules.pop("agent", None)
+
+
+def test_the_agent_has_the_two_mcp_tools_and_a_window_of_20(lab):
+    agent = lab.agent.build_agent([run_query, get_table_schema], CONNECTION)
+
+    assert agent.tool_names == ["run_query", "get_table_schema"]
+    assert agent.conversation_manager.window_size == 20
+
+
+def test_the_prompt_limits_the_agent_to_analytics_and_to_reading(lab):
+    prompt = lab.agent.build_agent([run_query], CONNECTION).system_prompt
+
+    assert "`analytics` schema" in prompt
+    assert "get_table_schema" in prompt and "before" in prompt
+    assert "show the sql" in prompt.lower()
+    assert "cannot change data" in prompt
+    assert "synthetic" in prompt
+
+
+def test_the_prompt_carries_the_connection_values_every_tool_call_needs(lab):
+    prompt = lab.agent.build_agent([run_query], CONNECTION).system_prompt
+
+    for value in CONNECTION.values():
+        assert value in prompt
+
+
+def test_a_missing_variable_surfaces_as_the_error_dict_not_an_exception(lab, monkeypatch):
+    monkeypatch.delenv("DB_CLUSTER_ARN", raising=False)
+    monkeypatch.delenv("MCP_READER_SECRET_ARN", raising=False)
+
+    problem = lab.agent.start_agent()
+
+    assert "DB_CLUSTER_ARN" in problem["error"] and "module 5" in problem["fix"]
+
+
+def test_the_app_shows_the_error_and_the_fix_and_builds_no_agent(lab, monkeypatch):
+    monkeypatch.setattr(
+        lab.app, "start_agent", lambda: {"error": "DB_CLUSTER_ARN is not set", "fix": "Do task 1."}
+    )
+
+    assert lab.app.current_agent() is None
+    message = lab.app.st.error.call_args.args[0]
+    assert "DB_CLUSTER_ARN is not set" in message and "Do task 1." in message
+    assert "agent" not in lab.app.st.session_state
+
+
+def test_main_stops_after_the_error_without_drawing_the_chat(lab, monkeypatch):
+    monkeypatch.setattr(lab.app, "start_agent", lambda: {"error": "x", "fix": "y"})
+
+    lab.app.main()
+
+    lab.app.st.chat_input.assert_not_called()
+
+
+def test_the_agent_is_built_once_per_session(lab, monkeypatch):
+    built = []
+    monkeypatch.setattr(lab.app, "start_agent", lambda: built.append(1) or object())
+
+    first = lab.app.current_agent()
+
+    assert lab.app.current_agent() is first
+    assert built == [1]
+
+
+def test_the_expander_shows_each_sql_statement_the_agent_sent(lab):
+    sql = "SELECT category, sum(line_revenue)\nFROM analytics.order_lines\nGROUP BY 1"
+    calls = [
+        {
+            "name": "run_query",
+            "input": {"sql": sql, "database": "postgres"},
+            "result": {"rows": [{"category": "Books"}]},
+            "outcome": "1 row",
+        },
+        {
+            "name": "get_table_schema",
+            "input": {"table_name": "analytics.orders"},
+            "result": {"rows": []},
+            "outcome": "0 rows",
+        },
+    ]
+
+    lab.app.show_tool_calls(calls)
+
+    labels = [call.args[0] for call in lab.app.st.expander.call_args_list]
+    assert labels[0].startswith("run_query: SELECT category, sum(line_revenue) FROM analytics")
+    assert labels[0].endswith("(1 row)")
+    assert labels[1] == "get_table_schema: analytics.orders (0 rows)"
+    lab.app.st.code.assert_called_once_with(sql, language="sql")
+
+
+def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):
+    app = lab.app
+
+    async def fail_after_adding(agent_arg, question, calls_box, answer_box):
+        agent_arg.messages.append({"role": "user", "content": [{"text": question}]})
+        raise RuntimeError("throttled after retries")
+
+    app.stream_answer = fail_after_adding
+    agent = SimpleNamespace(messages=[{"role": "user", "content": [{"text": "earlier"}]}])
+    transcript = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"}]
+
+    app.ask(agent, "new question", transcript)
+
+    app.st.error.assert_called_once()
+    assert "throttled after retries" in app.st.error.call_args.args[0]
+    assert [turn["content"] for turn in transcript] == ["earlier", "ok"]
+    assert len(agent.messages) == 1

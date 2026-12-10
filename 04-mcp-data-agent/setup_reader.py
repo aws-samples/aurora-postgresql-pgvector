@@ -1,0 +1,158 @@
+"""Create the least-privilege ``mcp_reader`` database role the lab 4 MCP server logs in as.
+
+Run from the repository root, after `source ~/.workshop/pg-env.sh` and `seed_orders.py`:
+
+    uv run python 04-mcp-data-agent/setup_reader.py
+
+You run it as the database administrator (the PG* variables). The password comes from the
+Secrets Manager secret in ``MCP_READER_SECRET_ARN`` (the secret holds ``username`` and
+``password``), so it is never typed, printed or stored in a file. Running the script again sets
+the password from the secret and the grants to the same state.
+
+The role can log in and nothing else: no superuser, create-database or create-role right,
+read-only transactions by default, a 10 second statement timeout, and ``SELECT`` on the
+``analytics`` views only.
+"""
+
+import json
+import os
+import re
+import sys
+
+import boto3
+import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
+from psycopg import sql
+
+from workshop_common.db import connect
+
+ROLE = "mcp_reader"
+STATEMENT_TIMEOUT = "10s"
+SECRET_ARN = re.compile(r"^arn:aws[\w-]*:secretsmanager:(?P<region>[a-z0-9-]+):\d{12}:secret:.+$")
+SEED_FIX = "Run `uv run python 04-mcp-data-agent/seed_orders.py` first; it creates the views."
+SECRET_FIX = (
+    "Finish module 5, task 1, which creates the secret and sets MCP_READER_SECRET_ARN, then run "
+    "`source ~/.workshop/pg-env.sh`. Your role needs secretsmanager:GetSecretValue on the secret."
+)
+VIEWS_SQL = """
+    SELECT c.relname
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'analytics' AND c.relkind = 'v'
+    ORDER BY c.relname
+"""
+OPTIONS = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE")
+
+
+def fail(message: str) -> None:
+    """Print ``message`` and exit with status 1."""
+    print(message)
+    sys.exit(1)
+
+
+def read_password(client, secret_arn: str) -> str:
+    """Return the password in the secret, after checking that it is for ``mcp_reader``."""
+    try:
+        secret = json.loads(client.get_secret_value(SecretId=secret_arn)["SecretString"])
+    except (BotoCoreError, ClientError, KeyError, ValueError) as error:
+        fail(f"Could not read the secret {secret_arn}: {error}\n{SECRET_FIX}")
+    if secret.get("username") != ROLE or not secret.get("password"):
+        fail(f"The secret must hold username {ROLE!r} and a password. {SECRET_FIX}")
+    return secret["password"]
+
+
+def reader_views(conn: psycopg.Connection) -> list[str]:
+    """Return the names of the views in the ``analytics`` schema."""
+    return [row[0] for row in conn.execute(VIEWS_SQL).fetchall()]
+
+
+def set_password_and_options(conn: psycopg.Connection, password: str) -> str:
+    """Create the role or update it, and return ``"created"`` or ``"updated"``.
+
+    The server hashes the password with SCRAM on the client side (libpq), so the clear text never
+    appears in a statement, in the server log or in the output.
+    """
+    exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,)).fetchone()
+    verifier = conn.pgconn.encrypt_password(password.encode(), ROLE.encode()).decode()
+    verb = sql.SQL("ALTER ROLE" if exists else "CREATE ROLE")
+    conn.execute(
+        sql.SQL("{verb} {role} {options} PASSWORD {verifier}").format(
+            verb=verb, role=sql.Identifier(ROLE), options=OPTIONS, verifier=sql.Literal(verifier)
+        )
+    )
+    return "updated" if exists else "created"
+
+
+def apply_grants(conn: psycopg.Connection, views: list[str]) -> list[str]:
+    """Set the role's defaults and grants, and return each statement as text for printing."""
+    role = sql.Identifier(ROLE)
+    timeout = sql.Literal(STATEMENT_TIMEOUT)
+    statements = [
+        (
+            sql.SQL("ALTER ROLE {role} SET default_transaction_read_only = on").format(role=role),
+            f"ALTER ROLE {ROLE} SET default_transaction_read_only = on",
+        ),
+        (
+            sql.SQL("ALTER ROLE {role} SET statement_timeout = {value}").format(
+                role=role, value=timeout
+            ),
+            f"ALTER ROLE {ROLE} SET statement_timeout = '{STATEMENT_TIMEOUT}'",
+        ),
+        (
+            sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA analytics FROM {role}").format(role=role),
+            f"REVOKE ALL ON ALL TABLES IN SCHEMA analytics FROM {ROLE}",
+        ),
+        (
+            sql.SQL("GRANT USAGE ON SCHEMA analytics TO {role}").format(role=role),
+            f"GRANT USAGE ON SCHEMA analytics TO {ROLE}",
+        ),
+    ]
+    for view in views:
+        grant = sql.SQL("GRANT SELECT ON analytics.{view} TO {role}")
+        statements.append(
+            (
+                grant.format(view=sql.Identifier(view), role=role),
+                f"GRANT SELECT ON analytics.{view} TO {ROLE}",
+            )
+        )
+    for statement, _ in statements:
+        conn.execute(statement)
+    return [text for _, text in statements]
+
+
+def secrets_client_for(secret_arn: str):
+    """Return a Secrets Manager client for the Region in the secret's ARN."""
+    match = SECRET_ARN.match(secret_arn)
+    if not match:
+        fail(f"MCP_READER_SECRET_ARN is not a Secrets Manager ARN: {secret_arn!r}\n{SECRET_FIX}")
+    return boto3.client("secretsmanager", region_name=match["region"])
+
+
+def main(secrets_client=None, secret_arn: str | None = None) -> None:
+    """Create or update ``mcp_reader`` from the secret and print each grant.
+
+    Args:
+        secrets_client: A Secrets Manager client; built from the secret's Region when omitted.
+        secret_arn: The secret's ARN; ``MCP_READER_SECRET_ARN`` when omitted.
+    """
+    secret_arn = secret_arn or os.environ.get("MCP_READER_SECRET_ARN", "")
+    if not secret_arn:
+        fail(f"MCP_READER_SECRET_ARN is not set. {SECRET_FIX}")
+    password = read_password(secrets_client or secrets_client_for(secret_arn), secret_arn)
+    try:
+        conn = connect()
+    except (RuntimeError, psycopg.OperationalError) as error:
+        fail(f"Could not connect to the database: {error}")
+    with conn:
+        views = reader_views(conn)
+        if not views:
+            fail(f"The analytics schema has no views. {SEED_FIX}")
+        with conn.transaction():
+            outcome = set_password_and_options(conn, password)
+            statements = apply_grants(conn, views)
+    print(f"Role {ROLE} {outcome}: {OPTIONS.as_string()}, password from the secret")
+    for statement in statements:
+        print(statement)
+
+
+if __name__ == "__main__":
+    main()

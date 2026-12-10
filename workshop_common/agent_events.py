@@ -35,3 +35,32 @@ def describe_result(payload: dict[str, Any]) -> str:
     if "summary" in payload:
         return "summary"
     return f"{len(payload.get('results', []))} results"
+
+
+def parse_rows(tool_result: dict[str, Any]) -> dict[str, Any]:
+    """Return ``{"rows": [...]}`` for a tool that returns a list of rows, else ``{"error": ...}``.
+
+    An MCP tool that returns a list gives one JSON object per text block. A failed call, text
+    that is not JSON and the server's single ``{"error": ...}`` row all become an error.
+    """
+    texts = [part.get("text", "") for part in tool_result.get("content", [])]
+    if tool_result.get("status") == "error":
+        return {"error": "".join(texts)}
+    rows: list[Any] = []
+    for text in texts:
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return {"error": "".join(texts)}
+        rows.extend(parsed if isinstance(parsed, list) else [parsed])
+    if len(rows) == 1 and isinstance(rows[0], dict) and set(rows[0]) == {"error"}:
+        return {"error": rows[0]["error"]}
+    return {"rows": rows}
+
+
+def describe_rows(payload: dict[str, Any]) -> str:
+    """Return ``"error: ..."`` or ``"N rows"`` for a result parsed by ``parse_rows``."""
+    if "error" in payload:
+        return f"error: {payload['error']}"
+    count = len(payload["rows"])
+    return f"{count} row" if count == 1 else f"{count} rows"

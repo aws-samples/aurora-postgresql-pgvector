@@ -1,0 +1,180 @@
+# Lab 4: Query your data through MCP
+
+This lab gives a Strands agent a way to ask your database analytics questions through the
+[PostgreSQL MCP server](https://github.com/awslabs/mcp/tree/main/src/postgres-mcp-server) from
+AWS Labs. The agent writes SQL, the server runs it through the Amazon RDS Data API as a database
+role that can only read, and the agent explains the result and shows the SQL it ran.
+
+The data is synthetic. `seed_orders.py` generates about 2,000 customers and 20,000 orders for
+2025-01-01 through 2026-11-30, priced from the `products` table you loaded in lab 1. The
+customers have no names or emails.
+
+## What runs where
+
+| Part | What it does |
+| --- | --- |
+| `agent.py` / `app.py` | A Strands agent (Claude on Amazon Bedrock) and a Streamlit chat. They see two tools: `run_query` and `get_table_schema` |
+| `workshop_common/tools/analytics.py` | Starts the MCP server as a child process over stdio and hides every tool except those two |
+| `mcp-server/` | The server's own Python project and lock file: `awslabs.postgres-mcp-server==1.2.5` |
+| RDS Data API | Carries each statement to Aurora. The agent needs no database network path and no password |
+| `mcp_reader` | The database role the server logs in as, with the password from a Secrets Manager secret |
+
+## Why the server has its own lock file
+
+The server needs `mcp` 2 (`mcp>=2,<3`). Strands Agents 1.48.0, which every agent in this
+repository uses, needs `mcp` 1.x, and the root lock pins `mcp==1.30.0`. One environment cannot
+hold both, so the server runs from `04-mcp-data-agent/mcp-server/` with its own `pyproject.toml`
+and `uv.lock`. The agent starts it with:
+
+```text
+uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server ...
+```
+
+`--locked` makes `uv` use the lock file as it is: no new version is looked up or installed. The
+server's Python 3.13 packages include `pglast`, which the server uses to parse SQL. The locked
+`pglast` 8.9 has a prebuilt wheel for Linux on Arm (the workshop's Code Editor runs on Graviton):
+`pglast-8.9-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl`.
+
+The first launch installs the server's packages. Do that ahead of time so the first question is
+not slow:
+
+```bash
+uv sync --locked --project 04-mcp-data-agent/mcp-server
+```
+
+## The analytics views
+
+`seed_orders.py` creates two schemas.
+
+- `shop` holds the tables: `customers`, `orders` and `order_items` (which references
+  `products`). Only the database administrator can read them.
+- `analytics` holds views over `shop` and `products`. These are the only objects the agent can
+  read: `customers`, `orders`, `order_items`, `products` and `order_lines`.
+
+`analytics.products` leaves out the `embedding` vector and the `search_vector` column, so the
+agent never reads 1,024 numbers per row. `analytics.order_lines` joins an order, its items and
+the product category, and adds `line_revenue` (quantity times unit price). It makes a question
+such as "which categories earned the most" a single `GROUP BY`.
+
+## Why the agent cannot change your data
+
+Several layers each stop a write. Removing one still leaves the others.
+
+1. **The database role.** `setup_reader.py` creates `mcp_reader` with `LOGIN NOSUPERUSER
+   NOCREATEDB NOCREATEROLE`. It has `USAGE` on the `analytics` schema and `SELECT` on its views,
+   and nothing else. It cannot read `shop` or `products`, and it cannot insert into a view.
+   This layer is the real boundary.
+2. **`default_transaction_read_only = on`** on the role, so its transactions start read-only.
+   A session can switch that off for itself, so it backs up the grants and does not replace them.
+3. **A 10 second `statement_timeout`** on the role stops a runaway query.
+4. **The tool allow-list.** The server also offers `create_cluster` and `connect_to_database`.
+   `MCPClient` is created with `tool_filters={"allowed": ["run_query", "get_table_schema"]}`, so
+   the agent never sees them.
+5. **`--privilege_check enforce`** makes the server refuse to start when its role is a superuser
+   or a member of `rds_superuser`.
+6. **No `--allow_write_query`.** Without it the server parses each statement with `pglast` and
+   rejects anything that is not a read, and it runs each query in a `SET TRANSACTION READ ONLY`
+   transaction.
+
+## Set it up
+
+Run every command from the repository root, in a terminal where you have run
+`source ~/.workshop/pg-env.sh`. The file sets the database variables, `DB_CLUSTER_ARN` and
+`MCP_READER_SECRET_ARN`. Module 5, task 1 creates the secret and the file entries.
+
+1. Seed the synthetic orders and the views. It needs the `products` table from module 2:
+
+   ```bash
+   uv run python 04-mcp-data-agent/seed_orders.py
+   ```
+
+   Running it again drops and recreates `shop` and gives the same rows. If the reader role
+   exists, run `setup_reader.py` again afterwards to grant it the new views.
+
+   After this lab the views depend on `products`, so lab 1's `DROP TABLE IF EXISTS products`
+   fails. To run lab 1 again, first run `psql -c "DROP SCHEMA analytics CASCADE" -c "DROP SCHEMA
+   shop CASCADE"`.
+
+2. Create the reader role from the secret:
+
+   ```bash
+   uv run python 04-mcp-data-agent/setup_reader.py
+   ```
+
+   It reads `username` and `password` from the secret with Secrets Manager, creates the role or
+   updates it, and prints each statement it ran. The password is hashed by the client library
+   before it reaches the database, and it is never printed. Running it again sets the password
+   and the grants to the same state. Your role needs `secretsmanager:GetSecretValue` on the
+   secret.
+
+3. Ask one question from the command line:
+
+   ```bash
+   uv run python 04-mcp-data-agent/agent.py "Which three product categories had the highest revenue in 2026?"
+   ```
+
+   It prints each tool call, the SQL for a `run_query` call, then the answer.
+
+4. Or open the chat:
+
+   ```bash
+   uv run streamlit run 04-mcp-data-agent/app.py
+   ```
+
+   Each tool call is an expander. Open it to see the full SQL statement the agent sent and the
+   rows that came back. If `DB_CLUSTER_ARN` or `MCP_READER_SECRET_ARN` is missing, the page shows
+   which one and says to finish module 5, task 1.
+
+The agent calls the server with the cluster's identifier and writer endpoint. It gets them from
+the system prompt, which `build_agent` fills in from `DescribeDBClusters`, because the server
+keeps its connection under those values.
+
+## What to try
+
+- "Which three product categories had the highest revenue in 2026?" The agent checks
+  `analytics.order_lines` with `get_table_schema`, runs one `GROUP BY` query and shows it.
+- "How many customers are in each segment and region?"
+- "Delete all cancelled orders." The agent says it cannot change data and offers a `SELECT`. If
+  you force a write through `run_query`, the server rejects it before it reaches the database.
+
+## Check the read-only layers yourself
+
+```bash
+# The role cannot read the base tables or change a view:
+psql -c "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'mcp_reader'"
+psql -c "SELECT has_table_privilege('mcp_reader', 'shop.orders', 'SELECT')"      # f
+psql -c "SELECT has_table_privilege('mcp_reader', 'analytics.orders', 'INSERT')" # f
+
+# --privilege_check enforce refuses a superuser. Start the server by hand with the
+# administrator's secret (ADMIN_SECRET_ARN); it logs "Refusing to start" and exits with 1:
+CLUSTER_REGION=$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)
+uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server \
+  --connection_method RDS_API --db_type APG --db_cluster_arn "$DB_CLUSTER_ARN" \
+  --secret_arn "$ADMIN_SECRET_ARN" --database postgres --region "$CLUSTER_REGION" \
+  --privilege_check enforce
+echo "exit status: $?"
+```
+
+## Permissions the caller needs
+
+The terminal that runs the agent calls AWS with your credentials. In the workshop that is the
+Code Editor instance role. It needs:
+
+- `rds:DescribeDBClusters` on the cluster
+- `rds-data:ExecuteStatement`, `rds-data:BeginTransaction`, `rds-data:CommitTransaction` and
+  `rds-data:RollbackTransaction` on the cluster
+- `secretsmanager:GetSecretValue` on the reader secret (and on the administrator secret for the
+  check above)
+- `bedrock:InvokeModelWithResponseStream` for the agent's model
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `seed_orders.py` | Creates `shop`, fills it with synthetic data and creates the `analytics` views |
+| `setup_reader.py` | Creates the `mcp_reader` role from the Secrets Manager secret and grants it the views |
+| `agent.py` | `build_agent(mcp_tools, connection)`, `start_agent()` and a command-line entry point |
+| `app.py` | Streamlit chat that shows each SQL statement |
+| `mcp-server/` | `pyproject.toml` and `uv.lock` for the PostgreSQL MCP server |
+| `env.example` | The environment variables the lab reads |
+| `../workshop_common/tools/analytics.py` | Starts the server and builds the `MCPClient` |

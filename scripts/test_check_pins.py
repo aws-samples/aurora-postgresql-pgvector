@@ -216,7 +216,7 @@ def test_missing_scan_root_is_a_problem(checker, tmp_path):
 
 def test_scanned_paths_cover_python_project_files():
     module = load_checker()
-    for name in ("pyproject.toml", "uv.lock", "workshop_common"):
+    for name in ("pyproject.toml", "uv.lock", "workshop_common", "04-mcp-data-agent"):
         assert name in module.SCANNED_PATHS
     for name in ("tests", "scripts"):
         assert name not in module.SCANNED_PATHS
@@ -440,6 +440,7 @@ def test_pins_values():
     assert pins.ALLOWED_MODEL_IDS == {pins.CLAUDE_SONNET, pins.CLAUDE_HAIKU, pins.EMBEDDING_MODEL}
     assert (pins.STRANDS_VERSION, pins.AURORA_ENGINE_VERSION, pins.PGVECTOR_VERSION) == (
         "1.48.0", "18.6", "0.8.2")
+    assert pins.POSTGRES_MCP_SERVER_VERSION == "1.2.5"
 
 
 def test_isolated_mode_run_imports_pins_from_any_directory(tmp_path):
@@ -487,3 +488,131 @@ def test_pre_release_in_lock_is_flagged(checker, tmp_path, name, version):
 ])
 def test_allowed_versions_in_lock_pass(checker, tmp_path, name, version):
     assert prerelease_problems(checker, tmp_path, name, version) == []
+
+
+# --- PostgreSQL MCP server project ------------------------------------------------------------
+
+SERVER = "04-mcp-data-agent/mcp-server"
+SERVER_LOCK_OK = (
+    'name = "awslabs-postgres-mcp-server"\nversion = "1.2.5"\nsource = { registry = "x" }\n'
+)
+SERVER_PYPROJECT_OK = 'dependencies = ["awslabs.postgres-mcp-server==1.2.5"]\n'
+
+
+@pytest.fixture
+def server_checker(tmp_path, monkeypatch):
+    module = load_checker()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "SCANNED_PATHS", ("04-mcp-data-agent",))
+    write(tmp_path, f"{SERVER}/pyproject.toml", SERVER_PYPROJECT_OK)
+    write(tmp_path, f"{SERVER}/uv.lock", SERVER_LOCK_OK)
+    return module
+
+
+def test_a_pinned_server_project_passes(server_checker):
+    assert server_checker.collect_problems() == []
+
+
+@pytest.mark.parametrize("spec", [
+    "awslabs.postgres-mcp-server>=1.2.5",
+    "awslabs.postgres-mcp-server~=1.2",
+    "awslabs.postgres-mcp-server",
+    "awslabs.postgres-mcp-server==1.2.6",
+    "awslabs-postgres-mcp-server==1.2.4",
+])
+def test_a_server_requirement_that_is_not_the_exact_pin_is_flagged(server_checker, tmp_path, spec):
+    write(tmp_path, f"{SERVER}/pyproject.toml", f'dependencies = ["{spec}"]\n')
+
+    found = server_checker.collect_problems()
+
+    assert [p for p in found if "awslabs.postgres-mcp-server must be pinned to ==1.2.5" in p], found
+
+
+def test_a_server_pyproject_without_the_requirement_is_flagged(server_checker, tmp_path):
+    write(tmp_path, f"{SERVER}/pyproject.toml", "dependencies = []\n")
+
+    found = server_checker.collect_problems()
+
+    assert [p for p in found if "awslabs.postgres-mcp-server must be pinned to ==1.2.5" in p]
+
+
+@pytest.mark.parametrize("lock", [
+    'name = "awslabs-postgres-mcp-server"\nversion = "1.2.6"\n',
+    'name = "boto3"\nversion = "1.44.22"\n',
+])
+def test_a_server_lock_at_another_version_or_without_it_is_flagged(server_checker, tmp_path, lock):
+    write(tmp_path, f"{SERVER}/uv.lock", lock)
+
+    found = server_checker.collect_problems()
+
+    assert [p for p in found if f"{SERVER}/uv.lock" in p and "==1.2.5" in p], found
+
+
+def test_a_missing_server_file_is_a_problem(server_checker, tmp_path):
+    (tmp_path / SERVER / "uv.lock").unlink()
+
+    found = server_checker.collect_problems()
+
+    assert f"{SERVER}/uv.lock: server lock missing" in found
+
+
+@pytest.mark.parametrize("name,version", [
+    ("requests", "2.0.0rc1"),
+    ("mcp", "2.0.0b1"),
+    ("opentelemetry-sdk", "1.40.0b2"),
+])
+def test_the_server_lock_is_scanned_for_pre_releases(server_checker, tmp_path, name, version):
+    write(tmp_path, f"{SERVER}/uv.lock", SERVER_LOCK_OK + lock_entry(name, version))
+
+    found = [p for p in server_checker.collect_problems() if "pre-release" in p]
+
+    assert len(found) == 1 and f"{name} {version}" in found[0], found
+
+
+def test_the_server_lock_allows_opentelemetry_contrib_pre_releases(server_checker, tmp_path):
+    write(
+        tmp_path,
+        f"{SERVER}/uv.lock",
+        SERVER_LOCK_OK + lock_entry("opentelemetry-instrumentation", "0.67b1"),
+    )
+
+    assert server_checker.collect_problems() == []
+
+
+def test_the_current_server_lock_has_no_disallowed_pre_release():
+    module = load_checker()
+    found = [p for p in module.check_file(REPO / SERVER / "uv.lock") if "pre-release" in p]
+    assert found == []
+
+
+@pytest.mark.parametrize("text", [
+    'requires-dist = [{ name = "anthropic", specifier = "==0.40.0" }]\n',
+    'requires-dist = [{ name = "langchain-aws", specifier = "==0.2.1" }]\n',
+])
+def test_langchain_or_anthropic_as_a_direct_dependency_of_the_server_lock_is_flagged(
+    server_checker, tmp_path, text
+):
+    write(tmp_path, f"{SERVER}/uv.lock", SERVER_LOCK_OK + text)
+
+    found = server_checker.collect_problems()
+
+    assert [p for p in found if "LangChain or Anthropic SDK" in p], found
+
+
+def test_a_transitive_anthropic_package_in_the_server_lock_is_not_flagged(server_checker, tmp_path):
+    write(tmp_path, f"{SERVER}/uv.lock", SERVER_LOCK_OK + lock_entry("anthropic", "0.40.0"))
+
+    assert server_checker.collect_problems() == []
+
+
+def test_langchain_in_the_server_pyproject_is_flagged(server_checker, tmp_path):
+    write(
+        tmp_path,
+        f"{SERVER}/pyproject.toml",
+        'dependencies = [\n    "awslabs.postgres-mcp-server==1.2.5",\n'
+        '    "langchain-aws==0.2.1",\n]\n',
+    )
+
+    found = server_checker.collect_problems()
+
+    assert [p for p in found if p.startswith(f"{SERVER}/pyproject.toml:3:") and "LangChain" in p]

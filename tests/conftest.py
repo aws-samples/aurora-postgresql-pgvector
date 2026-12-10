@@ -37,3 +37,48 @@ def load_lab_module():
         return module
 
     return load
+
+
+CATALOG_DATABASE = "mcp_lab_test"
+CATALOG_CATEGORIES = ("Electronics", "Home & Kitchen", "Toys & Games", "Books")
+
+
+@pytest.fixture
+def catalog_db(conn, monkeypatch):
+    """Create a scratch database holding lab 1's ``products`` table and point ``PGDATABASE`` at it.
+
+    The table has lab 1's columns, including the ``embedding`` vector and the generated
+    ``search_vector``, with 24 products over four categories (one with a missing price).
+    """
+    conn.execute(f"DROP DATABASE IF EXISTS {CATALOG_DATABASE} WITH (FORCE)")
+    conn.execute(f"CREATE DATABASE {CATALOG_DATABASE}")
+    monkeypatch.setenv("PGDATABASE", CATALOG_DATABASE)
+    ssl = {"sslmode": os.environ["PGSSLMODE"]} if "PGSSLMODE" in os.environ else {}
+    with psycopg.connect(autocommit=True, **ssl) as db:
+        db.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        db.execute(
+            """
+            CREATE TABLE products (
+                id text PRIMARY KEY, product_name text NOT NULL, category text NOT NULL,
+                category_path text, price numeric(10, 2), description text,
+                specification text, image_url text, product_url text,
+                embedding vector(1024) NOT NULL,
+                search_vector tsvector GENERATED ALWAYS AS (
+                    to_tsvector('english', coalesce(product_name, ''))
+                ) STORED
+            )
+            """
+        )
+        zeros = "[" + ",".join(["0"] * 1024) + "]"
+        for number in range(24):
+            category = CATALOG_CATEGORIES[number % len(CATALOG_CATEGORIES)]
+            price = None if number == 5 else 10 + number * 7.5
+            db.execute(
+                "INSERT INTO products (id, product_name, category, price, embedding) "
+                "VALUES (%s, %s, %s, %s, %s::vector)",
+                (f"P{number:03d}", f"Product {number}", category, price, zeros),
+            )
+    try:
+        yield
+    finally:
+        conn.execute(f"DROP DATABASE IF EXISTS {CATALOG_DATABASE} WITH (FORCE)")

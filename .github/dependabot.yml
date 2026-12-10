@@ -9,3 +9,12 @@ updates:
       python-dependencies:
         patterns:
           - "*"
+  - package-ecosystem: uv
+    directory: /04-mcp-data-agent/mcp-server
+    open-pull-requests-limit: 0
+    schedule:
+      interval: weekly
+    groups:
+      mcp-server-dependencies:
+        patterns:
+          - "*"

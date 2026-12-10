@@ -1,0 +1,193 @@
+"""Tests for the lab 4 reader role: least privilege, set up from a Secrets Manager secret."""
+
+import json
+import os
+from pathlib import Path
+
+import boto3
+import psycopg
+import pytest
+from botocore.stub import Stubber
+
+from workshop_common.db import connect
+
+LAB = "04-mcp-data-agent"
+LAB_DIR = Path(__file__).resolve().parent.parent / LAB
+SECRET_ARN = "arn:aws:secretsmanager:us-west-2:123456789012:secret:apgpg-mcp-reader-AbCdEf"
+VIEWS = ["customers", "order_items", "order_lines", "orders", "products"]
+FIRST_COLUMN = {
+    "customers": "customer_id",
+    "order_items": "order_id",
+    "order_lines": "order_id",
+    "orders": "order_id",
+    "products": "id",
+}
+
+
+@pytest.fixture
+def modules(load_lab_module, monkeypatch):
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    return load_lab_module(LAB, "seed_orders"), load_lab_module(LAB, "setup_reader")
+
+
+def secrets_client(password: str, *, username: str = "mcp_reader"):
+    """Return a Secrets Manager client stubbed to hold one secret, plus its Stubber."""
+    client = boto3.client(
+        "secretsmanager",
+        region_name="us-west-2",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    stubber = Stubber(client)
+    stubber.add_response(
+        "get_secret_value",
+        {
+            "ARN": SECRET_ARN,
+            "SecretString": json.dumps({"username": username, "password": password}),
+        },
+        {"SecretId": SECRET_ARN},
+    )
+    stubber.activate()
+    return client
+
+
+def run_setup(setup_reader, password: str, **kwargs) -> None:
+    setup_reader.main(secrets_client(password, **kwargs), SECRET_ARN)
+
+
+def reader_connection(password: str) -> psycopg.Connection:
+    """Log in as mcp_reader with a real password, on the same server as the tests."""
+    return psycopg.connect(
+        user="mcp_reader",
+        password=password,
+        sslmode=os.environ.get("PGSSLMODE", "require"),
+        autocommit=True,
+    )
+
+
+@pytest.fixture
+def reader(modules, catalog_db):
+    seed, setup_reader = modules
+    seed.main()
+    run_setup(setup_reader, "first-test-password")
+    with reader_connection("first-test-password") as connection:
+        yield connection
+    with connect() as admin:
+        admin.execute("DROP OWNED BY mcp_reader")
+        admin.execute("DROP ROLE mcp_reader")
+
+
+def test_the_reader_selects_from_the_analytics_views(reader):
+    assert reader.execute("SELECT count(*) FROM analytics.orders").fetchone()[0] == 20000
+    assert reader.execute("SELECT count(*) FROM analytics.products").fetchone()[0] == 24
+    top = reader.execute(
+        "SELECT category FROM analytics.order_lines WHERE status <> 'cancelled' "
+        "GROUP BY category ORDER BY sum(line_revenue) DESC LIMIT 3"
+    ).fetchall()
+    assert len(top) == 3
+
+
+@pytest.mark.parametrize("table", ["shop.orders", "shop.customers", "public.products"])
+def test_the_reader_cannot_read_the_base_tables(reader, table):
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        reader.execute(f"SELECT * FROM {table} LIMIT 1")
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_the_reader_cannot_change_any_view(reader, view):
+    column = FIRST_COLUMN[view]
+    for statement in (
+        f"INSERT INTO analytics.{view} DEFAULT VALUES",
+        f"UPDATE analytics.{view} SET {column} = {column}",
+        f"DELETE FROM analytics.{view}",
+    ):
+        with pytest.raises(
+            psycopg.errors.Error, match="permission denied|cannot (insert|update|delete)"
+        ):
+            reader.execute(statement)
+
+
+def test_the_role_defaults_are_read_only_with_a_10_second_timeout(reader):
+    assert reader.execute("SHOW default_transaction_read_only").fetchone()[0] == "on"
+    assert reader.execute("SHOW statement_timeout").fetchone()[0] == "10s"
+    with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+        reader.execute("CREATE TEMP TABLE scratch (x int)")
+
+
+def test_the_role_has_no_elevated_attributes(reader):
+    with connect() as admin:
+        flags = admin.execute(
+            "SELECT rolsuper, rolcreatedb, rolcreaterole, rolcanlogin, rolbypassrls "
+            "FROM pg_roles WHERE rolname = 'mcp_reader'"
+        ).fetchone()
+        usable = admin.execute(
+            "SELECT has_schema_privilege('mcp_reader', 'analytics', 'CREATE'), "
+            "has_schema_privilege('mcp_reader', 'shop', 'USAGE')"
+        ).fetchone()
+
+    assert flags == (False, False, False, True, False)
+    assert usable == (False, False)
+
+
+def test_running_it_again_updates_the_password_and_keeps_the_grants(modules, reader):
+    _, setup_reader = modules
+
+    run_setup(setup_reader, "second-test-password")
+
+    with pytest.raises(psycopg.OperationalError):
+        reader_connection("first-test-password")
+    with reader_connection("second-test-password") as again:
+        assert again.execute("SELECT count(*) FROM analytics.customers").fetchone()[0] == 2000
+    with connect() as admin:
+        granted = admin.execute(
+            "SELECT count(*) FROM information_schema.role_table_grants "
+            "WHERE grantee = 'mcp_reader' AND table_schema = 'analytics' "
+            "AND privilege_type = 'SELECT'"
+        ).fetchone()[0]
+        other = admin.execute(
+            "SELECT count(*) FROM information_schema.role_table_grants "
+            "WHERE grantee = 'mcp_reader' AND NOT (table_schema = 'analytics' "
+            "AND privilege_type = 'SELECT')"
+        ).fetchone()[0]
+    assert granted == len(VIEWS)
+    assert other == 0
+
+
+def test_each_grant_is_printed_and_the_password_never_is(modules, catalog_db, capsys):
+    seed, setup_reader = modules
+    seed.main()
+    capsys.readouterr()
+
+    try:
+        run_setup(setup_reader, "a-very-secret-value")
+        captured = capsys.readouterr()
+    finally:
+        with connect() as admin:
+            admin.execute("DROP OWNED BY mcp_reader")
+            admin.execute("DROP ROLE mcp_reader")
+
+    assert "a-very-secret-value" not in captured.out + captured.err
+    assert "GRANT USAGE ON SCHEMA analytics" in captured.out
+    for view in VIEWS:
+        assert f"GRANT SELECT ON analytics.{view}" in captured.out
+
+
+def test_without_the_analytics_views_it_says_to_seed_first_and_exits_1(modules, catalog_db, capsys):
+    _, setup_reader = modules
+
+    with pytest.raises(SystemExit) as stop:
+        run_setup(setup_reader, "pw")
+
+    assert stop.value.code == 1
+    assert "seed_orders.py" in capsys.readouterr().out
+
+
+def test_a_secret_for_another_user_is_refused(modules, catalog_db, capsys):
+    seed, setup_reader = modules
+    seed.main()
+
+    with pytest.raises(SystemExit) as stop:
+        run_setup(setup_reader, "pw", username="postgres")
+
+    assert stop.value.code == 1
+    assert "mcp_reader" in capsys.readouterr().out
