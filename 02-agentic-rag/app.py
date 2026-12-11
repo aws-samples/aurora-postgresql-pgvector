@@ -6,10 +6,9 @@ Run from the repository root:
 
 The chat streams the answer and shows each tool call as a numbered step: the retriever, the
 query, what came back and how long it took, with the chunks or passages in a table. The sidebar
-adds the Knowledge Base tool when ``KB_ID`` is set and ingests uploaded PDFs into Aurora.
+adds the Knowledge Base tool when ``KB_ID`` holds a Knowledge Base ID and ingests uploaded PDFs
+into Aurora.
 """
-
-import os
 
 import psycopg
 import streamlit as st
@@ -20,6 +19,7 @@ from workshop_common import streamlit_chat, streamlit_ui
 from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
+from workshop_common.tools.kb import kb_problem
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_BATCH = 5
@@ -45,15 +45,20 @@ def sidebar() -> bool:
             "search_documents",
             "PDF chunks in Aurora PostgreSQL, ranked by pgvector cosine distance",
         )
-        has_kb = bool(os.environ.get("KB_ID"))
+        problem = kb_problem()
+        fix = (
+            None
+            if problem is None
+            else f"{streamlit_ui.escape(problem['error'])}. {problem['fix']}"
+        )
         with streamlit_ui.tool_card(
             st, "retrieve_from_knowledge_base", "The Amazon Bedrock Knowledge Base that KB_ID names"
         ):
             use_kb = st.toggle(
                 "Add the Knowledge Base tool",
                 value=False,
-                disabled=not has_kb,
-                help=None if has_kb else "Set KB_ID in the terminal that starts this app.",
+                disabled=problem is not None,
+                help=fix,
             )
         streamlit_ui.sidebar_section(st, "Add PDFs to Aurora")
         uploads = st.file_uploader("PDF files", type="pdf", accept_multiple_files=True)

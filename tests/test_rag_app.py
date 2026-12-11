@@ -356,3 +356,29 @@ def test_a_running_search_is_named_with_its_query_while_it_runs(app, tool_agent,
         "Searching the Knowledge Base\\: storage",
         "Thinking",
     ]
+
+
+def test_the_knowledge_base_toggle_is_off_and_shows_the_fix_while_kb_id_is_not_usable(
+    app, monkeypatch
+):
+    problem = {"error": "KB_ID is 'None', which is not set", "fix": "Run `export KB_ID=...`."}
+    monkeypatch.setattr(app, "kb_problem", lambda: problem)
+    monkeypatch.setenv("KB_ID", "None")
+    app.st.button.return_value = False
+
+    app.sidebar()
+
+    toggle = app.st.toggle.call_args.kwargs
+    assert toggle["disabled"] is True
+    assert toggle["help"] == "KB\\_ID is 'None', which is not set. Run `export KB_ID=...`."
+
+
+def test_the_knowledge_base_toggle_is_on_offer_once_kb_id_names_a_knowledge_base(app, monkeypatch):
+    monkeypatch.setattr(app, "kb_problem", lambda: None)
+    monkeypatch.delenv("KB_ID", raising=False)
+    app.st.button.return_value = False
+
+    app.sidebar()
+
+    toggle = app.st.toggle.call_args.kwargs
+    assert toggle["disabled"] is False and toggle["help"] is None
