@@ -314,7 +314,8 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     """Answer from the cache on a hit, else stream the agent's answer and store it.
 
     A hit shows the stored answer at once, with no streaming: that the answer appears at once
-    is this lab's lesson. The live label names the cache check only while it runs.
+    is this lab's lesson. The live label names the cache check only while it runs, then reads
+    Thinking until the agent's first word or tool call.
     """
     cache = st.session_state["cache"]
     steps = TurnSteps()
@@ -327,6 +328,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
         with memory_errors():
             await remember_turn(agent, question, found.answer)
         return found.answer, steps.calls
+    answer_box.working(streamlit_chat.THINKING)
     started = time.perf_counter()
     with memory_errors():
         text, calls = await streamlit_chat.stream_answer(

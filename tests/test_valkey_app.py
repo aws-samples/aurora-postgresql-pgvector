@@ -161,11 +161,18 @@ def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
     assert outcome.calls[2]["outcome"].startswith("answered in ")
 
 
-def test_a_miss_names_the_cache_check_then_the_search_while_each_runs(lab, live_labels):
+def test_a_failed_cache_check_hands_the_label_back_to_thinking(lab, live_labels):
+    outcome = run(lab, FakeCache(lab.far_miss, lookup_error=ValkeyConnectionError("refused")))
+
+    assert live_labels(outcome.box)[:2] == ["Checking the semantic cache", "Thinking"]
+
+
+def test_a_miss_names_the_cache_check_then_thinking_then_the_search(lab, live_labels):
     outcome = run(lab, FakeCache(lab.far_miss))
 
     assert live_labels(outcome.box) == [
         "Checking the semantic cache",
+        "Thinking",
         "Searching travel knowledge\\: airport",
         "Thinking",
     ]
