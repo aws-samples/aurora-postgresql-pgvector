@@ -7,6 +7,7 @@ the browser run in the report covers it, and a test here holds the installed fro
 attribute and states that CSS reads.
 """
 
+import re
 from pathlib import Path
 
 import streamlit
@@ -15,7 +16,7 @@ from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import Block
 
 from workshop_common import streamlit_chat
-from workshop_common.streamlit_ui import LIVE_KEY
+from workshop_common.streamlit_ui import BREATHING_CSS, LIVE_KEY
 
 TIMEOUT = 30
 RUNNING_STATES = ("running", "rerunRequested", "stopRequested")
@@ -27,6 +28,9 @@ RUN_STATE_NAMES = {
     "STOP_REQUESTED": "stopRequested",
 }
 """The frontend's ScriptRunState enum: member name and the value the app root reports."""
+KEY_CLASS = re.compile(r"\?`st-key-`\+(\w+)\.trim\(\)\.replaceAll\(/\[\^a-zA-Z0-9_-\]/g,`-`\)")
+"""How the frontend names a keyed element's class: ``st-key-`` and the key, other characters
+turned into ``-``."""
 
 
 def answering_page(stop_while_answering: bool):
@@ -227,3 +231,18 @@ def test_the_installed_frontend_reports_the_run_states_the_css_reads():
     for name, state in RUN_STATE_NAMES.items():
         assert f".{name}=`{state}`" in script, f"Streamlit no longer reports {state}"
     assert set(RUNNING_STATES) < set(RUN_STATE_NAMES.values())
+
+
+def test_the_installed_frontend_gives_each_key_the_class_the_css_selects():
+    """Both CSS blocks find the live label and the two inputs by their ``st-key-<key>`` class."""
+    script = app_root_script()
+    selected = {
+        LIVE_KEY: BREATHING_CSS,
+        streamlit_chat.WAIT_KEY: streamlit_chat.WAIT_INPUT_CSS,
+        streamlit_chat.QUESTION_KEY: streamlit_chat.WAIT_INPUT_CSS,
+    }
+
+    assert KEY_CLASS.search(script), "Streamlit no longer names keyed elements st-key-<key>"
+    for key, css in selected.items():
+        assert re.fullmatch(r"[a-zA-Z0-9_-]+", key), f"{key} would not keep its own class name"
+        assert re.search(rf"\.st-key-{re.escape(key)}(?![\w-])", css), f"no CSS selects {key}"
