@@ -72,7 +72,7 @@ from setup_reader import ROLE, grant_view_access, reader_views
 from workshop_common import lake
 from workshop_common.bedrock import region
 from workshop_common.db import connect, table_exists
-from workshop_common.restart import RESTART_WITH, restart_with
+from workshop_common.restart import REFRESH_SETTINGS, RESTART_WITH, restart_with
 from workshop_common.tools.analytics import cluster_region
 
 SEED = 20261416
@@ -143,7 +143,7 @@ ANALYTICS_FIX = (
 CLUSTER_ARN_FIX = (
     "DB_CLUSTER_ARN is not set to an Aurora cluster ARN, so the lake's Region is unknown. "
     "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh. "
-    + restart_with("`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`")
+    + restart_with(REFRESH_SETTINGS)
 )
 LAKE_NOT_WRITTEN = "The shop tables are seeded, but the lake history is not in Amazon S3 yet."
 MISSING_PRODUCTS_FIX = (

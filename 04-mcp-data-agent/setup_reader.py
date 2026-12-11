@@ -25,7 +25,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from psycopg import sql
 
 from workshop_common.db import connect
-from workshop_common.restart import restart_with
+from workshop_common.restart import REFRESH_SETTINGS, restart_with
 
 ROLE = "mcp_reader"
 STATEMENT_TIMEOUT = "10s"
@@ -34,7 +34,7 @@ SEED_FIX = "Run `uv run python 04-mcp-data-agent/seed_orders.py` first; it creat
 SECRET_SOURCE = (
     "The workshop stack creates the secret, and `workshop-refresh-env` writes its ARN to "
     "~/.workshop/pg-env.sh. "
-    + restart_with("`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`")
+    + restart_with(REFRESH_SETTINGS)
     + " Your role needs secretsmanager:GetSecretValue on the secret."
 )
 SECRET_FIX = f"Check MCP_READER_SECRET_ARN. {SECRET_SOURCE}"

@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg import sql
 
-from workshop_common.restart import RESTART_WITH, restart_with
+from workshop_common.restart import REFRESH_SETTINGS, RESTART_WITH, restart_with
 
 HISTORY_CUTOFF = datetime(2026, 1, 1, tzinfo=timezone.utc)
 HISTORY_YEAR = 2025
@@ -37,7 +37,6 @@ COLUMNS = (
 )
 SCHEMA = pa.schema([(name, parquet_type) for name, parquet_type, _ in COLUMNS])
 
-REFRESH_SETTINGS = "`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`"
 UPLOAD_FIXES = {
     "AccessDenied": (
         "The Code Editor role needs s3:PutObject on the bucket: allow it, then run this script "
