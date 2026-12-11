@@ -15,18 +15,24 @@ from typing import IO
 
 import numpy as np
 import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 from pgvector.psycopg import register_vector
 from pypdf import PdfReader
 from pypdf.errors import FileNotDecryptedError, PyPdfError
 
-from workshop_common.bedrock import embed
+from workshop_common.bedrock import bedrock_problem, embed
 from workshop_common.chunking import chunk_text
 from workshop_common.db import connect
+from workshop_common.pins import EMBEDDING_MODEL
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 DEFAULT_FILE_NAMES = ("Amazon Aurora FAQs.pdf", "Amazon Bedrock FAQs.pdf")
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
+STOPPED = (
+    "Files reported as stored are kept. A rerun ingests every file again and replaces its "
+    "chunks, so none are stored twice."
+)
 
 # pypdf repairs minor cross-reference damage on its own and logs each repair as a warning.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
@@ -173,7 +179,8 @@ def main(arguments: list[str]) -> int:
 
     Returns:
         0 when every file was ingested, 1 when a file is missing, the database settings are
-        missing or unreachable, or any file could not be read.
+        missing or unreachable, any file could not be read, or Amazon Bedrock refused an
+        embedding call. That last one stops the run; the files stored before it are kept.
     """
     paths = [Path(argument) for argument in arguments] or default_documents()
     missing = [str(path) for path in paths if not path.is_file()]
@@ -189,6 +196,9 @@ def main(arguments: list[str]) -> int:
         return 1
     except RuntimeError as error:
         print(error, file=sys.stderr)
+        return 1
+    except (ClientError, BotoCoreError) as error:
+        print(bedrock_problem(error, EMBEDDING_MODEL), STOPPED, file=sys.stderr)
         return 1
     if failed:
         print(f"{failed} of {len(paths)} files were not ingested.", file=sys.stderr)

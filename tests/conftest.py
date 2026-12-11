@@ -95,6 +95,32 @@ def flaky_cluster_client():
 
 
 @pytest.fixture
+def bedrock_playing():
+    """Return a factory for the labs' Bedrock model whose client plays the given outcomes in turn.
+
+    Each outcome is the events of one ConverseStream response, or an exception the client
+    raises. Strands' own handling of Bedrock errors runs, and nothing reaches AWS.
+    """
+    from workshop_common.bedrock import agent_model
+    from workshop_common.pins import CLAUDE_SONNET
+
+    def build(*outcomes, model_id=CLAUDE_SONNET):
+        model = agent_model(model_id)
+        planned = iter(outcomes)
+
+        def converse_stream(**request):
+            outcome = next(planned)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return {"stream": iter(outcome)}
+
+        model.client.converse_stream = converse_stream
+        return model
+
+    return build
+
+
+@pytest.fixture
 def conn():
     """Yield an autocommit connection to the PG* database, or skip when PGHOST is unset."""
     if not os.environ.get("PGHOST"):

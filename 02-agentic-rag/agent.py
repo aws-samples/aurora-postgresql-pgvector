@@ -17,7 +17,8 @@ from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
-from workshop_common.bedrock import agent_model
+from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.kb import retrieve_from_knowledge_base
 from workshop_common.tools.rag import search_documents
 
@@ -68,7 +69,8 @@ def main() -> None:
     parser.add_argument("--kb", action="store_true", help="also use the Knowledge Base (KB_ID)")
     arguments = parser.parse_args()
     agent = build_agent(with_kb=arguments.kb)
-    result = agent(arguments.question)
+    with stopping_on_bedrock_failure(CLAUDE_SONNET):
+        result = agent(arguments.question)
     results_by_id = {
         found["toolUseId"]: found for message in agent.messages for found in tool_results(message)
     }

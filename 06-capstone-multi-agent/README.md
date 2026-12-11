@@ -139,7 +139,7 @@ step 3 also uses the documents from Lab 2, task 1.
 
 The exit codes of `orchestrator.py` are those of Lab 5's `agent.py`: 2 for a wrong command, 3
 when Valkey fails during the question, 4 when the saved conversation cannot be loaded, 130 for
-Ctrl-C.
+Ctrl-C, and 1, with the fix, when Amazon Bedrock refuses the orchestrator's model call.
 
 ### Which memory is in use
 
@@ -176,7 +176,7 @@ and appear in the trace or the sidebar; the orchestrator relays them.
 | `The PostgreSQL MCP server did not start. The server's error line in the terminal, if there is one, gives the reason.` | The server did not answer within 120 seconds, or refused to start | The `fix` lists the causes: an admin secret instead of the `mcp_reader` secret, an unreadable secret, a wrong `DB_CLUSTER_ARN`, or a first start that was still installing packages. Fix the one it names and ask again |
 | `Memory: this process only ... VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.` | No cache is configured | Nothing, if you do not need the conversation to survive a restart. Otherwise finish Lab 5 and export `VALKEY_HOST` |
 | `Memory: this process only ... Could not reach Valkey at <endpoint>: <reason>.` | The cache did not answer | Check `VALKEY_HOST` and `VALKEY_PORT`, run the lab from a host inside the cache's VPC, and check the security group allows TCP 6379 and 6380. The assistant works meanwhile, on the process memory |
-| `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints a Python traceback with the same `AccessDeniedException` instead | Your credentials cannot call Claude in your Region | Enable access to Claude Sonnet 5.5 and Claude Haiku 5.5 in that Region, check your credentials, and ask again |
+| `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix instead, and exits with 1 | Your credentials cannot call Claude in your Region | Enable access to Claude Sonnet 5.5 and Claude Haiku 5.5 in that Region, check your credentials, and ask again |
 
 A specialist that returns an error does not stop the others: the orchestrator answers the parts
 that worked. A SQL error from the analytics database is not a missing prerequisite, so it stays

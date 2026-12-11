@@ -12,9 +12,11 @@ import numpy as np
 import pandas as pd
 import psycopg
 import pytest
+from botocore.exceptions import ClientError
 
 from workshop_common import catalog as shared
 from workshop_common.db import connect
+from workshop_common.pins import EMBEDDING_MODEL
 from workshop_common.tools.products import run_hybrid
 
 LAB = "04-mcp-data-agent"
@@ -462,3 +464,28 @@ def test_the_script_without_a_region_exits_1_with_the_fix_before_connecting(
 
     assert stop.value.code == 1
     assert capsys.readouterr().out.startswith("No AWS Region is set")
+
+
+def test_the_script_stops_with_the_bedrock_fix_before_it_changes_products(
+    catalog_db, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    def refuse(text):
+        raise ClientError(
+            {"Error": {"Code": "ServiceQuotaExceededException", "Message": "Quota used up."}},
+            "InvokeModel",
+        )
+
+    monkeypatch.setattr(shared, "embed", refuse)
+    before = products_table()
+
+    with pytest.raises(SystemExit) as stop:
+        run_script(load_lab_module, capsys)
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: a service quota is "
+        "used up (ServiceQuotaExceededException: Quota used up). Fix: Wait a minute, then run "
+        "this again. If it keeps failing, ask for a higher Amazon Bedrock quota for "
+        f"{EMBEDDING_MODEL} in the Service Quotas console. The products table was not changed."
+    )
+    assert products_table() == before

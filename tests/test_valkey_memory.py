@@ -5,6 +5,7 @@ import json
 import sys
 
 import pytest
+from botocore.exceptions import ClientError
 from strands import tool
 from strands.models import Model
 from strands.types.exceptions import EventLoopException, SessionException
@@ -12,6 +13,7 @@ from strands.types.session import Session, SessionAgent, SessionMessage, Session
 from valkey.exceptions import ValkeyClusterException
 
 from workshop_common import valkey_connection, valkey_memory
+from workshop_common.pins import CLAUDE_HAIKU
 
 LAB = "05-valkey-cache-memory"
 DAY_SECONDS = 24 * 60 * 60
@@ -634,3 +636,30 @@ def test_a_runtime_error_that_is_not_a_missing_setting_is_raised_as_it_is(lab_ag
 
     with pytest.raises(RuntimeError, match="not a setting"):
         run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+
+def model_access_refused():
+    return ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "No access to the model."}},
+        "ConverseStream",
+    )
+
+
+def test_a_refused_model_stops_the_command_with_the_bedrock_fix_and_code_1(
+    lab_agent, flaky_valkey, monkeypatch, bedrock_playing, capsys
+):
+    monkeypatch.setattr(
+        lab_agent,
+        "agent_model",
+        lambda model_id: bedrock_playing(model_access_refused(), model_id=model_id),
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command_line(lab_agent, monkeypatch, "Tell me about Sydney")
+
+    assert stopped.value.code == 1
+    assert capsys.readouterr().err == (
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_HAIKU}: the account has no "
+        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
+        f"Bedrock console for us-west-2, enable access to {CLAUDE_HAIKU}. Then run this again.\n"
+    )

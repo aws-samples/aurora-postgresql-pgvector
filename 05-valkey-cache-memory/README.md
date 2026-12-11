@@ -123,15 +123,17 @@ Run every command from the repository root, in a terminal that has the database 
    The second run prints `2 earlier messages restored` or more, and answers "there" from the
    first question. Each run is a new process, so the memory comes from Valkey, not from Python.
 
-   When `agent.py` cannot answer, its exit code says why. For 2, 3 and 4 it prints the cause and
-   the fix instead of a traceback:
+   When `agent.py` cannot answer, its exit code says why. For 2, 3 and 4, and for 1 when Amazon
+   Bedrock refuses the model call, it prints the cause and the fix instead of a traceback:
 
    - 2: the command or its settings are wrong, for example no question (argparse's usage
      error), `VALKEY_HOST` not set, or `VALKEY_PORT` not a port number.
    - 3: Valkey cannot be reached or returned an error.
    - 4: the saved conversation for `--session` cannot be loaded, for example because a message
      expired. Run it with another `--session`.
-   - 1: any other error, with Python's traceback.
+   - 1: Amazon Bedrock or AWS refused the model call, for example because the account has no
+     access to Claude Haiku 5.5 or the credentials expired. Any other error also exits with 1,
+     with Python's traceback.
 
 3. Start the chat app:
 

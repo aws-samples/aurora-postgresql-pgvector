@@ -1,13 +1,26 @@
-"""Amazon Bedrock helpers: the Strands agent model and Titan text embeddings."""
+"""Amazon Bedrock helpers: the Strands agent model, Titan text embeddings and failure messages."""
 
 import functools
 import json
 import os
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import (
+    BotoCoreError,
+    ClientError,
+    CredentialRetrievalError,
+    HTTPClientError,
+    NoCredentialsError,
+    PartialCredentialsError,
+    SSOError,
+    TokenRetrievalError,
+)
+from botocore.exceptions import ConnectionError as BotoConnectionError
 from strands.models import BedrockModel, CacheConfig
 from strands.types.exceptions import ModelThrottledException
 
@@ -36,6 +49,63 @@ _TRANSIENT_STREAM_ERRORS = frozenset(
         "InternalServerException",
     }
 )
+
+CREDENTIALS_FIX = (
+    "On the workshop box, run `workshop-refresh-env`. On a laptop, refresh your AWS "
+    "credentials. Then run this again."
+)
+MODEL_ACCESS_FIX = (
+    "In the Amazon Bedrock console for {region}, enable access to {model}. Then run this again."
+)
+WAIT_FIX = (
+    "Wait a minute, then run this again. If it keeps failing, ask for a higher Amazon Bedrock "
+    "quota for {model} in the Service Quotas console."
+)
+BUSY_FIX = "Wait a minute, then run this again."
+OTHER_FIX = "Correct what the AWS message names, then run this again."
+NETWORK_FIX = "Check this machine's network connection, then run this again."
+UNKNOWN_REGION = "your Region"
+UNKNOWN_MODEL = "the model"
+# Bedrock refuses a model this account cannot use with a ValidationException that says one of
+# these. Strands 1.48.0 matches the first two; the apostrophe in the second is U+2019.
+MODEL_ACCESS_MESSAGES = (
+    "The provided model identifier is invalid",
+    "with on-demand throughput isn’t supported",
+    "access to the model",
+)
+# An AccessDeniedException with this text is IAM refusing the identity, not missing model access.
+NOT_AUTHORIZED = "is not authorized to perform"
+PERMISSION_FIX = (
+    "Allow the IAM role or user in use to invoke {model} in {region}. Then run this again."
+)
+# What each ClientError code means for the participant: (reason, fix).
+_REFUSALS = {
+    "credentials": ("the AWS credentials in use have expired or are not valid", CREDENTIALS_FIX),
+    "access": ("the account has no access to the model", MODEL_ACCESS_FIX),
+    "permission": ("the AWS identity in use is not allowed to call it", PERMISSION_FIX),
+    "throttled": ("requests were still throttled after retries", WAIT_FIX),
+    "quota": ("a service quota is used up", WAIT_FIX),
+    "busy": ("the model was busy, even after retries", BUSY_FIX),
+    "other": ("", OTHER_FIX),
+}
+_REFUSAL_BY_CODE = {
+    "ExpiredToken": "credentials",
+    "ExpiredTokenException": "credentials",
+    "UnrecognizedClientException": "credentials",
+    "AccessDeniedException": "access",
+    "ThrottlingException": "throttled",
+    "throttlingException": "throttled",
+    "ServiceQuotaExceededException": "quota",
+    **dict.fromkeys(_TRANSIENT_STREAM_ERRORS, "busy"),
+}
+_CREDENTIAL_ERRORS = (
+    NoCredentialsError,
+    PartialCredentialsError,
+    CredentialRetrievalError,
+    TokenRetrievalError,
+    SSOError,
+)
+_NETWORK_ERRORS = (BotoConnectionError, HTTPClientError)
 
 
 def region() -> str:
@@ -119,3 +189,103 @@ def embed(text: str) -> list[float]:
         accept="application/json",
     )
     return json.loads(response["body"].read())["embedding"]
+
+
+def bedrock_problem(error: BaseException, model_id: str | None = None) -> str | None:
+    """Return what to tell the participant about an Amazon Bedrock or AWS failure, or None.
+
+    The message reads "<what failed>. Fix: <what to do>." and names the Region and the model.
+    It looks through ``error`` and its causes, because Strands 1.48.0 surfaces a refused model
+    call in three ways: the botocore ``ClientError`` itself; ``ModelThrottledException``, raised
+    from the ``ClientError`` once Strands' retries run out; and either of those inside
+    ``EventLoopException`` when the refused call came after a tool call. Botocore raises a
+    ``BotoCoreError``, such as ``NoCredentialsError``, when it cannot make the call at all.
+
+    Args:
+        error: The exception the command caught.
+        model_id: The model the command called, when it is known.
+
+    Returns:
+        The message, or None when no Amazon Bedrock or AWS error is behind ``error``.
+    """
+    where = _region_or_unknown()
+    model = model_id or UNKNOWN_MODEL
+    for current in _causes(error):
+        if isinstance(current, ClientError):
+            return _refusal(current, where, model)
+        if isinstance(current, BotoCoreError):
+            return _sdk_failure(current, where)
+    return None
+
+
+@contextmanager
+def stopping_on_bedrock_failure(model_id: str, outcome: str = "") -> Iterator[None]:
+    """Turn an Amazon Bedrock or AWS failure in the block into a message and exit status 1.
+
+    The message from ``bedrock_problem`` goes to standard error, with no traceback. Any other
+    exception leaves the block unchanged.
+
+    Args:
+        model_id: The model the block calls, named in the message.
+        outcome: A sentence added to the message: what the failure left behind.
+    """
+    try:
+        yield
+    except Exception as error:
+        problem = bedrock_problem(error, model_id)
+        if problem is None:
+            raise
+        print(" ".join(filter(None, (problem, outcome))), file=sys.stderr)
+        raise SystemExit(1) from error
+
+
+def _region_or_unknown() -> str:
+    try:
+        return region()
+    except (RuntimeError, BotoCoreError):
+        return UNKNOWN_REGION
+
+
+def _causes(error: BaseException) -> Iterator[BaseException]:
+    """Yield ``error``, then each ``__cause__`` behind it, stopping at a repeat."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__
+
+
+def _refusal(error: ClientError, where: str, model: str) -> str:
+    details = error.response.get("Error", {}) if isinstance(error.response, dict) else {}
+    code = str(details.get("Code") or "no error code")
+    text = str(details.get("Message") or "").strip().rstrip(".")
+    detail = f"{code}: {text}" if text else code
+    return _message(where, model, _refusal_kind(code, text), detail)
+
+
+def _refusal_kind(code: str, text: str) -> str:
+    if code == "AccessDeniedException" and NOT_AUTHORIZED in text:
+        return "permission"
+    if code == "ValidationException" and any(part in text for part in MODEL_ACCESS_MESSAGES):
+        return "access"
+    return _REFUSAL_BY_CODE.get(code, "other")
+
+
+def _message(where: str, model: str, kind: str, detail: str) -> str:
+    reason, fix = _REFUSALS[kind]
+    because = f": {reason}" if reason else ""
+    return (
+        f"Amazon Bedrock in {where} refused the call to {model}{because} ({detail}). "
+        f"Fix: {fix.format(region=where, model=model)}"
+    )
+
+
+def _sdk_failure(error: BotoCoreError, where: str) -> str:
+    detail = f"{type(error).__name__}: {str(error).strip().rstrip('.')}"
+    if isinstance(error, _CREDENTIAL_ERRORS):
+        what = f"No usable AWS credentials were found, so Amazon Bedrock in {where} was not called"
+        return f"{what} ({detail}). Fix: {CREDENTIALS_FIX}"
+    if isinstance(error, _NETWORK_ERRORS):
+        return f"Could not reach Amazon Bedrock in {where} ({detail}). Fix: {NETWORK_FIX}"
+    return f"The AWS SDK could not call Amazon Bedrock in {where} ({detail}). Fix: {OTHER_FIX}"

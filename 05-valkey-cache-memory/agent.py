@@ -12,8 +12,9 @@ conversation stays in Valkey, so a later run with the same session ID continues 
 
 Exit codes: 0 when the agent answered; 2 when the command or its settings are wrong (argparse's
 usage error, VALKEY_HOST not set, or VALKEY_PORT not a port number); 3 when Valkey cannot be
-reached or returns an error; 4 when the saved conversation cannot be loaded; 1 for any other
-error, with Python's traceback.
+reached or returns an error; 4 when the saved conversation cannot be loaded; 1 when Amazon
+Bedrock or AWS refuses the model call, with a message that names the fix, or for any other error,
+with Python's traceback.
 """
 
 import argparse
@@ -27,7 +28,7 @@ from strands.types.exceptions import EventLoopException, SessionException
 from valkey.cluster import ValkeyCluster
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
-from workshop_common.bedrock import agent_model
+from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_HAIKU
 from workshop_common.tools.travel import search_travel_knowledge
 from workshop_common.valkey_connection import (
@@ -100,21 +101,23 @@ def main() -> None:
     """Run ``ask_once`` from the command line.
 
     An error the participant can fix ends the command with a plain message on standard error and
-    its own exit code (see the module docstring); any other error keeps its traceback.
+    its own exit code (see the module docstring). Valkey and session errors are matched first,
+    then Amazon Bedrock and AWS errors; any other error keeps its traceback.
     """
     parser = argparse.ArgumentParser(description="Ask the lab 5 travel agent one question.")
     parser.add_argument("question")
     parser.add_argument("--session", default="travel-demo", help="the conversation to continue")
     arguments = parser.parse_args()
-    try:
-        ask_once(arguments.session, arguments.question)
-    except (ValkeySettingError, SessionException, *VALKEY_ERRORS, EventLoopException) as error:
-        failure = command_line_failure(error)
-        if failure is None:
-            raise
-        message, code = failure
-        print(message, file=sys.stderr)
-        raise SystemExit(code) from error
+    with stopping_on_bedrock_failure(CLAUDE_HAIKU):
+        try:
+            ask_once(arguments.session, arguments.question)
+        except (ValkeySettingError, SessionException, *VALKEY_ERRORS, EventLoopException) as error:
+            failure = command_line_failure(error)
+            if failure is None:
+                raise
+            message, code = failure
+            print(message, file=sys.stderr)
+            raise SystemExit(code) from error
 
 
 if __name__ == "__main__":

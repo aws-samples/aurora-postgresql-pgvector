@@ -11,7 +11,8 @@ through the same functions the Lab 1 notebook calls (``workshop_common/catalog.p
 the full-text column that the ``search_products`` tool reads. Embedding the 10,002 products takes
 a few minutes. A load removes the two HNSW indexes that Lab 1, tasks 2 and 3 build, and says so.
 A ``products`` table with no ``embedding`` column is not Lab 1's, so the script stops before
-it embeds anything and changes nothing.
+it embeds anything and changes nothing. When Amazon Bedrock refuses an embedding call, the
+script stops with the fix before it changes ``products``.
 """
 
 import sys
@@ -19,7 +20,7 @@ import time
 
 import psycopg
 
-from workshop_common.bedrock import region
+from workshop_common.bedrock import region, stopping_on_bedrock_failure
 from workshop_common.catalog import (
     NotLab1TableError,
     add_search_column,
@@ -29,6 +30,7 @@ from workshop_common.catalog import (
     require_lab_1_table,
 )
 from workshop_common.db import checked_connect, in_this_terminal
+from workshop_common.pins import EMBEDDING_MODEL
 from workshop_common.tools.products import ProductsState, embedding_problem, products_state
 
 ALREADY_LOADED = (
@@ -41,6 +43,7 @@ INDEXES_NOT_BUILT = (
     "(notebook section 3), and Lab 1, task 3 builds products_embedding_halfvec (notebook section "
     "5). Until then, a vector search reads every row."
 )
+PRODUCTS_UNCHANGED = "The products table was not changed."
 
 
 def keep_loaded(conn: psycopg.Connection, state: ProductsState) -> str:
@@ -75,7 +78,8 @@ def main() -> None:
         if embedding_problem(state) is None and state.rows == len(catalog):
             print(keep_loaded(conn, state))
             return
-        embeddings = embed_all(catalog["text"].tolist())
+        with stopping_on_bedrock_failure(EMBEDDING_MODEL, PRODUCTS_UNCHANGED):
+            embeddings = embed_all(catalog["text"].tolist())
         loaded = load_products(conn, catalog, embeddings)
         add_search_column(conn)
     seconds = time.perf_counter() - started

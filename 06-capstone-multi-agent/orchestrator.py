@@ -12,7 +12,9 @@ conversation stays in this process and the output says so.
 
 Exit codes: 0 when the agent answered; 2 when the command is wrong (argparse's usage error);
 3 when Valkey fails during the question; 4 when the saved conversation cannot be loaded; 130 for
-Ctrl-C; 1 for any other error, with Python's traceback.
+Ctrl-C; 1 when Amazon Bedrock or AWS refuses the orchestrator's model call, with a message that
+names the fix, or for any other error, with Python's traceback. A specialist's refused call
+reaches the orchestrator as that tool's error result instead.
 """
 
 import argparse
@@ -34,7 +36,8 @@ from strands.session import RepositorySessionManager
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.types.exceptions import EventLoopException, SessionException
 
-from workshop_common.bedrock import agent_model
+from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.analytics import stopping_on_ctrl_c
 from workshop_common.valkey_connection import (
     VALKEY_ERRORS,
@@ -254,24 +257,26 @@ def main() -> None:
 
     Ctrl-C stops the MCP server and exits with status 130. An error the participant can fix
     ends the command with a plain message on standard error and its own exit code (see the
-    module docstring); any other error keeps its traceback.
+    module docstring). Valkey and session errors are matched first, then Amazon Bedrock and AWS
+    errors; any other error keeps its traceback.
     """
     parser = argparse.ArgumentParser(description="Ask the lab 6 orchestrator one question.")
     parser.add_argument("question")
     parser.add_argument("--session", default="capstone-demo", help="the conversation to continue")
     arguments = parser.parse_args()
-    try:
-        with stopping_on_ctrl_c():
-            ask_once(arguments.session, arguments.question)
-    except (SessionException, *VALKEY_ERRORS, EventLoopException) as error:
-        failure = command_line_failure(error)
-        if failure is None:
-            raise
-        message, code = failure
-        print(message, file=sys.stderr)
-        raise SystemExit(code) from error
-    finally:
-        stop_analytics()
+    with stopping_on_bedrock_failure(CLAUDE_SONNET):
+        try:
+            with stopping_on_ctrl_c():
+                ask_once(arguments.session, arguments.question)
+        except (SessionException, *VALKEY_ERRORS, EventLoopException) as error:
+            failure = command_line_failure(error)
+            if failure is None:
+                raise
+            message, code = failure
+            print(message, file=sys.stderr)
+            raise SystemExit(code) from error
+        finally:
+            stop_analytics()
 
 
 if __name__ == "__main__":

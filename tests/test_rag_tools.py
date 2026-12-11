@@ -7,9 +7,11 @@ from pathlib import Path
 import numpy as np
 import psycopg
 import pytest
+from botocore.exceptions import ClientError
 from pypdf import PdfReader, PdfWriter
 
 from workshop_common.db import connect
+from workshop_common.pins import EMBEDDING_MODEL
 from workshop_common.tools import rag
 from workshop_common.tools.rag import search_documents
 
@@ -265,6 +267,36 @@ def test_main_exits_zero_when_every_file_is_ingested(rag_db, ingest, monkeypatch
     monkeypatch.setattr(ingest, "embed", _hashed_embedding)
 
     assert ingest.main([str(mixed_files["good"])]) == 0
+
+
+def test_main_stops_with_the_bedrock_fix_keeps_the_stored_files_and_exits_1(
+    rag_db, ingest, monkeypatch, tmp_path, capsys
+):
+    first, second = _write_pdf(tmp_path / "first.pdf"), _write_pdf(tmp_path / "second.pdf")
+
+    def refuse_once_a_file_is_stored(text):
+        if _count():
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "No access to the model."}},
+                "InvokeModel",
+            )
+        return _hashed_embedding(text)
+
+    monkeypatch.setattr(ingest, "embed", refuse_once_a_file_is_stored)
+
+    status = ingest.main([str(first), str(second)])
+
+    captured = capsys.readouterr()
+    assert status == 1
+    assert captured.out.startswith("first.pdf: ") and "second.pdf" not in captured.out
+    assert captured.err == (
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the account has no "
+        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
+        f"Bedrock console for us-west-2, enable access to {EMBEDDING_MODEL}. Then run this again. "
+        "Files reported as stored are kept. A rerun ingests every file again and replaces its "
+        "chunks, so none are stored twice.\n"
+    )
+    assert _count("SELECT count(DISTINCT source) FROM rag.documents") == 1
 
 
 @pytest.mark.parametrize(

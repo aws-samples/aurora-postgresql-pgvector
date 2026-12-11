@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 from strands import tool
 from strands.models import Model
 from strands.tools.tool_provider import ToolProvider
@@ -708,3 +709,27 @@ def test_each_prerequisite_note_names_its_lab_as_the_cover_does(lab):
     assert "Lab 2, task 1" in notes.KNOWLEDGE_PREREQUISITE
     assert "Lab 2, task 3" in notes.KNOWLEDGE_PREREQUISITE
     assert "Lab 4 (Query Your Data with MCP)" in notes.ANALYTICS_PREREQUISITE
+
+
+def model_access_refused():
+    return ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "No access to the model."}},
+        "ConverseStream",
+    )
+
+
+def test_a_refused_model_stops_the_command_line_with_the_bedrock_fix_and_code_1(
+    lab, monkeypatch, bedrock_playing, capsys
+):
+    use_models(lab, monkeypatch, orchestrator=bedrock_playing(model_access_refused()))
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "a question"])
+
+    with pytest.raises(SystemExit) as stopped:
+        lab.orchestrator.main()
+
+    assert stopped.value.code == 1
+    assert capsys.readouterr().err == (
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has no "
+        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
+        f"Bedrock console for us-west-2, enable access to {CLAUDE_SONNET}. Then run this again.\n"
+    )

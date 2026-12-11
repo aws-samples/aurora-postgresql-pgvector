@@ -8,7 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from strands import tool
+from botocore.exceptions import ClientError
+from strands import Agent, tool
+
+from workshop_common.pins import CLAUDE_SONNET
 
 LAB = "04-mcp-data-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -283,3 +286,28 @@ def test_the_cli_prints_no_result_for_a_tool_use_without_a_result(lab, monkeypat
     assert lines[0] == 'tool: run_query("SELECT 1") -> 1 row'
     assert lines[1] == 'tool: get_table_schema("") -> no result'
     assert lines[-1] == "done"
+
+
+def model_access_refused():
+    return ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "No access to the model."}},
+        "ConverseStream",
+    )
+
+
+def test_the_cli_stops_with_the_bedrock_fix_when_the_model_is_refused(
+    lab, monkeypatch, bedrock_playing, capsys
+):
+    agent = Agent(model=bedrock_playing(model_access_refused()), callback_handler=None)
+    monkeypatch.setattr(lab.agent, "start_agent", lambda: agent)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "a question"])
+
+    with pytest.raises(SystemExit) as stopped:
+        lab.agent.main()
+
+    assert stopped.value.code == 1
+    assert capsys.readouterr().err == (
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has no "
+        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
+        f"Bedrock console for us-west-2, enable access to {CLAUDE_SONNET}. Then run this again.\n"
+    )
