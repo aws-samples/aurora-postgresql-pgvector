@@ -117,8 +117,9 @@ def open_memory(session_id: str, *, client: Any = None) -> Memory:
     else:
         return Memory(
             VALKEY_MEMORY,
-            f"Memory: Valkey at {endpoint()}. The conversation survives a restart and "
-            "is kept for 24 hours.",
+            f"Memory: Valkey at {endpoint()}, kept for 24 hours after the last message. "
+            "Running orchestrator.py with this session's ID as --session continues the "
+            "conversation.",
             manager,
         )
     return Memory(

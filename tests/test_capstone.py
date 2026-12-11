@@ -441,6 +441,20 @@ def test_a_reachable_valkey_keeps_the_conversation_for_the_next_agent(
     assert [m["content"][0]["text"] for m in restored.messages] == ["first", "one"]
 
 
+def test_the_valkey_memory_line_says_how_to_continue_the_conversation(
+    lab, monkeypatch, cluster_like_client
+):
+    """The app makes a new session ID on each page load, so only the command line continues one."""
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+
+    memory = lab.orchestrator.open_memory("s1", client=cluster_like_client)
+
+    assert memory.description == (
+        "Memory: Valkey at cache.example:6379, kept for 24 hours after the last message. "
+        "Running orchestrator.py with this session's ID as --session continues the conversation."
+    )
+
+
 def test_a_saved_conversation_that_cannot_load_is_an_error_not_a_fallback(
     lab, monkeypatch, cluster_like_client
 ):
