@@ -105,6 +105,20 @@ def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes(
     )
 
 
+def test_a_403_coded_for_the_marketplace_agreement_gets_the_subscription_fix():
+    """AWS's troubleshooting page lists MPAgreementBeingCreated as its own 403 code."""
+    message = (
+        "Your account is not authorized to access this model. Your AWS Marketplace subscription "
+        "for this model is still being processed."
+    )
+    error = refused("MPAgreementBeingCreated", message, status=403)
+
+    assert bedrock.bedrock_problem(error, CLAUDE_SONNET).startswith(
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account's AWS "
+        "Marketplace subscription to the model is not complete (MPAgreementBeingCreated: "
+    )
+
+
 @pytest.mark.parametrize("model", [CLAUDE_SONNET, EMBEDDING_MODEL])
 @pytest.mark.parametrize("message", [
     "User: arn:aws:sts::123456789012:assumed-role/WSParticipantRole/i-0abc is not authorized to "
@@ -187,7 +201,8 @@ def test_throttling_and_quota_say_wait_then_ask_for_quota(code, retries, reason)
     "code", ["ExpiredToken", "ExpiredTokenException", "UnrecognizedClientException"]
 )
 def test_expired_or_unknown_credentials_say_how_to_refresh_them(code):
-    error = refused(code, "The security token included in the request is expired")
+    """AWS's Common Errors give ExpiredTokenException and UnrecognizedClientException HTTP 403."""
+    error = refused(code, "The security token included in the request is expired", status=403)
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS credentials in "

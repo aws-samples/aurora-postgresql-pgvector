@@ -345,18 +345,20 @@ def _refusal(error: ClientError, where: str, model: str, retried: bool) -> str:
     code = str(details.get("Code") or "no error code")
     text = str(details.get("Message") or "").strip().rstrip(".")
     detail = f"{code}: {text}" if text else code
-    status = _metadata(error).get("HTTPStatusCode")
-    kind = _refusal_kind(code, text, denied=code == "AccessDeniedException" or status == 403)
+    kind = _refusal_kind(code, text, _metadata(error).get("HTTPStatusCode"))
     reason = _AFTER_RETRIES.get(kind) if retried else None
     return _message(where, model, kind, detail, reason)
 
 
-def _refusal_kind(code: str, text: str, *, denied: bool) -> str:
+def _refusal_kind(code: str, text: str, status: object) -> str:
     lowered = text.lower()
     if USE_CASE_DETAILS in lowered:
         return "form"
+    denied = code == "AccessDeniedException"
+    if MARKETPLACE in lowered and (denied or status == 403):
+        return "subscription"
     if denied:
-        return "subscription" if MARKETPLACE in lowered else "permission"
+        return "permission"
     if code == "ValidationException":
         return _validation_kind(text)
     return _REFUSAL_BY_CODE.get(code, "other")
