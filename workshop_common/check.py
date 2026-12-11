@@ -3,8 +3,9 @@
 Each prerequisite gets one line. A check mark means it is ready. A cross (required) or a warning
 sign (optional) comes with what is missing and the fix, which names a lab task or a command. An
 hourglass marks what one of the lab's own tasks creates while it does not exist yet, and names
-that task. Anything else wrong with such an item is a cross. The prerequisites are what earlier
-labs and their console steps create, plus the lab's own environment values.
+that task. Anything else wrong with such an item is a cross, except a Knowledge Base that exists
+while this terminal has no ``KB_ID``: that line is the warning Lab 6 shows. The prerequisites are
+what earlier labs and their console steps create, plus the lab's own environment values.
 The lines come from the same ``{"error", "fix"}`` checks the agents' tools run, so the check and
 the tools say the same thing.
 
@@ -12,7 +13,8 @@ The command exits 0 when every required prerequisite is ready and 1 otherwise: a
 an hourglass does not fail it. It reads the environment and opens one database connection, and
 for Labs 5 and 6 it sends the Valkey cache one PING. For Lab 2 with ``KB_ID`` not set, it lists
 the Region's Knowledge Bases, because ``KB_ID`` lives only in the terminal that set it: a
-Knowledge Base that exists is not waiting to be created. It calls no other AWS service and starts
+Knowledge Base that exists is not waiting to be created, and only this terminal's setting is
+missing. It calls no other AWS service and starts
 no MCP server.
 """
 
@@ -67,14 +69,15 @@ class Prerequisite:
 
     ``absent_error`` is the error the check returns when the item does not exist yet. For an
     item the lab's own task creates, only that error waits; any other problem is a real error.
-    ``confirms_absent`` says whether that error means the item does not exist, for an item whose
-    error can also come from a setting this terminal lacks.
+    ``absent_role`` returns the role that error shows, given the waiting role: by default it
+    waits. An item whose error can also come from a setting this terminal lacks first finds out
+    whether the item exists.
     """
 
     label: str
     check: Callable[[Connection], Outcome]
     absent_error: str = ""
-    confirms_absent: Callable[[], bool] = lambda: True
+    absent_role: Callable[["Role"], "Role"] = lambda waiting: waiting
 
 
 @dataclass(frozen=True)
@@ -145,24 +148,30 @@ DOCUMENTS = Prerequisite(
     in_database(documents_problem, "loaded"),
     absent_error=NO_DOCUMENTS_TABLE,
 )
-def no_knowledge_base() -> bool:
-    """Return True only when the Region's Knowledge Bases were listed and none is the lab's.
+def knowledge_base_role(waiting: Role) -> Role:
+    """Return the role of the Lab 2 Knowledge Base line while ``KB_ID`` is not set.
 
     An unset ``KB_ID`` does not show that the Knowledge Base is missing, because the variable
-    lives only in the terminal that set it. A list call that fails shows nothing either, so it
-    returns False, and the line gives the ``KB_ID`` problem, whose fix runs the same lookup.
+    lives only in the terminal that set it, so this lists the Region's Knowledge Bases.
+
+    Returns:
+        ``waiting`` when none is named ``KB_NAME``. ``OPTIONAL`` when one is, as Lab 6 shows
+        the line: the Knowledge Base exists and only this terminal lacks ``KB_ID``. ``REQUIRED``
+        when the list call fails, which shows nothing about the Knowledge Base; the line's fix
+        runs the same lookup.
     """
     try:
-        return not knowledge_base_exists()
+        exists = knowledge_base_exists()
     except (RuntimeError, BotoCoreError, ClientError):
-        return False
+        return REQUIRED
+    return OPTIONAL if exists else waiting
 
 
 KNOWLEDGE_BASE = Prerequisite(
     "Lab 2 Knowledge Base",
     in_environment(kb_problem, "KB_ID is set"),
     absent_error=NO_KB_ID,
-    confirms_absent=no_knowledge_base,
+    absent_role=knowledge_base_role,
 )
 MCP_SETTINGS = Prerequisite(
     "Lab 4 MCP server settings",
@@ -223,13 +232,13 @@ def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role
     """Return the role the line shows: its own, or required for a real error on a lab's item.
 
     What the lab's own task creates waits only while it is absent, or while the database line
-    keeps it from being checked. Any other problem with it is a real error, so it blocks: a
-    Knowledge Base that exists while this terminal has no ``KB_ID`` is one.
+    keeps it from being checked. Any other problem with it is a real error, so it blocks. For
+    the absent error, ``Prerequisite.absent_role`` decides.
     """
     if not role.task or isinstance(outcome, (str, Unchecked)):
         return role
     absent = sentence(outcome["error"]) == sentence(prerequisite.absent_error)
-    return role if absent and prerequisite.confirms_absent() else REQUIRED
+    return prerequisite.absent_role(role) if absent else REQUIRED
 
 
 def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:

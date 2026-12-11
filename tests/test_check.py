@@ -261,6 +261,9 @@ KB_CROSS = KB_WARNING.replace(
     f"{WARN} Lab 2 Knowledge Base (optional):", f"{FAIL} Lab 2 Knowledge Base:"
 )
 NOT_READY_FOR_LAB_2 = f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
+READY_WITH_A_WARNING_FOR_LAB_2 = (
+    f"Ready for Lab 2. What a {WARN} line names is optional: Lab 2 runs without it."
+)
 
 
 @pytest.mark.parametrize("pages", [
@@ -271,16 +274,19 @@ NOT_READY_FOR_LAB_2 = f"Not ready for Lab 2. Fix each {FAIL} line, then run this
 def test_a_knowledge_base_without_kb_id_in_this_terminal_says_what_lab_6_says(
     monkeypatch, capsys, knowledge_bases, pages
 ):
-    """KB_ID lives in one terminal; the Knowledge Base is still there in a new one."""
+    """KB_ID lives in one terminal; the Knowledge Base is still there in a new one.
+
+    The lab is not broken, so the line is Lab 6's warning and the check passes.
+    """
     monkeypatch.delenv("KB_ID")
     stubber = knowledge_bases(*pages)
 
     code, lines = run("2", capsys)
 
     stubber.assert_no_pending_responses()
-    assert code == 1
-    assert lines[3] == KB_CROSS
-    assert lines[-1] == NOT_READY_FOR_LAB_2
+    assert code == 0
+    assert lines[3] == KB_WARNING
+    assert lines[-1] == READY_WITH_A_WARNING_FOR_LAB_2
     assert run("6", capsys)[1][4] == KB_WARNING
 
 

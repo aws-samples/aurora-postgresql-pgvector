@@ -67,8 +67,10 @@ Ready for Lab 2.
 
 `KB_ID` lives only in the terminal where you set it. When it is not set, the check lists the
 Knowledge Bases in your Region. The Knowledge Base line waits with ⏳ only when none is named
-`aurora-pg-demo-kb`. When one is, or when the list call fails, the line is ❌:
-`KB_ID is not set, so no Knowledge Base is selected`, with the fix that sets it in this terminal.
+`aurora-pg-demo-kb`. When one is, the line is the ⚠️ line that Lab 6's check prints,
+`KB_ID is not set, so no Knowledge Base is selected`, with the fix that sets it in this terminal,
+and the check still exits with 0. When the list call fails, the same line is ❌ and the check
+exits with 1.
 
 ## Run it
 
