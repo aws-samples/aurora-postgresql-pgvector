@@ -66,6 +66,30 @@ def agent_runtime_client():
     return boto3.client("bedrock-agent-runtime", region_name=region(), config=client_config())
 
 
+@functools.cache
+def agent_client():
+    """Return the shared bedrock-agent client in the model's Region."""
+    return boto3.client("bedrock-agent", region_name=region(), config=client_config())
+
+
+def knowledge_base_exists() -> bool:
+    """Return True when the Region has a Knowledge Base named ``KB_NAME``.
+
+    It lists every page of the Region's Knowledge Bases, as the lookup in ``EXPORT_KB_ID`` does.
+
+    Raises:
+        RuntimeError: If no AWS Region is set.
+        botocore.exceptions.BotoCoreError: If the call cannot be made, such as without
+            credentials.
+        botocore.exceptions.ClientError: If AWS refuses the call, such as without
+            ``bedrock:ListKnowledgeBases``.
+    """
+    pages = agent_client().get_paginator("list_knowledge_bases").paginate()
+    return any(
+        summary["name"] == KB_NAME for page in pages for summary in page["knowledgeBaseSummaries"]
+    )
+
+
 def _source_uri(location: dict[str, Any]) -> str | None:
     """Return the document URI or URL from a retrieval ``location``, or None if it has none."""
     for key in ("s3Location", "webLocation"):

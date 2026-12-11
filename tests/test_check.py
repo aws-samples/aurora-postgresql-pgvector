@@ -11,11 +11,16 @@ import sys
 import time
 from pathlib import Path
 
+from datetime import UTC, datetime
+
+import boto3
 import psycopg
 import pytest
+from botocore.stub import Stubber
 
 from workshop_common import check, valkey_connection
 from workshop_common.db import connect
+from workshop_common.tools import kb
 
 PASS, FAIL, WARN, WAIT = "\u2705", "\u274c", "\u26a0\ufe0f", "\u23f3"
 DATABASE = f"{PASS} Database: the settings are loaded and the database answers."
@@ -95,6 +100,7 @@ WORKSHOP_ENV = {
 
 
 REAL_VALKEY_CLIENT = valkey_connection.valkey_client
+REAL_AGENT_CLIENT = kb.agent_client
 # The Valkey the tests run against (CI's container), plain text, before a test changes the setting.
 LOCAL_VALKEY = (os.environ.get("VALKEY_HOST"), os.environ.get("VALKEY_PORT", "6379"))
 
@@ -131,6 +137,52 @@ def no_outside_calls(monkeypatch):
 
     monkeypatch.setattr(bedrock, "embed", lambda *_: pytest.fail("called Bedrock"))
     monkeypatch.setattr(analytics, "launch_client", lambda *_: pytest.fail("started MCP"))
+
+
+@pytest.fixture(autouse=True)
+def no_knowledge_base_lookup(monkeypatch):
+    """Fail a test whose check lists the Knowledge Bases, unless it set up ``knowledge_bases``."""
+    monkeypatch.setattr(kb, "agent_client", lambda: pytest.fail("listed the Knowledge Bases"))
+
+
+def knowledge_base_summary(name: str) -> dict:
+    return {
+        "knowledgeBaseId": "KB00000001",
+        "name": name,
+        "status": "ACTIVE",
+        "updatedAt": datetime(2026, 12, 11, tzinfo=UTC),
+    }
+
+
+@pytest.fixture
+def knowledge_bases(monkeypatch):
+    """Return a function that answers the check's ListKnowledgeBases call without AWS.
+
+    Each argument is one page of Knowledge Base names, and no argument is one empty page. With
+    ``refused``, AWS refuses the call with that error code instead. The client is a real
+    bedrock-agent client whose Stubber checks each request and response.
+    """
+    client = boto3.client("bedrock-agent", region_name="us-west-2")
+    stubber = Stubber(client)
+    monkeypatch.setattr(kb, "agent_client", lambda: client)
+
+    def listed(*pages: list[str], refused: str = "") -> Stubber:
+        if refused:
+            stubber.add_client_error("list_knowledge_bases", refused, http_status_code=403)
+            pages = ()
+        elif not pages:
+            pages = ([],)
+        for number, names in enumerate(pages):
+            response = {"knowledgeBaseSummaries": [knowledge_base_summary(n) for n in names]}
+            if number + 1 < len(pages):
+                response["nextToken"] = f"page-{number + 1}"
+            expected = {"nextToken": f"page-{number}"} if number else {}
+            stubber.add_response("list_knowledge_bases", response, expected)
+        stubber.activate()
+        return stubber
+
+    yield listed
+    stubber.deactivate()
 
 
 @pytest.fixture
@@ -195,12 +247,90 @@ KB_WARNING = (
     ("6", KB_WARNING),
 ])
 @pytest.mark.usefixtures("every_lab_done")
-def test_a_kb_id_of_none_from_the_lookup_counts_as_not_set(monkeypatch, capsys, lab, shown):
+def test_a_kb_id_of_none_from_the_lookup_counts_as_not_set(
+    monkeypatch, capsys, knowledge_bases, lab, shown
+):
     monkeypatch.setenv("KB_ID", "None")
+    knowledge_bases()
 
     _, lines = run(lab, capsys)
 
     assert shown in lines
+
+
+KB_CROSS = KB_WARNING.replace(
+    f"{WARN} Lab 2 Knowledge Base (optional):", f"{FAIL} Lab 2 Knowledge Base:"
+)
+NOT_READY_FOR_LAB_2 = f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
+
+
+@pytest.mark.parametrize("pages", [
+    [["aurora-pg-demo-kb"]],
+    [["another-kb"], ["aurora-pg-demo-kb"]],
+], ids=["first page", "second page"])
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_knowledge_base_without_kb_id_in_this_terminal_says_what_lab_6_says(
+    monkeypatch, capsys, knowledge_bases, pages
+):
+    """KB_ID lives in one terminal; the Knowledge Base is still there in a new one."""
+    monkeypatch.delenv("KB_ID")
+    stubber = knowledge_bases(*pages)
+
+    code, lines = run("2", capsys)
+
+    stubber.assert_no_pending_responses()
+    assert code == 1
+    assert lines[3] == KB_CROSS
+    assert lines[-1] == NOT_READY_FOR_LAB_2
+    assert run("6", capsys)[1][4] == KB_WARNING
+
+
+@pytest.mark.usefixtures("every_lab_done")
+def test_no_knowledge_base_of_that_name_is_still_waiting_for_task_3(
+    monkeypatch, capsys, knowledge_bases
+):
+    monkeypatch.delenv("KB_ID")
+    stubber = knowledge_bases(["another-kb"], [])
+
+    code, lines = run("2", capsys)
+
+    stubber.assert_no_pending_responses()
+    assert code == 0
+    assert lines[3] == waiting(2, "Lab 2 Knowledge Base", 3)
+    assert lines[-1] == ready_waiting(2)
+
+
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_refused_lookup_does_not_claim_the_knowledge_base_is_missing(
+    monkeypatch, capsys, knowledge_bases
+):
+    monkeypatch.delenv("KB_ID")
+    stubber = knowledge_bases(refused="AccessDeniedException")
+
+    code, lines = run("2", capsys)
+
+    stubber.assert_no_pending_responses()
+    assert (code, lines[3], lines[-1]) == (1, KB_CROSS, NOT_READY_FOR_LAB_2)
+
+
+@pytest.mark.usefixtures("every_lab_done")
+def test_without_a_region_the_lookup_cannot_run_and_the_line_gives_the_kb_id_fix(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.delenv("KB_ID")
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
+    monkeypatch.setattr(kb, "agent_client", REAL_AGENT_CLIENT)
+    REAL_AGENT_CLIENT.cache_clear()
+
+    code, lines = run("2", capsys)
+
+    assert code == 1
+    assert lines[1].startswith(f"{FAIL} AWS Region: No AWS Region is set")
+    assert lines[3].startswith(
+        f"{FAIL} Lab 2 Knowledge Base: KB_ID is not set, so no Knowledge Base is selected. Fix: "
+    )
 
 
 def test_lab_6_runs_without_its_optional_parts_and_says_so(
@@ -323,18 +453,20 @@ def test_lab_4_without_its_lake_bucket_names_the_command(
 
 @pytest.mark.parametrize("lab", sorted(AT_START))
 def test_each_lab_at_its_start_waits_for_what_its_own_tasks_create(
-    labs_done_before, capsys, lab
+    labs_done_before, knowledge_bases, capsys, lab
 ):
     labs_done_before(lab)
+    knowledge_bases(["another-kb"])
 
     assert run(str(lab), capsys) == (0, AT_START[lab])
 
 
 def test_a_waiting_line_without_the_database_says_it_was_not_checked(
-    workshop_env, no_outside_calls, monkeypatch, capsys
+    workshop_env, no_outside_calls, knowledge_bases, monkeypatch, capsys
 ):
     monkeypatch.delenv("PGHOST", raising=False)
     monkeypatch.delenv("KB_ID")
+    knowledge_bases()
 
     code, lines = run("2", capsys)
 
@@ -347,8 +479,11 @@ def test_a_waiting_line_without_the_database_says_it_was_not_checked(
 
 
 @pytest.mark.usefixtures("catalog_db", "workshop_env", "no_outside_calls")
-def test_each_item_a_lab_creates_returns_exactly_its_absent_error_while_it_is_absent(monkeypatch):
+def test_each_item_a_lab_creates_returns_exactly_its_absent_error_while_it_is_absent(
+    monkeypatch, knowledge_bases
+):
     monkeypatch.delenv("KB_ID")
+    knowledge_bases()
     monkeypatch.delenv("VALKEY_HOST")
     waiting = {(item, role) for needs in check.NEEDS.values() for item, role in needs if role.task}
 

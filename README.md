@@ -208,8 +208,10 @@ The check prints one line for each thing the lab needs, and the Region line show
   works when its own lab is done.
 
 The check exits with 0 when no line is ❌, and with 1 otherwise. It reads your environment and
-opens one database connection. It changes nothing and calls no AWS service. Each lab's README
-shows what its check prints.
+opens one database connection, and for Labs 5 and 6 it sends the Valkey cache one PING. When
+`KB_ID` is not set, the Lab 2 check also lists the Knowledge Bases in your Region, because
+`KB_ID` lives only in the terminal that set it. It changes nothing and calls no other AWS
+service. Each lab's README shows what its check prints.
 
 ## Versions
 

@@ -10,8 +10,10 @@ the tools say the same thing.
 
 The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
 an hourglass does not fail it. It reads the environment and opens one database connection, and
-for Labs 5 and 6 it sends the Valkey cache one PING. It calls no AWS service and starts no MCP
-server.
+for Labs 5 and 6 it sends the Valkey cache one PING. For Lab 2 with ``KB_ID`` not set, it lists
+the Region's Knowledge Bases, because ``KB_ID`` lives only in the terminal that set it: a
+Knowledge Base that exists is not waiting to be created. It calls no other AWS service and starts
+no MCP server.
 """
 
 import argparse
@@ -20,12 +22,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import psycopg
+from botocore.exceptions import BotoCoreError, ClientError
 
 from workshop_common import lake
 from workshop_common.bedrock import NO_REGION_ERROR, NO_REGION_FIX, region
 from workshop_common.db import checked_connect
 from workshop_common.tools import analytics
-from workshop_common.tools.kb import NO_KB_ID, kb_problem
+from workshop_common.tools.kb import NO_KB_ID, kb_problem, knowledge_base_exists
 from workshop_common.tools.products import products_problem
 from workshop_common.tools.rag import NO_DOCUMENTS_TABLE, documents_problem
 from workshop_common.valkey_connection import NO_HOST as NO_VALKEY_HOST
@@ -64,11 +67,14 @@ class Prerequisite:
 
     ``absent_error`` is the error the check returns when the item does not exist yet. For an
     item the lab's own task creates, only that error waits; any other problem is a real error.
+    ``confirms_absent`` says whether that error means the item does not exist, for an item whose
+    error can also come from a setting this terminal lacks.
     """
 
     label: str
     check: Callable[[Connection], Outcome]
     absent_error: str = ""
+    confirms_absent: Callable[[], bool] = lambda: True
 
 
 @dataclass(frozen=True)
@@ -139,8 +145,24 @@ DOCUMENTS = Prerequisite(
     in_database(documents_problem, "loaded"),
     absent_error=NO_DOCUMENTS_TABLE,
 )
+def no_knowledge_base() -> bool:
+    """Return True only when the Region's Knowledge Bases were listed and none is the lab's.
+
+    An unset ``KB_ID`` does not show that the Knowledge Base is missing, because the variable
+    lives only in the terminal that set it. A list call that fails shows nothing either, so it
+    returns False, and the line gives the ``KB_ID`` problem, whose fix runs the same lookup.
+    """
+    try:
+        return not knowledge_base_exists()
+    except (RuntimeError, BotoCoreError, ClientError):
+        return False
+
+
 KNOWLEDGE_BASE = Prerequisite(
-    "Lab 2 Knowledge Base", in_environment(kb_problem, "KB_ID is set"), absent_error=NO_KB_ID
+    "Lab 2 Knowledge Base",
+    in_environment(kb_problem, "KB_ID is set"),
+    absent_error=NO_KB_ID,
+    confirms_absent=no_knowledge_base,
 )
 MCP_SETTINGS = Prerequisite(
     "Lab 4 MCP server settings",
@@ -201,12 +223,13 @@ def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role
     """Return the role the line shows: its own, or required for a real error on a lab's item.
 
     What the lab's own task creates waits only while it is absent, or while the database line
-    keeps it from being checked. Any other problem with it is a real error, so it blocks.
+    keeps it from being checked. Any other problem with it is a real error, so it blocks: a
+    Knowledge Base that exists while this terminal has no ``KB_ID`` is one.
     """
     if not role.task or isinstance(outcome, (str, Unchecked)):
         return role
     absent = sentence(outcome["error"]) == sentence(prerequisite.absent_error)
-    return role if absent else REQUIRED
+    return role if absent and prerequisite.confirms_absent() else REQUIRED
 
 
 def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
