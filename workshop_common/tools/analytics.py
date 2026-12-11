@@ -35,6 +35,8 @@ from mcp.types import JSONRPCError, JSONRPCResponse
 from strands.tools.mcp import MCPClient
 from strands.types.exceptions import MCPClientInitializationError, ToolProviderException
 
+from workshop_common.restart import restart_with
+
 SERVER_DIR = Path(__file__).resolve().parents[2] / "04-mcp-data-agent" / "mcp-server"
 SERVER_LAUNCHER = SERVER_DIR / "start_server.py"
 ALLOWED_TOOLS = ("run_query", "get_table_schema")
@@ -57,9 +59,8 @@ CLUSTER_ARN = re.compile(
 )
 SETUP_FIX = (
     "The workshop stack creates the cluster and the read-only reader secret, and "
-    "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. Run "
-    "`workshop-refresh-env`, then run `source ~/.workshop/pg-env.sh` in the terminal that "
-    "starts this agent."
+    "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. "
+    + restart_with("`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`")
 )
 
 READER_ROLE = "mcp_reader"

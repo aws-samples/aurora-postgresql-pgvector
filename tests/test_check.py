@@ -601,9 +601,9 @@ def test_every_lab_says_to_restart_from_the_terminal_that_started_it(monkeypatch
 
 SETTINGS_FIX = (
     "Fix: The workshop stack creates the cluster and the read-only reader secret, and "
-    "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. Run "
-    "`workshop-refresh-env`, then run `source ~/.workshop/pg-env.sh` in the terminal that "
-    "starts this agent."
+    "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. In the terminal that "
+    "started this command or app, stop it, run `workshop-refresh-env` and "
+    "`source ~/.workshop/pg-env.sh`, then start it again."
 )
 
 
