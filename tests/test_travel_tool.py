@@ -67,7 +67,7 @@ MAIN_AIRPORTS = {
 }
 # The central stations and districts where a city's airport rows end.
 CENTRAL_STOPS = {
-    "Sydney": ("Central Station",), "Tokyo": ("Tokyo Station",), "London": ("Paddington",),
+    "Sydney": ("Central Station",), "London": ("Paddington",),
     "Paris": ("Gare du Nord", "Châtelet-Les Halles"), "New York": ("Manhattan",),
     "Hong Kong": ("Hong Kong Station",), "Amsterdam": ("Amsterdam Centraal",),
     "Rome": ("Termini",), "Munich": ("Hauptbahnhof",), "Zurich": ("Hauptbahnhof",),
