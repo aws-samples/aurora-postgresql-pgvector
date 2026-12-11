@@ -295,11 +295,21 @@ def test_a_waiting_line_without_the_database_says_it_was_not_checked(
     assert lines[-1] == f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
 
 
-def test_every_item_a_lab_creates_names_the_error_that_means_it_is_absent():
-    waiting = [item for needs in check.NEEDS.values() for item, role in needs if role.task]
+@pytest.mark.usefixtures("catalog_db", "workshop_env", "no_outside_calls")
+def test_each_item_a_lab_creates_returns_exactly_its_absent_error_while_it_is_absent(monkeypatch):
+    monkeypatch.delenv("KB_ID")
+    monkeypatch.delenv("VALKEY_HOST")
+    waiting = {(item, role) for needs in check.NEEDS.values() for item, role in needs if role.task}
+
+    with connect() as conn:
+        found = {item: item.check(check.Connection(conn, None)) for item, _ in waiting}
 
     assert waiting
-    assert all(item.absent_error for item in waiting)
+    assert all(item.absent_error for item, _ in waiting)
+    assert {item.label: check.sentence(found[item]["error"]) for item, _ in waiting} == {
+        item.label: check.sentence(item.absent_error) for item, _ in waiting
+    }
+    assert all(check.shown_role(item, role, found[item]) is role for item, role in waiting)
 
 
 @pytest.mark.parametrize("port", ["abc", "6379o", "70000"])
