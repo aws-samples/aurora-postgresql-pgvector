@@ -12,8 +12,9 @@ conversation stays in this process and the output says so.
 
 Exit codes: 0 when the agent answered; 2 when the command is wrong (argparse's usage error);
 3 when Valkey fails during the question; 4 when the saved conversation cannot be loaded; 130 for
-Ctrl-C; 1 when Amazon Bedrock or AWS refuses the orchestrator's model call, with a message that
-names the fix, or for any other error, with Python's traceback. A specialist's refused call
+Ctrl-C; 1 when no AWS Region is set, with the one-line Region fix; 1 when Amazon Bedrock or AWS
+refuses the orchestrator's model call, with a message that names the fix, or for any other
+error, with Python's traceback. A specialist's refused call
 reaches the orchestrator as that tool's error result instead.
 """
 
@@ -36,7 +37,7 @@ from strands.session import RepositorySessionManager
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.types.exceptions import EventLoopException, SessionException
 
-from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.bedrock import agent_model, region_or_exit, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.analytics import stopping_on_ctrl_c
 from workshop_common.valkey_connection import (
@@ -264,6 +265,7 @@ def main() -> None:
     parser.add_argument("question")
     parser.add_argument("--session", default="capstone-demo", help="the conversation to continue")
     arguments = parser.parse_args()
+    region_or_exit()
     with stopping_on_bedrock_failure(CLAUDE_SONNET):
         try:
             with stopping_on_ctrl_c():
