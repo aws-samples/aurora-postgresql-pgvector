@@ -1,5 +1,7 @@
-"""Tests for the search_travel_knowledge tool and lab 5's knowledge base loader."""
+"""Tests for the search_travel_knowledge tool, lab 5's knowledge base loader and its CSV."""
 
+import collections
+import re
 import zlib
 from pathlib import Path
 
@@ -14,6 +16,17 @@ DIMENSIONS = 1024
 SCRATCH_DATABASE = "travel_tools_test"
 LAB = "05-valkey-cache-memory"
 CSV_PATH = Path(__file__).resolve().parent.parent / LAB / "travel_knowledge_base.csv"
+CITIES = (
+    "Sydney", "Tokyo", "London", "Paris", "New York", "Singapore", "Hong Kong", "Amsterdam",
+    "Barcelona", "Rome", "Munich", "Zurich", "Copenhagen", "Oslo", "Seoul", "Bangkok",
+    "Kuala Lumpur", "Vancouver", "Lisbon", "Madrid",
+)
+CATEGORIES = {
+    "Destination", "Culture", "History", "Cuisine", "Activities", "Accommodation",
+    "Transportation", "Travel Tips",
+}
+LINE_NAMES_WITH_DIGITS = ("Line 14", "Line 8", "M2", "L9", "T8")
+MAX_WORDS = 30
 
 
 def _axis(index: int) -> list[float]:
@@ -106,16 +119,73 @@ def test_an_unreachable_database_is_an_error_not_an_exception(monkeypatch):
     assert "PGHOST" in found["fix"]
 
 
-def test_the_loader_reads_the_csv_content_and_category_and_embeds_each_row(loader):
+def test_the_loader_reads_the_csv_id_content_and_category(loader):
     rows = loader.read_rows(CSV_PATH)
 
     assert len(rows) == 500
     assert rows[0] == (
         1,
-        "The history of Sydney is rich with thermal spas, making it a perfect destination "
-        "for friendly locals.",
-        "Travel Tips",
+        "Sydney is known for the Sydney Opera House, the Sydney Harbour Bridge and ocean beaches "
+        "such as Bondi and Manly.",
+        "Destination",
     )
+
+
+def cities_named(sentence):
+    return [city for city in CITIES if re.search(rf"\b{city}\b", sentence)]
+
+
+@pytest.fixture
+def facts(loader):
+    return loader.read_rows(CSV_PATH)
+
+
+def test_the_facts_have_ids_one_to_500_and_no_sentence_twice(facts):
+    assert [row_id for row_id, _, _ in facts] == list(range(1, 501))
+    assert len({content for _, content, _ in facts}) == 500
+
+
+def test_every_fact_names_one_city_and_each_city_has_25(facts):
+    named = [cities_named(content) for _, content, _ in facts]
+
+    assert [content for (_, content, _), cities in zip(facts, named) if len(cities) != 1] == []
+    assert collections.Counter(cities[0] for cities in named) == dict.fromkeys(CITIES, 25)
+
+
+def test_the_facts_use_the_eight_categories(facts):
+    assert {category for _, _, category in facts} == CATEGORIES
+
+
+def without_line_names(sentence):
+    for name in LINE_NAMES_WITH_DIGITS:
+        sentence = re.sub(rf"\b{name}\b", "", sentence)
+    return sentence
+
+
+def test_the_facts_are_short_and_hold_no_numbers_dashes_or_symbols(facts):
+    sentences = [content for _, content, _ in facts]
+
+    assert [s for s in sentences if len(s.split()) > MAX_WORDS] == []
+    assert [s for s in sentences if re.search(r"\d", without_line_names(s))] == []
+    assert [s for s in sentences if max(map(ord, s)) >= 0x2000] == []
+
+
+def test_every_city_has_two_facts_about_its_airport_link(facts):
+    from_airport = collections.Counter(
+        cities_named(content)[0]
+        for _, content, category in facts
+        if category == "Transportation" and "Airport" in content
+    )
+
+    assert [city for city in CITIES if from_airport[city] < 2] == []
+
+
+def test_the_sydney_facts_answer_the_questions_on_the_lab_pages(facts):
+    sydney = [(content, category) for _, content, category in facts if "Sydney" in content]
+
+    assert any(c.startswith("Sydney is known for") for c, _ in sydney)
+    assert any("Sydney Airport" in c and "Central Station" in c for c, _ in sydney)
+    assert any(category == "Cuisine" for _, category in sydney)
 
 
 def test_the_loader_embeds_the_content_with_the_embedder_and_upserts(travel_db, loader):

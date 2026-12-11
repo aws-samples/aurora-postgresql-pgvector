@@ -4,9 +4,11 @@ Run from the repository root, after `source ~/.workshop/pg-env.sh`:
 
     uv run python 05-valkey-cache-memory/load_travel_knowledge_base.py --truncate
 
-Each sentence in ``travel_knowledge_base.csv`` is embedded with Amazon Titan Text Embeddings V2
-(1024 dimensions, normalized) and stored in ``travel_knowledge_base``. Loading calls Amazon
-Bedrock once per sentence, so it takes a minute or two.
+``travel_knowledge_base.csv`` has no header and three columns: ``id``, ``content`` and
+``category``. Each ``content`` is one fact about one of 20 cities, and names its city. Each
+sentence is embedded with Amazon Titan Text Embeddings V2 (1024 dimensions, normalized) and
+stored in ``travel_knowledge_base``. Loading calls Amazon Bedrock once per sentence, so it takes
+a minute or two.
 """
 
 import argparse
@@ -21,28 +23,28 @@ from workshop_common.bedrock import embed
 from workshop_common.db import connect
 
 DEFAULT_CSV = Path(__file__).resolve().parent / "travel_knowledge_base.csv"
-COLUMNS = 4
+COLUMNS = 3
 
 Row = tuple[int, str, str]
 
 
 def read_rows(csv_path: Path) -> list[Row]:
-    """Return ``(id, content, category)`` for each CSV row.
+    """Return ``(id, content, category)`` for each row of the UTF-8 CSV.
 
-    The CSV also holds precomputed vectors in its third column. They are ignored: the loader
-    embeds the content itself, so the stored vectors always come from the model in ``pins.py``.
+    The CSV holds no vectors: ``load_rows`` embeds the content, so the stored vectors always
+    come from the model in ``pins.py``.
 
     Raises:
-        ValueError: If a row does not have four columns.
+        ValueError: If a row does not have three columns.
     """
-    with csv_path.open(newline="") as csv_file:
+    with csv_path.open(newline="", encoding="utf-8") as csv_file:
         rows = []
         for number, row in enumerate(csv.reader(csv_file), start=1):
             if len(row) != COLUMNS:
                 raise ValueError(
                     f"{csv_path.name} line {number}: expected {COLUMNS} columns, found {len(row)}"
                 )
-            rows.append((int(row[0]), row[1], row[3]))
+            rows.append((int(row[0]), row[1], row[2]))
     return rows
 
 
