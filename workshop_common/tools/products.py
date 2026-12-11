@@ -248,9 +248,9 @@ def _category_hint(conn: psycopg.Connection, category: str | None) -> str | None
 def search_products(query: str, max_results: int = 5, category: str | None = None) -> dict:
     """Search the product catalog by meaning and by exact words at the same time.
 
-    Use this to find products from a description ("a quiet keyboard for travel") or from a
-    name, model or other exact attribute ("Logitech K380"). Pass ``category`` to restrict the
-    search to one top-level category such as "Toys & Games".
+    Use this to find products from a description ("a robot kit for a beginner who wants to learn
+    to code") or from a name, model or other exact attribute ("Sphero SPRK+"). Pass ``category``
+    to restrict the search to one top-level category such as "Toys & Games".
 
     Args:
         query: What the shopper is looking for, in plain words.
