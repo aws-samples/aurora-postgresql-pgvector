@@ -14,6 +14,12 @@ from workshop_common.db import connect
 LAB = "04-mcp-data-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 SECRET_ARN = "arn:aws:secretsmanager:us-west-2:123456789012:secret:apgpg-mcp-reader-AbCdEf"
+SECRET_SOURCE = (
+    "The workshop stack creates the secret, and `workshop-refresh-env` writes its ARN to "
+    "~/.workshop/pg-env.sh. In the terminal that started this command or app, stop it, run "
+    "`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`, then start it again. Your role "
+    "needs secretsmanager:GetSecretValue on the secret."
+)
 VIEWS = ["customers", "order_items", "order_lines", "order_lines_history", "orders", "products"]
 FIRST_COLUMN = {
     "customers": "customer_id",
@@ -187,12 +193,7 @@ def test_without_the_secret_variable_it_names_where_the_secret_comes_from(
         setup_reader.main()
 
     assert stop.value.code == 1
-    assert capsys.readouterr().out.strip() == (
-        "MCP_READER_SECRET_ARN is not set. The workshop stack creates the secret, and "
-        "`workshop-refresh-env` writes its ARN to ~/.workshop/pg-env.sh. Run "
-        "`workshop-refresh-env`, then `source ~/.workshop/pg-env.sh`. Your role needs "
-        "secretsmanager:GetSecretValue on the secret."
-    )
+    assert capsys.readouterr().out.strip() == f"MCP_READER_SECRET_ARN is not set. {SECRET_SOURCE}"
 
 
 NOT_SECRET_ARNS = {
@@ -224,6 +225,7 @@ def test_a_variable_that_is_not_a_secret_arn_exits_1_and_is_never_printed(
         "a stray `=`",
     ):
         assert hint in captured.out
+    assert captured.out.endswith(f"\n{SECRET_SOURCE}\n")
     assert captured.out.count("MCP_READER_SECRET_ARN") == 1
 
 
@@ -264,6 +266,7 @@ def test_a_secret_it_cannot_use_exits_1_and_never_prints_the_password(modules, c
     assert stop.value.code == 1
     assert password not in captured.out + captured.err
     assert captured.out.count("MCP_READER_SECRET_ARN") == 1
+    assert captured.out.endswith(f"Check MCP_READER_SECRET_ARN. {SECRET_SOURCE}\n")
 
 
 def test_a_secret_for_another_user_is_refused(modules, catalog_db, seed_lab4, capsys):
