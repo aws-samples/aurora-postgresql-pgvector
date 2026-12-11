@@ -331,6 +331,26 @@ def test_a_failed_store_is_reported_and_the_answer_still_shows(lab, error):
     assert outcome.calls[-1]["outcome"].endswith(f"not stored: {SHOWN_REASON}")
 
 
+@pytest.mark.parametrize(("error", "code"), [
+    (ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "Too many requests"}}, "InvokeModel"
+    ), "ThrottlingException"),
+    (NoCredentialsError(), "NoCredentialsError"),
+], ids=["refused", "no credentials"])
+def test_an_answer_bedrock_cannot_embed_for_the_cache_still_shows_and_is_not_stored(
+    lab, error, code
+):
+    """The answer is good, so it shows; the next lookup reports a lasting refusal with its fix."""
+    cache = FakeCache(lab.far_miss, store_error=error)
+
+    outcome = run(lab, cache)
+
+    assert outcome.text == "Take the train."
+    assert outcome.calls[-1]["outcome"].endswith(
+        f"not stored: Amazon Bedrock could not embed the question ({code})"
+    )
+
+
 @pytest.fixture
 def endpoint(monkeypatch):
     monkeypatch.setenv("VALKEY_HOST", "cache.example")

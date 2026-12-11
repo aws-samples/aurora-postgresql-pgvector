@@ -272,14 +272,26 @@ def _cache_call(question: str, result: dict, outcome: str) -> dict:
 
 
 def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
-    """Store the agent's final text unless a tool failed, and return what happened."""
+    """Store the agent's final text unless a tool failed, and return what happened.
+
+    A failed store leaves the answer shown. Storing embeds the question again, so an Amazon
+    Bedrock failure is named by its error code; the next lookup shows a lasting one with its fix.
+    """
     if any("error" in call["result"] for call in calls):
         return "not stored: a tool returned an error"
     try:
         cache.store(question, text)
     except VALKEY_ERRORS as error:
         return f"not stored: {valkey_reason(error)}"
+    except ClientError as error:
+        return _not_embedded(error.response["Error"].get("Code", "ClientError"))
+    except BotoCoreError as error:
+        return _not_embedded(type(error).__name__)
     return "stored in the cache"
+
+
+def _not_embedded(code: str) -> str:
+    return f"not stored: Amazon Bedrock could not embed the question ({code})"
 
 
 def memory_problem(error: Exception) -> str:
