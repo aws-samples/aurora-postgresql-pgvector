@@ -27,6 +27,41 @@ CATEGORIES = {
 }
 LINE_NAMES_WITH_DIGITS = ("Line 14", "Line 8", "M2", "L9", "T8")
 MAX_WORDS = 30
+CARDINALS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
+    "ninety hundred thousand million billion dozen"
+).split()
+ORDINALS = (
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
+    "thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth "
+    "thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth thousandth"
+).split()
+NUMBER_WORD = re.compile(
+    rf"\b(?:(?:{'|'.join(CARDINALS)})s?|{'|'.join(ORDINALS)})\b", re.IGNORECASE
+)
+CENTURY_ORDINAL = rf"(?:twenty-)?(?:{'|'.join(ORDINALS[:20])})"
+CENTURIES = re.compile(
+    rf"\b{CENTURY_ORDINAL}(?: and {CENTURY_ORDINAL})*[- ]centur(?:y|ies)\b", re.IGNORECASE
+)
+# Proper names that hold an ordinal and have no other name: Sydney's founding fleet, wars,
+# Canada's peoples, Manhattan avenues and a Paris district.
+NAMES_WITH_ORDINALS = (
+    "First Fleet", "First Opium War", "First World War", "Second World War", "First Nations",
+    "Fifth Avenue", "Seventh Avenue", "twelfth arrondissement",
+)
+CENTRE = re.compile(r"\b(?:central|city centre|downtown|the city)\b", re.IGNORECASE)
+# The central station or district that a city's airport rows name instead of its centre.
+CENTRES_BY_NAME = {
+    "Tokyo": "Tokyo Station", "New York": "Manhattan", "Amsterdam": "Amsterdam Centraal",
+    "Rome": "Termini", "Zurich": "Hauptbahnhof", "Seoul": "Seoul Station",
+    "Kuala Lumpur": "KL Sentral", "Madrid": "Atocha",
+}
+SERVICE = re.compile(
+    r"\b(?:trains?|metro|subway|mrt|monorail|skytrain|s-bahn|airtrain|railway|lines?|express"
+    r"|trams?|bus(?:es)?|coach(?:es)?|taxis?)\b",
+    re.IGNORECASE,
+)
 
 
 def _axis(index: int) -> list[float]:
@@ -170,14 +205,35 @@ def test_the_facts_are_short_and_hold_no_numbers_dashes_or_symbols(facts):
     assert [s for s in sentences if max(map(ord, s)) >= 0x2000] == []
 
 
-def test_every_city_has_two_facts_about_its_airport_link(facts):
-    from_airport = collections.Counter(
-        cities_named(content)[0]
+def without_centuries_and_named_ordinals(sentence):
+    sentence = CENTURIES.sub("", sentence)
+    for name in NAMES_WITH_ORDINALS:
+        sentence = sentence.replace(name, "")
+    return sentence
+
+
+def test_the_facts_hold_no_number_words_except_centuries_and_names(facts):
+    remainders = {content: without_centuries_and_named_ordinals(content) for _, content, _ in facts}
+
+    assert [s for s, rest in remainders.items() if NUMBER_WORD.search(rest)] == []
+
+
+def takes_riders_from_the_airport_to_the_centre(city, sentence):
+    named_centre = CENTRES_BY_NAME.get(city)
+    reaches_centre = CENTRE.search(sentence) or (named_centre and named_centre in sentence)
+    return bool("Airport" in sentence and SERVICE.search(sentence) and reaches_centre)
+
+
+def test_every_city_has_two_facts_on_getting_from_its_airport_to_the_centre(facts):
+    airport_links = collections.Counter(
+        city
         for _, content, category in facts
-        if category == "Transportation" and "Airport" in content
+        if category == "Transportation"
+        for city in cities_named(content)
+        if takes_riders_from_the_airport_to_the_centre(city, content)
     )
 
-    assert [city for city in CITIES if from_airport[city] < 2] == []
+    assert [city for city in CITIES if airport_links[city] < 2] == []
 
 
 def test_the_sydney_facts_answer_the_questions_on_the_lab_pages(facts):
