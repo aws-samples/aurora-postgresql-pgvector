@@ -72,6 +72,7 @@ from setup_reader import ROLE, grant_view_access, reader_views
 from workshop_common import lake
 from workshop_common.bedrock import region
 from workshop_common.db import connect, table_exists
+from workshop_common.restart import RESTART_WITH, restart_with
 from workshop_common.tools.analytics import cluster_region
 
 SEED = 20261416
@@ -135,12 +136,14 @@ MISSING_BUCKET_FIX = f"{lake.MISSING_BUCKET_ERROR}. {lake.BUCKET_FIX}"
 ANALYTICS_FIX = (
     "The lake needs Aurora PostgreSQL 18.6 or later with `aurora_analytics.enabled = true` in "
     "the cluster parameter group and the `AuroraAnalytics` role on the cluster. The workshop "
-    "stack sets both: point PGHOST at the workshop cluster and run this script again."
+    "stack sets both. On the workshop box, ~/.workshop/pg-env.sh points PGHOST at its cluster: "
+    + RESTART_WITH.format(command="`source ~/.workshop/pg-env.sh`")
+    + ". On a laptop, point PGHOST at the workshop cluster, then start it again the same way."
 )
 CLUSTER_ARN_FIX = (
     "DB_CLUSTER_ARN is not set to an Aurora cluster ARN, so the lake's Region is unknown. "
-    "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh: run `workshop-refresh-env`, then "
-    "`source ~/.workshop/pg-env.sh` in this terminal, and run this script again."
+    "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh. "
+    + restart_with("`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`")
 )
 MISSING_PRODUCTS_FIX = (
     "The products table does not exist. Lab 1 creates it: run "
@@ -734,7 +737,7 @@ def check_prerequisites(conn: psycopg.Connection, bucket: str) -> list[str]:
         try:
             lake.validate_bucket_name(bucket)
         except ValueError as error:
-            problems.append(f"LAKE_BUCKET: {error}")
+            problems.append(f"LAKE_BUCKET: {error} {lake.BUCKET_FIX}")
     available = conn.execute(
         "SELECT 1 FROM pg_available_extensions WHERE name = 'aurora_analytics'"
     ).fetchone()

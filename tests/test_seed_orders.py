@@ -16,10 +16,27 @@ LAB = "04-mcp-data-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 BUCKET = "pgvector-lake-123456789012"
 CLUSTER_ARN = "arn:aws:rds:us-east-2:123456789012:cluster:apg-pgvector"
+RESTART_WITH_PG_ENV = (
+    "In the terminal that started this command or app, stop it, run "
+    "`source ~/.workshop/pg-env.sh`, then start it again."
+)
+BUCKET_FIX = (
+    f"{RESTART_WITH_PG_ENV} `workshop-refresh-env` writes LAKE_BUCKET, the name of the "
+    "workshop's lake bucket, to that file."
+)
 CLUSTER_ARN_FIX = (
     "- DB_CLUSTER_ARN is not set to an Aurora cluster ARN, so the lake's Region is unknown. "
-    "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh: run `workshop-refresh-env`, then "
-    "`source ~/.workshop/pg-env.sh` in this terminal, and run this script again."
+    "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh. In the terminal that started "
+    "this command or app, stop it, run `workshop-refresh-env` and "
+    "`source ~/.workshop/pg-env.sh`, then start it again."
+)
+ANALYTICS_FIX = (
+    "The lake needs Aurora PostgreSQL 18.6 or later with `aurora_analytics.enabled = true` in "
+    "the cluster parameter group and the `AuroraAnalytics` role on the cluster. The workshop "
+    "stack sets both. On the workshop box, ~/.workshop/pg-env.sh points PGHOST at its cluster: "
+    "in the terminal that started this command or app, stop it, run "
+    "`source ~/.workshop/pg-env.sh`, then start it again. On a laptop, point PGHOST at the "
+    "workshop cluster, then start it again the same way."
 )
 
 CHECKSUM_SQL = """
@@ -253,12 +270,26 @@ def test_a_missing_lake_bucket_exits_1_naming_the_variable(seed, catalog_db, mon
         seed.main()
 
     assert stop.value.code == 1
-    assert (
-        "- LAKE_BUCKET is not set. In the terminal that started this command or app, stop it, run "
-        "`source ~/.workshop/pg-env.sh`, then start it again. `workshop-refresh-env` writes "
-        "LAKE_BUCKET, the name of the workshop's lake bucket, to that file."
-    ) in capsys.readouterr().out.splitlines()
+    assert f"- LAKE_BUCKET is not set. {BUCKET_FIX}" in capsys.readouterr().out.splitlines()
     assert snapshot() == before
+
+
+def test_one_run_prints_every_settings_fix_in_the_restart_wording(
+    seed, catalog_db, monkeypatch, capsys
+):
+    monkeypatch.delenv("DB_CLUSTER_ARN")
+    monkeypatch.delenv("LAKE_BUCKET")
+
+    with pytest.raises(SystemExit) as stop:
+        seed.main()
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "Nothing was changed. Fix this first:",
+        CLUSTER_ARN_FIX,
+        f"- LAKE_BUCKET is not set. {BUCKET_FIX}",
+        f"- The aurora_analytics extension is not available here. {ANALYTICS_FIX}",
+    ]
 
 
 def test_no_region_exits_1_with_the_fix_before_connecting(seed, monkeypatch, tmp_path, capsys):
@@ -322,6 +353,9 @@ def test_a_bad_bucket_name_exits_1_before_any_write(seed, catalog_db, monkeypatc
     printed = capsys.readouterr().out
     expected = "- LAKE_BUCKET: \"x'; DROP SCHEMA shop; --\" is not a valid bucket name (3 to 63"
     assert expected in printed
+    assert (
+        "Set LAKE_BUCKET to the LakeBucket output of the workshop stack. " + BUCKET_FIX
+    ) in printed
     assert "LAKE_BUCKET is" not in printed
     assert snapshot() == before
 
