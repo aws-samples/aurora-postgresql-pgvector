@@ -80,3 +80,13 @@ def test_the_workshop_box_settings_stay_in_its_environment():
     assert set(CONFIG["server"]) == {"enableStaticServing", "maxUploadSize"}
     assert CONFIG["client"] == {"toolbarMode": "viewer"}
     assert "browser" not in CONFIG
+
+
+def test_a_rerun_waits_for_the_running_script_instead_of_starting_a_second_one():
+    """With fast reruns, a sidebar widget used mid-turn would run the script twice at once.
+
+    The old run keeps waiting on its tools while the new one changes the same conversation, so
+    the old turn, ending, would undo the new one. Off, the rerun reaches the running script at
+    its next write as a ``RerunException`` and the script runs again only after that.
+    """
+    assert CONFIG["runner"] == {"fastReruns": False}

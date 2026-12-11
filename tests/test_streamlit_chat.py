@@ -296,6 +296,11 @@ def unanswered_tool_uses(messages: list[dict]) -> set[str]:
 
 
 STOPS = [StopException, lambda: RerunException(RerunData())]
+"""How Streamlit ends a running turn: Stop, or a widget used mid-turn.
+
+A widget's rerun reaches the running script as ``RerunException`` because the config turns
+``runner.fastReruns`` off; with fast reruns it would be a ``StopException`` and a second run.
+"""
 
 
 @pytest.mark.parametrize("names", [["lookup"], ["streamed_lookup"], ["lookup", "streamed_lookup"]])

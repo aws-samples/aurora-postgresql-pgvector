@@ -13,6 +13,13 @@ maxUploadSize = 20
 [client]
 toolbarMode = "viewer"
 
+# A rerun asked for while the script runs (a sidebar widget used mid-turn) reaches the running
+# script at its next write, and the script runs again only after that. Streamlit's default,
+# fast reruns, starts a second run at once instead: the first keeps waiting on its tools while
+# the second changes the same conversation in session state.
+[runner]
+fastReruns = false
+
 [theme]
 font = "IBM Plex Sans, sans-serif"
 codeFont = "IBM Plex Mono, monospace"
