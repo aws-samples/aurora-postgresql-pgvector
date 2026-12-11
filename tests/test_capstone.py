@@ -8,6 +8,7 @@ import asyncio
 import importlib
 import json
 import sys
+from threading import get_ident
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -617,6 +618,8 @@ def test_the_live_label_names_the_specialists_that_run_at_once(lab, monkeypatch,
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
     agent = lab.orchestrator.build_orchestrator("s1")
     answer = MagicMock()
+    writers = set()
+    answer.working.side_effect = answer.stream.side_effect = lambda _: writers.add(get_ident())
 
     asyncio.run(lab.app.stream_answer(agent, "q", MagicMock(), answer))
 
@@ -625,6 +628,7 @@ def test_the_live_label_names_the_specialists_that_run_at_once(lab, monkeypatch,
     assert labels[:2] == [asking_catalog, "Asking ask\\_catalog and ask\\_knowledge"]
     assert labels[2] in (asking_catalog, "Asking ask\\_knowledge\\: What is Aurora?")
     assert labels[3:] == ["Thinking", asking_catalog, "Thinking"]
+    assert writers == {get_ident()}, "Streamlit drops writes from any thread but the script's"
 
 
 def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
