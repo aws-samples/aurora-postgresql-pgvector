@@ -88,15 +88,17 @@ def sidebar() -> None:
             "Read-only SQL on the analytics views, through the PostgreSQL MCP server",
         )
         streamlit_ui.tool_card(st, "get_table_schema", "The columns of one analytics view")
-        st.caption("It logs in as `mcp_reader`: no writes, a 10 second timeout, views only.")
+        streamlit_ui.caption(
+            st, "It logs in as `mcp_reader`: no writes, a 10 second timeout, views only."
+        )
         streamlit_ui.sidebar_section(st, "Where the orders are")
         st.markdown(":blue-badge[live] Orders from 2026-01-01, in Aurora tables")
         st.markdown(
             ":violet-badge[lake] Earlier orders, Parquet files in Amazon S3 that "
             "`aurora_analytics` reads in place"
         )
-        st.caption("The orders are synthetic data.")
-        st.caption(MODEL_LINE)
+        streamlit_ui.caption(st, "The orders are synthetic data.")
+        streamlit_ui.caption(st, MODEL_LINE)
 
 
 def main() -> None:

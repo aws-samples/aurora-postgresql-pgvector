@@ -265,7 +265,7 @@ def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab):
     lab.app.st.dataframe.assert_not_called()
 
 
-def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch):
+def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_captions):
     monkeypatch.setattr(lab.app, "start_agent", lambda: {"error": "x", "fix": "y"})
 
     lab.app.main()
@@ -276,7 +276,7 @@ def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch):
     )
     st.markdown.assert_any_call(":primary[Lab 4]")
     st.title.assert_called_once_with("Analytics agent on Aurora PostgreSQL")
-    captions = [c.args[0] for c in st.caption.call_args_list]
+    captions = shown_captions(st)
     assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
     st.markdown.assert_any_call("`run_query`")
     st.markdown.assert_any_call("`get_table_schema`")

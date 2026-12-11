@@ -113,11 +113,21 @@ def show_raw(st, call: dict) -> None:
     st.json({"input": call["input"], "result": call["result"]}, expanded=False)
 
 
-def page_header(st, lab: int, title: str, caption: str) -> None:
+def caption(st, text: str) -> None:
+    """Show a line of secondary text: small, in the theme's gray text colour.
+
+    ``st.caption`` fades the text colour to 60 percent, which reads at about 4.1:1 on the light
+    theme's backgrounds, under WCAG's 4.5:1. The gray text colour of either theme stays above it,
+    and inline code in the line keeps its own colour.
+    """
+    st.markdown(f":gray[:small[{text}]]")
+
+
+def page_header(st, lab: int, title: str, summary: str) -> None:
     """Show the lab number in the primary colour, the app's title and one line on what it does."""
     st.markdown(f":primary[Lab {lab}]")
     st.title(title)
-    st.caption(caption)
+    caption(st, summary)
 
 
 def sidebar_brand(st) -> None:
@@ -131,7 +141,7 @@ def sidebar_section(st, heading: str) -> None:
 
 
 def tool_card(st, name: str, reaches: str):
-    """Show a tool in a bordered box: its name as inline code and a caption of what it reaches.
+    """Show a tool in a bordered box: its name as inline code and a line on what it reaches.
 
     Returns:
         The box, so a caller can add a widget to it with ``with``.
@@ -139,5 +149,5 @@ def tool_card(st, name: str, reaches: str):
     card = st.container(border=True)
     with card:
         st.markdown(f"`{name}`")
-        st.caption(reaches)
+        caption(st, reaches)
     return card

@@ -109,7 +109,7 @@ def sidebar() -> None:
         if st.button("New conversation"):
             new_conversation()
             st.rerun()
-        st.caption(MODEL_LINE)
+        streamlit_ui.caption(st, MODEL_LINE)
 
 
 def step_label(number: int, call: dict) -> str:
@@ -140,19 +140,19 @@ def show_specialist(call: dict) -> None:
         for inner in result.get("tool_calls", []):
             st.markdown(inner_call_line(inner))
         if result.get("sources"):
-            st.caption("Sources")
+            streamlit_ui.caption(st, "Sources")
             st.markdown("\n".join(f"- {streamlit_ui.escape(s)}" for s in result["sources"]))
         st.markdown(result.get("answer", ""))
     streamlit_ui.show_raw(st, call)
 
 
 def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each specialist call as a numbered step and the turn's metrics as a caption."""
+    """Show each specialist call as a numbered step and the turn's metrics in a gray line."""
     steps = [call for call in calls if call["name"] != TURN]
     streamlit_ui.show_steps(st, steps, step_label, show_specialist, first=first, live=live)
     for call in calls:
         if call["name"] == TURN:
-            st.caption(f"Orchestrator turn: {call['outcome']}")
+            streamlit_ui.caption(st, f"Orchestrator turn: {call['outcome']}")
 
 
 @contextmanager

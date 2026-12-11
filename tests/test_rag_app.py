@@ -305,7 +305,7 @@ def test_a_replayed_turn_without_durations_is_collapsed_and_shows_no_duration(ap
     assert expanded is False
 
 
-def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app):
+def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app, shown_captions):
     app.st.chat_input.return_value = None
     app.st.toggle.return_value = False
     app.st.button.return_value = False
@@ -318,7 +318,7 @@ def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app):
     )
     app.st.markdown.assert_any_call(":primary[Lab 2]")
     app.st.title.assert_called_once_with("Agentic RAG on Aurora PostgreSQL")
-    caption = app.st.caption.call_args_list[0].args[0]
+    caption = shown_captions(app.st)[0]
     assert caption == app.CAPTION and len(caption) < 120
 
 
@@ -328,7 +328,7 @@ def test_the_sidebar_lists_the_retrievers_the_upload_and_the_models_last(app):
 
     app.sidebar()
 
-    written = [c for c in app.st.mock_calls if c[0] in ("markdown", "caption", "toggle")]
+    written = [c for c in app.st.mock_calls if c[0] in ("markdown", "toggle")]
     assert written[0] == ("markdown", (":material/database: **pgvector workshop**",), {})
     assert ("markdown", ("**Retrievers**",), {}) in written
     assert ("markdown", ("`search_documents`",), {}) in written
@@ -337,6 +337,6 @@ def test_the_sidebar_lists_the_retrievers_the_upload_and_the_models_last(app):
     assert app.st.toggle.call_args.args[0] == "Add the Knowledge Base tool"
     assert app.st.file_uploader.call_args.args[0] == "PDF files"
     assert app.st.button.call_args.args[0] == "Ingest"
-    model_line = written[-1]
-    assert model_line[0] == "caption"
-    assert CLAUDE_SONNET in model_line[1][0] and EMBEDDING_MODEL in model_line[1][0]
+    model_line = written[-1][1][0]
+    assert model_line == f":gray[:small[{app.MODEL_LINE}]]"
+    assert CLAUDE_SONNET in model_line and EMBEDDING_MODEL in model_line

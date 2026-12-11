@@ -159,7 +159,7 @@ def test_zero_results_are_orange_and_an_error_is_red_with_its_fix(lab_modules):
     app.st.dataframe.assert_not_called()
 
 
-def test_the_page_and_sidebar_follow_the_shared_look(lab_modules):
+def test_the_page_and_sidebar_follow_the_shared_look(lab_modules, shown_captions):
     app = lab_modules.app
     app.st.chat_input.return_value = None
 
@@ -170,7 +170,7 @@ def test_the_page_and_sidebar_follow_the_shared_look(lab_modules):
     )
     app.st.markdown.assert_any_call(":primary[Lab 3]")
     app.st.title.assert_called_once_with("In-database AI on Aurora PostgreSQL")
-    captions = [c.args[0] for c in app.st.caption.call_args_list]
+    captions = shown_captions(app.st)
     assert captions[0] == app.CAPTION and len(app.CAPTION) < 120
     for name in ("recommend_movies", "search_movies", "summarize_reviews"):
         app.st.markdown.assert_any_call(f"`{name}`")

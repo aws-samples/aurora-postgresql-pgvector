@@ -602,7 +602,9 @@ def test_the_app_says_which_memory_it_uses(lab):
     assert any(text.startswith("Memory: this process only") for text in written)
 
 
-def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(lab, monkeypatch):
+def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
+    lab, monkeypatch, shown_captions
+):
     orchestrator = ScriptedModel(("tool", "ask_catalog", {"question": "q"}), ("text", "done"))
     specialist = ScriptedModel(("tool", "search_products", {"query": "q"}), ("text", "id 42"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
@@ -620,7 +622,7 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(lab, monk
     [(label, expanded)] = labels(lab)
     assert label.startswith(":gray[1] `ask_catalog` :gray[q] :blue-badge[1 tool call, 1 source] ")
     assert expanded is True
-    assert lab.app.st.caption.call_args.args[0] == f"Orchestrator turn: {calls[1]['outcome']}"
+    assert shown_captions(lab.app.st)[-1] == f"Orchestrator turn: {calls[1]['outcome']}"
 
 
 def labels(lab) -> list[tuple[str, bool]]:
@@ -686,15 +688,15 @@ def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer
     assert drawn == [
         ("markdown", ("`get_table_schema` :gray[analytics.orders] :blue-badge[9 rows]",)),
         ("markdown", ("`run_query` :gray[SELECT sum(revenue) FROM analytics.orders] " + ZERO,)),
-        ("caption", ("Sources",)),
+        ("markdown", (":gray[:small[Sources]]",)),
         ("markdown", ("- analytics\\: live\n- analytics\\: live + lake",)),
         ("markdown", ("Revenue grew **12%**.",)),
         ("json", ({"input": calls[0]["input"], "result": result},)),
-        ("caption", ("Orchestrator turn: 9.1 s including the specialists",)),
+        ("markdown", (":gray[:small[Orchestrator turn: 9.1 s including the specialists]]",)),
     ]
 
 
-def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab):
+def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab, shown_captions):
     call = {
         "name": "ask_catalog",
         "input": {"question": "Desks?"},
@@ -707,7 +709,7 @@ def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab):
     assert labels(lab) == [
         (":gray[1] `ask_catalog` :gray[Desks?] :orange-badge[0 tool calls, 0 sources]", False)
     ]
-    lab.app.st.caption.assert_not_called()
+    assert shown_captions(lab.app.st) == []
 
 
 def test_cached_tokens_are_counted_apart_from_input_tokens(lab):
@@ -768,7 +770,7 @@ def test_the_app_says_it_is_checking_valkey_before_it_connects(lab):
     lab.app.st.spinner.assert_called_once_with("Checking Valkey…")
 
 
-def test_the_page_and_its_title_name_lab_6(lab):
+def test_the_page_and_its_title_name_lab_6(lab, shown_captions):
     lab.app.st.chat_input.return_value = None
     lab.app.st.button.return_value = False
     lab.app.main()
@@ -779,7 +781,7 @@ def test_the_page_and_its_title_name_lab_6(lab):
     )
     st.markdown.assert_any_call(":primary[Lab 6]")
     st.title.assert_called_once_with("Lab 6: Capstone: Multi-Agent Assistant")
-    captions = [c.args[0] for c in st.caption.call_args_list]
+    captions = shown_captions(st)
     assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
     for name, _ in lab.app.SPECIALISTS:
         st.markdown.assert_any_call(f"`{name}`")

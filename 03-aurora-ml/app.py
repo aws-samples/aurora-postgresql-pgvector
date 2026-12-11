@@ -40,8 +40,8 @@ def sidebar() -> None:
         streamlit_ui.sidebar_section(st, "Tools")
         for name, reaches in TOOLS:
             streamlit_ui.tool_card(st, name, reaches)
-        st.caption("Aurora calls Amazon Bedrock through the aws_ml extension.")
-        st.caption(MODEL_LINE)
+        streamlit_ui.caption(st, "Aurora calls Amazon Bedrock through the aws_ml extension.")
+        streamlit_ui.caption(st, MODEL_LINE)
 
 
 def current_agent():

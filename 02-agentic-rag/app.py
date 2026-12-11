@@ -59,7 +59,7 @@ def sidebar() -> bool:
         uploads = st.file_uploader("PDF files", type="pdf", accept_multiple_files=True)
         if st.button("Ingest", disabled=not uploads):
             ingest_uploads(uploads)
-        st.caption(MODEL_LINE)
+        streamlit_ui.caption(st, MODEL_LINE)
     return use_kb
 
 

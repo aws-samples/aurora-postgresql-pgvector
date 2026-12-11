@@ -557,7 +557,7 @@ def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab):
     assert not any(expanded for _, expanded in shown)
 
 
-def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch):
+def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_captions):
     monkeypatch.delenv("VALKEY_HOST", raising=False)
     lab.app.st.button.return_value = False
 
@@ -569,7 +569,7 @@ def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch):
     )
     st.markdown.assert_any_call(":primary[Lab 5]")
     st.title.assert_called_once_with("Semantic cache and agent memory with Valkey")
-    captions = [c.args[0] for c in st.caption.call_args_list]
+    captions = shown_captions(st)
     assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
     st.markdown.assert_any_call("`search_travel_knowledge`")
     session_id = st.session_state["session_id"]

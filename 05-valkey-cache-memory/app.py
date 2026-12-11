@@ -119,9 +119,10 @@ def sidebar() -> None:
     with st.sidebar:
         streamlit_ui.sidebar_brand(st)
         streamlit_ui.sidebar_section(st, "Semantic cache")
-        st.caption(
+        streamlit_ui.caption(
+            st,
             f"Valkey vector search over earlier questions. Similarity {DEFAULT_THRESHOLD:.2f} "
-            "or more is a hit and answers without the agent."
+            "or more is a hit and answers without the agent.",
         )
         streamlit_ui.sidebar_section(st, "Tools")
         streamlit_ui.tool_card(
@@ -131,11 +132,11 @@ def sidebar() -> None:
         )
         streamlit_ui.sidebar_section(st, "Agent memory")
         st.markdown(f"Session ID: `{st.session_state.get('session_id', '')}`")
-        st.caption("Messages are stored in Valkey under `session:<id>` for 24 hours.")
+        streamlit_ui.caption(st, "Messages are stored in Valkey under `session:<id>` for 24 hours.")
         if st.button("New conversation"):
             new_conversation()
             st.rerun()
-        st.caption(MODEL_LINE)
+        streamlit_ui.caption(st, MODEL_LINE)
 
 
 def cache_color(result: dict) -> str:

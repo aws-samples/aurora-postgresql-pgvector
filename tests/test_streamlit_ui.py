@@ -123,7 +123,7 @@ def test_the_header_is_the_lab_number_the_title_and_a_caption():
     assert st.mock_calls == [
         call.markdown(":primary[Lab 2]"),
         call.title("Agentic RAG on Aurora PostgreSQL"),
-        call.caption("What it does."),
+        call.markdown(":gray[:small[What it does.]]"),
     ]
 
 
@@ -134,8 +134,19 @@ def test_a_tool_card_is_a_bordered_box_with_the_name_and_what_it_reaches():
 
     st.container.assert_called_once_with(border=True)
     assert card is st.container.return_value
-    st.markdown.assert_called_once_with("`search_documents`")
-    st.caption.assert_called_once_with("PDF chunks in Aurora PostgreSQL")
+    assert st.markdown.call_args_list == [
+        call("`search_documents`"),
+        call(":gray[:small[PDF chunks in Aurora PostgreSQL]]"),
+    ]
+
+
+def test_a_caption_is_small_text_in_the_themes_gray_not_st_caption():
+    st = MagicMock()
+
+    streamlit_ui.caption(st, "Logs in as `mcp_reader`.")
+
+    st.markdown.assert_called_once_with(":gray[:small[Logs in as `mcp_reader`.]]")
+    st.caption.assert_not_called()
 
 
 def test_the_sidebar_starts_with_the_workshop_name_and_uses_bold_headings():

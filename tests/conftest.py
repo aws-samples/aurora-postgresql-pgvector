@@ -150,6 +150,23 @@ def load_lab_module():
 
 
 @pytest.fixture
+def shown_captions():
+    """Return a reader of the captions a recording Streamlit double drew, in order.
+
+    The apps draw a caption as ``st.markdown(":gray[:small[...]]")`` through
+    ``streamlit_ui.caption``.
+    """
+
+    def captions(st) -> list[str]:
+        start, end = ":gray[:small[", "]]"
+        drawn = [c.args[0] for c in st.markdown.call_args_list]
+        shown = [text for text in drawn if text.startswith(start)]
+        return [text.removeprefix(start).removesuffix(end) for text in shown]
+
+    return captions
+
+
+@pytest.fixture
 def wipe_valkey(load_lab_module):
     """Return a function that drops lab 5's search index and deletes its cache and session keys.
 
