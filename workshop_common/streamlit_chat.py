@@ -130,6 +130,12 @@ class ToolWatch(HookProvider):
         self.running: dict[str, dict] = {}
         self.on_change: Callable[[list[dict]], None] | None = None
 
+    def new_turn(self) -> None:
+        """Forget what earlier turns left behind, such as a call a stopped turn never ended."""
+        self.started.clear()
+        self.ms.clear()
+        self.running.clear()
+
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         """Listen for each tool call's start and end."""
         registry.add_callback(BeforeToolCallEvent, self.tool_started)
@@ -207,6 +213,7 @@ async def stream_answer(
         Strands' hook before the call to the one after it, in whole milliseconds.
     """
     watch = tool_watch(agent)
+    watch.new_turn()
     pending: dict[str, dict] = {}
     calls: list[dict] = []
     text = ""

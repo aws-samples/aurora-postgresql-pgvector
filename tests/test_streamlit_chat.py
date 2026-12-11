@@ -247,6 +247,35 @@ def test_the_tool_hooks_are_added_once_to_an_agent_that_answers_many_turns():
     assert len(list(agent.hooks.get_callbacks_for(event))) == 1
 
 
+class StoppedOnceAgent(FakeAgent):
+    """Is stopped during a tool call on its first turn, as a rerun stops a Streamlit script."""
+
+    def __init__(self):
+        super().__init__()
+        self.turns = 0
+
+    async def stream_async(self, question):
+        self.turns += 1
+        if self.turns == 1:
+            stopped = {"toolUseId": "old", "name": "stopped", "input": {}}
+            await tool_hook(self, BeforeToolCallEvent, stopped)
+            raise RuntimeError("the script was stopped")
+        async for event in super().stream_async(question):
+            yield event
+
+
+def test_a_call_left_running_by_a_stopped_turn_is_not_named_in_the_next_turn():
+    agent = StoppedOnceAgent()
+    view = streamlit_chat.ToolCallView(Shown())
+    with pytest.raises(RuntimeError):
+        asyncio.run(streamlit_chat.stream_answer(agent, "q", Box(), MagicMock(), view))
+    answer = MagicMock()
+
+    asyncio.run(streamlit_chat.stream_answer(agent, "q", Box(), answer, view))
+
+    assert [found.args[0] for found in answer.working.call_args_list] == ["Running t", "Thinking"]
+
+
 def test_the_steps_are_numbered_in_order_from_one():
     shown = Shown()
 
