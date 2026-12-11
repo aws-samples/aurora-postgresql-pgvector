@@ -16,6 +16,8 @@ import pyarrow.parquet as pq
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg import sql
 
+from workshop_common.restart import restart_with
+
 HISTORY_CUTOFF = datetime(2026, 1, 1, tzinfo=timezone.utc)
 HISTORY_YEAR = 2025
 LAKE_PREFIX = "lake/order_lines/"
@@ -140,8 +142,9 @@ def upload_history(client, bucket: str, files: dict[str, bytes]) -> str | None:
 
 MISSING_BUCKET_ERROR = "LAKE_BUCKET is not set"
 BUCKET_FIX = (
-    "Run `source ~/.workshop/pg-env.sh` in this terminal. `workshop-refresh-env` writes "
-    "LAKE_BUCKET, the name of the workshop's lake bucket, to that file."
+    restart_with("`source ~/.workshop/pg-env.sh`")
+    + " `workshop-refresh-env` writes LAKE_BUCKET, the name of the workshop's lake bucket, to "
+    "that file."
 )
 
 

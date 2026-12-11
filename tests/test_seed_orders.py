@@ -253,7 +253,11 @@ def test_a_missing_lake_bucket_exits_1_naming_the_variable(seed, catalog_db, mon
         seed.main()
 
     assert stop.value.code == 1
-    assert "LAKE_BUCKET" in capsys.readouterr().out
+    assert (
+        "- LAKE_BUCKET is not set. In the terminal that started this command or app, stop it, run "
+        "`source ~/.workshop/pg-env.sh`, then start it again. `workshop-refresh-env` writes "
+        "LAKE_BUCKET, the name of the workshop's lake bucket, to that file."
+    ) in capsys.readouterr().out.splitlines()
     assert snapshot() == before
 
 

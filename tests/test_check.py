@@ -314,9 +314,10 @@ def test_lab_4_without_its_lake_bucket_names_the_command(
 
     assert code == 1
     assert lines[4] == (
-        f"{FAIL} Lab 4 lake bucket: LAKE_BUCKET is not set. Fix: Run "
-        "`source ~/.workshop/pg-env.sh` in this terminal. `workshop-refresh-env` writes "
-        "LAKE_BUCKET, the name of the workshop's lake bucket, to that file."
+        f"{FAIL} Lab 4 lake bucket: LAKE_BUCKET is not set. Fix: In the terminal that started "
+        "this command or app, stop it, run `source ~/.workshop/pg-env.sh`, then start it again. "
+        "`workshop-refresh-env` writes LAKE_BUCKET, the name of the workshop's lake bucket, to "
+        "that file."
     )
 
 

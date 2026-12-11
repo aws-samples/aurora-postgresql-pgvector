@@ -131,9 +131,7 @@ SECONDS_PER_DAY = 86400
 ROSTER_ATTEMPTS = 200
 ITEM_ATTEMPTS = 20
 DAYS_PER_YEAR = 365
-MISSING_BUCKET_FIX = (
-    f"{lake.MISSING_BUCKET_ERROR}. {lake.BUCKET_FIX} Then run this script again."
-)
+MISSING_BUCKET_FIX = f"{lake.MISSING_BUCKET_ERROR}. {lake.BUCKET_FIX}"
 ANALYTICS_FIX = (
     "The lake needs Aurora PostgreSQL 18.6 or later with `aurora_analytics.enabled = true` in "
     "the cluster parameter group and the `AuroraAnalytics` role on the cluster. The workshop "
