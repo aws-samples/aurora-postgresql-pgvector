@@ -18,9 +18,11 @@ from conftest import ScriptedModel
 from strands import tool
 from strands.tools.tool_provider import ToolProvider
 from strands.types.exceptions import SessionException, ToolProviderException
+from streamlit.runtime.scriptrunner import StopException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
 from workshop_common import streamlit_chat
+from workshop_common.agent_events import tool_results, tool_uses
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 
 LAB = "06-capstone-multi-agent"
@@ -582,6 +584,39 @@ def test_the_live_label_names_the_specialists_that_run_at_once(lab, monkeypatch,
     assert labels[2] in (asking_catalog, "Asking ask\\_knowledge\\: What is Aurora?")
     assert labels[3:] == ["Thinking", asking_catalog, "Thinking"]
     assert writers == {get_ident()}, "Streamlit drops writes from any thread but the script's"
+
+
+def test_a_stop_while_specialists_run_reaches_the_script_and_keeps_both_results(lab, monkeypatch):
+    orchestrator = ScriptedModel(
+        (
+            "tools",
+            [
+                ("ask_catalog", {"question": "Which keyboard is quiet?"}),
+                ("ask_knowledge", {"question": "What is Aurora?"}),
+            ],
+        ),
+        ("text", "done"),
+    )
+    specialist = ScriptedModel(("text", "id 42"), ("text", "chunk 3"))
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    agent = lab.orchestrator.build_orchestrator("s1")
+    answer = MagicMock()
+    writes = []
+
+    def label(text):
+        writes.append(text)
+        if len(writes) == 2:
+            raise StopException
+
+    answer.working.side_effect = label
+
+    with pytest.raises(StopException):
+        asyncio.run(lab.app.stream_answer(agent, "q", MagicMock(), answer))
+
+    uses = [use["toolUseId"] for message in agent.messages for use in tool_uses(message)]
+    results = [found["toolUseId"] for message in agent.messages for found in tool_results(message)]
+    assert len(uses) == 2 and sorted(results) == sorted(uses)
+    assert orchestrator.steps == [("text", "done")], "a stopped turn must not ask the model again"
 
 
 def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(

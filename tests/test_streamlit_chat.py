@@ -1,14 +1,18 @@
 """Tests for the shared chat loop, with Streamlit replaced by a recording double."""
 
 import asyncio
+import itertools
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
-from conftest import tool_hook
+from conftest import ScriptedModel, tool_hook
+from strands import Agent, tool
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
+from streamlit.runtime.scriptrunner import RerunData, RerunException, StopException
 
 from workshop_common import streamlit_chat
+from workshop_common.agent_events import tool_results, tool_uses
 from workshop_common.streamlit_ui import (
     ASSISTANT_AVATAR,
     BREATHING_CSS,
@@ -268,6 +272,78 @@ def test_a_call_left_running_by_a_stopped_turn_is_not_named_in_the_next_turn():
     asyncio.run(streamlit_chat.stream_answer(agent, "q", Box(), answer, view))
 
     assert [found.args[0] for found in answer.working.call_args_list] == ["Running t", "Thinking"]
+
+
+@tool
+def lookup(query: str) -> str:
+    """Look the query up."""
+    return "a result"
+
+
+@tool
+async def streamed_lookup(query: str):
+    """Look the query up, reporting progress: Strands passes each report on while it runs."""
+    yield "half way"
+    await asyncio.sleep(0)
+    yield "another result"
+
+
+def unanswered_tool_uses(messages: list[dict]) -> set[str]:
+    """Return the ids of the tool uses in ``messages`` that have no tool result."""
+    used = {use["toolUseId"] for message in messages for use in tool_uses(message)}
+    answered = {found["toolUseId"] for message in messages for found in tool_results(message)}
+    return used - answered
+
+
+STOPS = [StopException, lambda: RerunException(RerunData())]
+
+
+@pytest.mark.parametrize("names", [["lookup"], ["streamed_lookup"], ["lookup", "streamed_lookup"]])
+@pytest.mark.parametrize("write", ["first", "last"])
+@pytest.mark.parametrize("stop", STOPS, ids=["stop", "rerun"])
+def test_a_stop_in_a_label_write_propagates_and_every_tool_use_keeps_its_result(names, write, stop):
+    model = ScriptedModel(("tools", [(name, {"query": "q"}) for name in names]), ("text", "Done."))
+    agent = Agent(model=model, tools=[lookup, streamed_lookup], callback_handler=None)
+    stopping_write = 1 if write == "first" else 2 * len(names)
+    writes = itertools.count(1)
+
+    def label(text):
+        if next(writes) == stopping_write:
+            raise stop()
+
+    answer = MagicMock()
+    answer.working.side_effect = label
+    view = streamlit_chat.ToolCallView(Shown())
+
+    with pytest.raises((StopException, RerunException)):
+        asyncio.run(streamlit_chat.stream_answer(agent, "q", Box(), answer, view))
+
+    assert unanswered_tool_uses(agent.messages) == set()
+    assert len(tool_results(agent.messages[-1])) == len(names)
+    assert model.steps == [("text", "Done.")], "a stopped turn must not ask the model again"
+
+
+@pytest.mark.parametrize("stop", STOPS, ids=["stop", "rerun"])
+def test_a_stop_in_the_answer_drops_the_turn_and_draws_nothing_more(stop):
+    page = Page()
+    drawn = []
+
+    async def stopped(agent, question, calls_box, answer_box):
+        agent.messages.extend(["the question", "half a turn"])
+        drawn.append(len(page.st.mock_calls))
+        raise stop()
+
+    agent = SimpleNamespace(messages=["earlier"])
+    transcript = [{"role": "user", "content": "earlier"}]
+
+    with pytest.raises((StopException, RerunException)):
+        streamlit_chat.ask(page.st, agent, "new", transcript, stopped)
+
+    assert agent.messages == ["earlier"]
+    assert [turn["content"] for turn in transcript] == ["earlier"]
+    after_stop = [name for name, _, _ in page.st.mock_calls[drawn[0] :]]
+    assert after_stop == ["chat_message().__exit__"], "Streamlit refuses writes after a stop"
+    assert streamlit_chat.FAILED_KEY not in page.st.session_state
 
 
 def test_the_steps_are_numbered_in_order_from_one():

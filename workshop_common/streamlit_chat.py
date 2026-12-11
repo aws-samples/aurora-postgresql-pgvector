@@ -128,6 +128,12 @@ class ToolWatch(HookProvider):
     Strands 1.48 runs the tool calls of one model message concurrently and adds their results
     in one message once the slowest ends, so the time that message arrives would give every
     call the slowest call's duration. The hooks fire as each call starts and as it ends.
+
+    A hook's write to Streamlit is where a stop or a rerun reaches the turn: Streamlit raises
+    it there, as a ``BaseException``. Strands runs the hooks inside each tool call's task,
+    which lets such an exception end the task, drops the call's result and loses the stop. So
+    ``_changed`` keeps the exception in ``stopped``, writes nothing more, and returns;
+    ``stream_answer`` raises it once every tool use has its result.
     """
 
     def __init__(self) -> None:
@@ -135,12 +141,14 @@ class ToolWatch(HookProvider):
         self.ms: dict[str, int] = {}
         self.running: dict[str, dict] = {}
         self.on_change: Callable[[list[dict]], None] | None = None
+        self.stopped: BaseException | None = None
 
     def new_turn(self) -> None:
         """Forget what earlier turns left behind, such as a call a stopped turn never ended."""
         self.started.clear()
         self.ms.clear()
         self.running.clear()
+        self.stopped = None
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         """Listen for each tool call's start and end."""
@@ -164,8 +172,14 @@ class ToolWatch(HookProvider):
         self._changed()
 
     def _changed(self) -> None:
-        if self.on_change is not None:
+        if self.on_change is None or self.stopped is not None:
+            return
+        try:
             self.on_change(list(self.running.values()))
+        except asyncio.CancelledError:
+            raise
+        except BaseException as error:  # a stop or rerun from Streamlit: see the class docstring
+            self.stopped = error
 
 
 _WATCHES: WeakKeyDictionary[Any, ToolWatch] = WeakKeyDictionary()
@@ -198,6 +212,29 @@ def _finished_call(use: dict, ms: int | None, found: dict, view: ToolCallView) -
     return call
 
 
+class _TurnCalls:
+    """The tool calls of one turn: those awaiting their result, and those finished."""
+
+    def __init__(self, watch: ToolWatch, calls_box, view: ToolCallView) -> None:
+        self.watch = watch
+        self.calls_box = calls_box
+        self.view = view
+        self.awaited: dict[str, dict] = {}
+        self.finished: list[dict] = []
+
+    def take(self, message: dict) -> None:
+        """Note the tool uses in ``message`` and draw each call whose result it holds."""
+        for use in tool_uses(message):
+            self.awaited[use["toolUseId"]] = use
+        for found in tool_results(message):
+            use_id = found["toolUseId"]
+            ms = self.watch.ms.pop(use_id, None)
+            self.finished.append(_finished_call(self.awaited.pop(use_id), ms, found, self.view))
+            if self.watch.stopped is None:
+                with self.calls_box:
+                    self.view.show(self.finished[-1:], first=len(self.finished), live=True)
+
+
 async def stream_answer(
     agent, question: str, calls_box, answer_box, view: ToolCallView
 ) -> tuple[str, list[dict]]:
@@ -206,6 +243,10 @@ async def stream_answer(
     The answer streams token by token with the breathing dot after it. While tools run, the
     live label names them, from Strands' hooks as each call starts and ends, so calls that run
     at once are named together; when none runs and no new text has come, it reads Thinking.
+
+    A stop or rerun that reaches a hook (see ``ToolWatch``) is raised here once no tool use
+    awaits its result, so the agent's history stays one Bedrock accepts and the model is not
+    asked again. Until then nothing more is drawn.
 
     Args:
         agent: The Strands agent.
@@ -220,28 +261,23 @@ async def stream_answer(
     """
     watch = tool_watch(agent)
     watch.new_turn()
-    pending: dict[str, dict] = {}
-    calls: list[dict] = []
+    calls = _TurnCalls(watch, calls_box, view)
     text = ""
     watch.on_change = lambda uses: answer_box.working(view.running(uses))
     try:
         async for event in agent.stream_async(question):
-            if "data" in event:
+            if "data" in event and watch.stopped is None:
                 text += event["data"]
                 answer_box.stream(text)
-            message = event.get("message", {})
-            for use in tool_uses(message):
-                pending[use["toolUseId"]] = use
-            for found in tool_results(message):
-                use_id = found["toolUseId"]
-                ms = watch.ms.pop(use_id, None)
-                calls.append(_finished_call(pending[use_id], ms, found, view))
-                with calls_box:
-                    view.show(calls[-1:], first=len(calls), live=True)
+            calls.take(event.get("message", {}))
+            if watch.stopped is not None and not calls.awaited:
+                raise watch.stopped
     finally:
         watch.on_change = None
+    if watch.stopped is not None:
+        raise watch.stopped
     answer_box.markdown(text)
-    return text, calls
+    return text, calls.finished
 
 
 def replay_transcript(st, transcript: list[dict], show_tool_calls: ShowToolCalls) -> None:
@@ -266,7 +302,8 @@ def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) 
     the answer text alone. When the answer fails (for example throttling after the retries),
     remove the dot and any partial answer, show the error, drop the unanswered turn from the
     transcript and restore the agent's history, so the next question starts from a consistent
-    conversation.
+    conversation. A stop or rerun from Streamlit drops the turn the same way and draws nothing,
+    since Streamlit refuses every write after a stop.
     """
     history_length = len(agent.messages)
     transcript.append({"role": "user", "content": question})
@@ -280,15 +317,23 @@ def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) 
         try:
             text, calls = asyncio.run(stream(agent, question, calls_box, answer))
         except Exception as error:  # any model or tool failure must leave the session usable
-            del agent.messages[history_length:]
-            transcript.pop()
+            _forget_turn(agent, history_length, transcript)
             answer.clear()
             message = f"The answer failed: {error}. Ask the question again in a moment."
             st.error(message)
             st.session_state[FAILED_KEY] = {"question": question, "error": message}
             return
+        except BaseException:  # Streamlit's stop or rerun ends the script run here
+            _forget_turn(agent, history_length, transcript)
+            raise
         answer.markdown(text)
     transcript.append({"role": "assistant", "content": text, "calls": calls})
+
+
+def _forget_turn(agent, history_length: int, transcript: list[dict]) -> None:
+    """Drop an unfinished turn: the agent's messages since it began and the asked question."""
+    del agent.messages[history_length:]
+    transcript.pop()
 
 
 def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
