@@ -147,7 +147,7 @@ search_documents(query: str, k: int = 5) -> dict
 Returns `{"results": [{"source", "chunk_no", "content", "distance"}]}` ordered by cosine
 distance, nearest first. `k` is clamped to 1 through 10. `error` and `fix` are returned when the
 query is blank, `PGHOST` is not set, the database is unreachable, or `rag.documents` does not
-exist (run `ingest.py`, Lab 2, task 1). Other database errors raise.
+exist or is empty (run `ingest.py`, Lab 2, task 1). Other database errors raise.
 
 ```python
 retrieve_from_knowledge_base(query: str, k: int = 5) -> dict

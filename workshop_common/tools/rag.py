@@ -27,6 +27,7 @@ SEARCH_SQL = """
 
 
 NO_DOCUMENTS_TABLE = "the rag.documents table does not exist"
+NO_DOCUMENTS = "the rag.documents table is empty"
 DOCUMENTS_FIX = (
     "Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` from the "
     "repository root."
@@ -34,10 +35,16 @@ DOCUMENTS_FIX = (
 
 
 def documents_problem(conn: psycopg.Connection) -> dict[str, str] | None:
-    """Return the ``{"error", "fix"}`` when ``rag.documents`` does not exist, else None."""
-    if conn.execute("SELECT to_regclass('rag.documents') IS NOT NULL").fetchone()[0]:
-        return None
-    return {"error": NO_DOCUMENTS_TABLE, "fix": DOCUMENTS_FIX}
+    """Return the ``{"error", "fix"}`` when ``rag.documents`` does not exist or is empty, else None.
+
+    ``ingest.py`` creates the table before it embeds anything, so a first run that stops early
+    leaves it empty.
+    """
+    if not conn.execute("SELECT to_regclass('rag.documents') IS NOT NULL").fetchone()[0]:
+        return {"error": NO_DOCUMENTS_TABLE, "fix": DOCUMENTS_FIX}
+    if not conn.execute("SELECT EXISTS (SELECT 1 FROM rag.documents)").fetchone()[0]:
+        return {"error": NO_DOCUMENTS, "fix": DOCUMENTS_FIX}
+    return None
 
 
 @tool
@@ -57,7 +64,7 @@ def search_documents(query: str, k: int = 5) -> dict:
         A dict with ``results``, a list ordered by cosine distance (nearest first) whose items
         have ``source``, ``chunk_no``, ``content`` and ``distance``; or ``error`` and ``fix`` when
         the query is blank, the database settings are missing or unreachable, or the
-        ``rag.documents`` table does not exist yet.
+        ``rag.documents`` table does not exist yet or is empty.
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}

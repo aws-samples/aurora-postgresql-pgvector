@@ -110,6 +110,18 @@ def test_missing_table_returns_the_error_dict(rag_db, monkeypatch):
     assert "ingest.py" in result["fix"]
 
 
+def test_an_empty_table_returns_the_error_dict_naming_ingest(rag_db, ingest, monkeypatch):
+    monkeypatch.setattr(rag, "embed", lambda query: _axis(0))
+    with connect() as db:
+        ingest.ensure_schema(db)
+
+    assert search_documents("anything") == {
+        "error": "the rag.documents table is empty",
+        "fix": "Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` "
+        "from the repository root.",
+    }
+
+
 def test_missing_pghost_returns_the_error_dict_without_calling_bedrock(monkeypatch):
     monkeypatch.delenv("PGHOST", raising=False)
 

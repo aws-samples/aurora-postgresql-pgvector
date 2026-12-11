@@ -114,6 +114,7 @@ def every_lab_done(reader_role, workshop_env, no_outside_calls):
     with connect() as db:
         db.execute("CREATE SCHEMA rag")
         db.execute("CREATE TABLE rag.documents (id bigint)")
+        db.execute("INSERT INTO rag.documents VALUES (1)")
         db.execute("CREATE SCHEMA analytics")
         db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
 
@@ -127,6 +128,7 @@ def labs_done_before(catalog_db, workshop_env, no_outside_calls, monkeypatch, re
             if lab > 2:
                 db.execute("CREATE SCHEMA rag")
                 db.execute("CREATE TABLE rag.documents (id bigint)")
+                db.execute("INSERT INTO rag.documents VALUES (1)")
             if lab > 4:
                 db.execute("CREATE SCHEMA analytics")
                 db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
@@ -218,6 +220,23 @@ def test_the_products_line_says_what_is_missing(catalog_db, workshop_env, capsys
     assert code == 1
     assert lines[2].startswith(f"{FAIL} Lab 1 products table: {error}. Fix: Run `uv run python")
     assert "`uv run python 01-pgvector-fundamentals/load_products.py`" in lines[2]
+
+
+@pytest.mark.parametrize(("lab", "mark", "line"), [("2", FAIL, 2), ("6", WARN, 3)])
+@pytest.mark.usefixtures("every_lab_done")
+def test_an_empty_documents_table_is_not_loaded_and_names_ingest(capsys, lab, mark, line):
+    with connect() as db:
+        db.execute("TRUNCATE rag.documents")
+
+    code, lines = run(lab, capsys)
+
+    assert code == (1 if mark == FAIL else 0)
+    suffix = " (optional)" if mark == WARN else ""
+    assert lines[line] == (
+        f"{mark} Lab 2 documents in rag.documents{suffix}: the rag.documents table is empty. "
+        "Fix: Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` "
+        "from the repository root."
+    )
 
 
 @pytest.mark.usefixtures("catalog_db", "workshop_env", "no_outside_calls")
