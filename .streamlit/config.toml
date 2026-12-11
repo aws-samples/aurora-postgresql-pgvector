@@ -66,6 +66,8 @@ blueBackgroundColor = "#E3EEF7"
 orangeTextColor = "#7A4600"
 orangeBackgroundColor = "#FBEFD9"
 grayTextColor = "#52606D"
+# Streamlit's light gray badge background, #F5F4F2, cannot be told from this page.
+grayBackgroundColor = "#DDE3E9"
 
 [theme.light.sidebar]
 backgroundColor = "#ECF1F5"

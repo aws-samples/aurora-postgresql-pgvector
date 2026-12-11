@@ -53,6 +53,29 @@ def test_both_themes_are_defined_and_no_base_overrides_the_system_setting():
         assert set(theme[mode]["sidebar"]) == {"backgroundColor", "secondaryBackgroundColor"}
 
 
+def relative_luminance(colour: str) -> float:
+    """Return the WCAG 2.2 relative luminance of a ``#RRGGBB`` colour."""
+    channels = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(first: str, second: str) -> float:
+    """Return the WCAG 2.2 contrast ratio of two ``#RRGGBB`` colours."""
+    lighter, darker = sorted(map(relative_luminance, (first, second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_the_gray_badge_stands_out_from_the_light_page_as_much_as_the_blue_one():
+    light = CONFIG["theme"]["light"]
+    page = light["backgroundColor"]
+
+    gray_badge = contrast(light["grayBackgroundColor"], page)
+
+    assert gray_badge >= contrast(light["blueBackgroundColor"], page)
+    assert contrast(light["grayTextColor"], light["grayBackgroundColor"]) >= 4.5
+
+
 def test_the_workshop_box_settings_stay_in_its_environment():
     assert set(CONFIG["server"]) == {"enableStaticServing", "maxUploadSize"}
     assert CONFIG["client"] == {"toolbarMode": "viewer"}
