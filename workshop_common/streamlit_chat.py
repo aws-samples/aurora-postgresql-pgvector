@@ -52,6 +52,8 @@ from workshop_common.streamlit_ui import (
 logging.getLogger("opentelemetry.context").setLevel(logging.CRITICAL)
 
 THINKING = "Thinking"
+# Markdown joins lines that no blank line separates, so a new message starts after a blank line.
+PARAGRAPH_BREAK = "\n\n"
 WAIT = "Wait for the answer to finish"
 ASK_AGAIN = "Ask the question again in a moment."
 AVATARS = {"user": USER_AVATAR, "assistant": ASSISTANT_AVATAR}
@@ -301,14 +303,27 @@ class _TurnCalls:
                     self.view.show(self.finished[-1:], first=len(self.finished), live=True)
 
 
+def add_text(text: str, chunk: str, new_message: bool) -> str:
+    """Return the answer ``text`` with the streamed ``chunk`` added.
+
+    The model can write a few words, such as what it will check first, in the message that calls
+    a tool, and the answer in a later message. The later message's text starts a new paragraph,
+    so those words stay on a line of their own instead of running into the answer.
+    """
+    if new_message and text:
+        text = f"{text.rstrip()}{PARAGRAPH_BREAK}"
+    return text + chunk
+
+
 async def stream_answer(
     agent, question: str, calls_box, answer_box, view: ToolCallView
 ) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and render each tool call as it finishes.
 
-    The answer streams token by token with the breathing dot after it. While tools run, the
-    live label names them, from Strands' hooks as each call starts and ends, so calls that run
-    at once are named together; when none runs and no new text has come, it reads Thinking.
+    The answer streams token by token with the breathing dot after it. Text from a later model
+    message starts a new paragraph (see ``add_text``). While tools run, the live label names
+    them, from Strands' hooks as each call starts and ends, so calls that run at once are named
+    together; when none runs and no new text has come, it reads Thinking.
 
     A stop or rerun that reaches a hook (see ``ToolWatch``) is raised here once no tool use
     awaits its result, so the agent's history stays one Bedrock accepts and the model is not
@@ -329,12 +344,15 @@ async def stream_answer(
     watch.new_turn()
     calls = _TurnCalls(watch, calls_box, view)
     text = ""
+    new_message = False
     watch.on_change = lambda uses: answer_box.working(view.running(uses))
     try:
         async for event in agent.stream_async(question):
             if "data" in event and watch.stopped is None:
-                text += event["data"]
+                text = add_text(text, event["data"], new_message)
+                new_message = False
                 answer_box.stream(text)
+            new_message = new_message or "message" in event
             calls.take(event.get("message", {}))
             if watch.stopped is not None and not calls.awaited:
                 raise watch.stopped

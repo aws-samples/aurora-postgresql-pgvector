@@ -192,16 +192,48 @@ def test_the_stream_collects_the_text_and_each_tool_call():
         )
     )
 
-    assert text == "Looking done"
+    assert text == "Looking\n\n done"
     assert [found["outcome"] for found in calls] == ["1 result"]
     assert shown.steps == [(1, True, calls[0])]
     assert answer.mock_calls == [
         call.stream("Looking"),
         call.working("Running t"),
         call.working("Thinking"),
-        call.stream("Looking done"),
-        call.markdown("Looking done"),
+        call.stream("Looking\n\n done"),
+        call.markdown("Looking\n\n done"),
     ]
+
+
+def test_a_real_agent_s_words_before_a_tool_call_stay_a_paragraph_above_the_answer():
+    """Markdown joins lines without a blank line between them, so the break is a blank line."""
+    model = ScriptedModel(
+        ("text then tool", "I'll check the schemas first.", "lookup", {"query": "q"}),
+        ("text", "## Answer"),
+    )
+    agent = Agent(model=model, tools=[lookup], callback_handler=None)
+    answer = MagicMock()
+
+    text, _ = asyncio.run(
+        streamlit_chat.stream_answer(
+            agent, "q", Box(), answer, streamlit_chat.ToolCallView(Shown())
+        )
+    )
+
+    assert text == "I'll check the schemas first.\n\n## Answer"
+    assert answer.markdown.call_args_list == [call(text)]
+
+
+def test_an_answer_with_no_words_before_its_tool_call_starts_without_a_break():
+    model = ScriptedModel(("tool", "lookup", {"query": "q"}), ("text", "Done."))
+    agent = Agent(model=model, tools=[lookup], callback_handler=None)
+
+    text, _ = asyncio.run(
+        streamlit_chat.stream_answer(
+            agent, "q", Box(), MagicMock(), streamlit_chat.ToolCallView(Shown())
+        )
+    )
+
+    assert text == "Done."
 
 
 def test_the_label_names_the_calls_still_running_and_says_thinking_when_none_are():
