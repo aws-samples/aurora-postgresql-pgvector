@@ -178,9 +178,26 @@ psql -c 'SELECT count(*) FROM lake.order_lines'
 psql -c "EXPLAIN (VERBOSE) SELECT status, sum(quantity * unit_price) FROM lake.order_lines WHERE ordered_at >= '2025-10-01' GROUP BY status"
 ```
 
-Run the same aggregate twice in one `psql` session, then
-`SELECT * FROM aurora_analytics_stat_statements()` to see the bytes read from Amazon S3 the first
-time and the cache hits the second time.
+`aurora_analytics_stat_statements()` counts, for each statement on the cluster, the bytes read
+from Amazon S3 (`analytics_remote_read_bytes`), the bytes served from the instance's cache
+(`analytics_cache_hit_bytes`) and the S3 requests (`analytics_get_request_count`). In one `psql`
+session, run the aggregate, then read its row:
+
+```sql
+SELECT status, sum(quantity * unit_price) FROM lake.order_lines WHERE ordered_at >= '2025-10-01' GROUP BY status;
+\x auto
+SELECT query, calls, analytics_remote_read_bytes, analytics_cache_hit_bytes, analytics_get_request_count
+FROM aurora_analytics_stat_statements()
+WHERE query ILIKE 'SELECT status%lake.order_lines%';
+```
+
+The `WHERE` clause keeps only the aggregate's row, and leaves out every other statement on the
+cluster, this one included. Run the aggregate and the statistics query again. Each counter adds
+up over the runs. In a test walk, the row read `calls` 1, 1,606 bytes from S3, 107,917 bytes from
+the cache and 1 GET request after the first run, and 2, 3,212, 215,834 and 2 after the second. So
+each run read 1,606 bytes from S3 in one GET request and 107,917 bytes from the cache. The files
+were already in the cache before the first run, because `seed_orders.py` and the count above read
+the lake.
 
 ### Check the read-only layers yourself
 
