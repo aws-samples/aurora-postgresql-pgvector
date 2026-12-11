@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 from botocore.exceptions import NoCredentialsError
+from conftest import tool_hook
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 from strands.models import Model
 from strands.types.exceptions import SessionException
@@ -66,13 +67,6 @@ class FakeCache:
 
 SENTENCE = {"id": 4, "content": "Trains leave every 10 minutes.", "category": "transport"}
 SEARCH_RESULT = json.dumps({"results": [{**SENTENCE, "distance": 0.214}]})
-
-
-async def tool_hook(agent, event_type, use):
-    """Fire a Strands tool hook for ``use`` on ``agent``, as the tool executor does."""
-    extra = {"result": {"toolUseId": use["toolUseId"]}} if event_type is AfterToolCallEvent else {}
-    event = event_type(agent=agent, selected_tool=None, tool_use=use, invocation_state={}, **extra)
-    await agent.hooks.invoke_callbacks_async(event)
 
 
 class FakeAgent:

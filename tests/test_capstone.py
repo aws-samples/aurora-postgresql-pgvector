@@ -6,7 +6,6 @@ server by a stub tool provider, so the tests run offline.
 
 import asyncio
 import importlib
-import json
 import sys
 from pathlib import Path
 from threading import get_ident
@@ -15,8 +14,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
+from conftest import ScriptedModel
 from strands import tool
-from strands.models import Model
 from strands.tools.tool_provider import ToolProvider
 from strands.types.exceptions import SessionException, ToolProviderException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
@@ -27,59 +26,7 @@ from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 LAB = "06-capstone-multi-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 MODULES = ("orchestrator", "specialists", "app")
-USAGE = {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
 UNREADABLE_PORT = "1"
-
-
-class ScriptedModel(Model):
-    """A model that plays a script: each request takes the next step.
-
-    A step is ``("tool", name, input)``, ``("tools", [(name, input), ...])`` or
-    ``("text", words)``. The model records the tool names and the messages of every request.
-    """
-
-    def __init__(self, *steps, on_request=None):
-        self.steps = list(steps)
-        self.requests = []
-        self.on_request = on_request
-
-    def update_config(self, **model_config):
-        return None
-
-    def get_config(self):
-        return {}
-
-    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
-        raise AssertionError("structured output is not used")
-        yield
-
-    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
-        self.requests.append(
-            SimpleNamespace(
-                tools=[spec["name"] for spec in tool_specs or []],
-                messages=json.dumps(messages, default=str),
-            )
-        )
-        if self.on_request:
-            self.on_request()
-        kind, *rest = self.steps.pop(0)
-        yield {"messageStart": {"role": "assistant"}}
-        if kind == "text":
-            yield {"contentBlockStart": {"start": {}}}
-            yield {"contentBlockDelta": {"delta": {"text": rest[0]}}}
-            yield {"contentBlockStop": {}}
-            stop = "end_turn"
-        else:
-            calls = rest[0] if kind == "tools" else [tuple(rest)]
-            for number, (name, arguments) in enumerate(calls):
-                start = {"toolUseId": f"use-{len(self.requests)}-{number}", "name": name}
-                yield {"contentBlockStart": {"start": {"toolUse": start}}}
-                delta = {"toolUse": {"input": json.dumps(arguments)}}
-                yield {"contentBlockDelta": {"delta": delta}}
-                yield {"contentBlockStop": {}}
-            stop = "tool_use"
-        yield {"messageStop": {"stopReason": stop}}
-        yield {"metadata": {"usage": USAGE, "metrics": {"latencyMs": 10}}}
 
 
 class Providers(ToolProvider):
