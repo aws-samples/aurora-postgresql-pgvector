@@ -6,9 +6,12 @@ Which of the two inputs shows is CSS keyed to the script's run state, which AppT
 the browser run in the report covers it.
 """
 
+from streamlit.elements.lib.utils import user_key_from_element_id
 from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1.element_tree import Block
 
 from workshop_common import streamlit_chat
+from workshop_common.streamlit_ui import LIVE_KEY
 
 TIMEOUT = 30
 RUNNING_STATES = ("running", "rerunRequested", "stopRequested")
@@ -58,6 +61,58 @@ def chat_page(fail_with: str):
         streamlit_chat.ask(st, agent, question, transcript, stream)
 
     streamlit_chat.take_question(st, "Ask a question", answer)
+
+
+def streaming_page(stop_while_streaming: bool):
+    """A page that asks once through the shared ``ask``; it can stop while the answer streams."""
+    import streamlit as st
+
+    from workshop_common import streamlit_chat
+
+    class Agent:
+        def __init__(self):
+            self.messages = []
+
+    async def stream(agent, question, calls_box, answer_box):
+        answer_box.stream("It is")
+        if stop_while_streaming:
+            st.stop()
+        answer_box.stream("It is six")
+        return "It is six.", []
+
+    transcript = st.session_state.setdefault("transcript", [])
+    streamlit_chat.ask(st, Agent(), "How many copies?", transcript, stream)
+
+
+def keyed_blocks(node, key: str) -> list[Block]:
+    """Return the blocks under ``node`` that a container keyed ``key`` drew."""
+    found = []
+    proto_id = getattr(getattr(node, "proto", None), "id", "")
+    if isinstance(node, Block) and proto_id and user_key_from_element_id(proto_id) == key:
+        found.append(node)
+    for child in getattr(node, "children", {}).values():
+        found.extend(keyed_blocks(child, key))
+    return found
+
+
+def test_while_the_answer_streams_it_sits_in_the_live_container_with_the_dot():
+    app = AppTest.from_function(
+        streaming_page, kwargs={"stop_while_streaming": True}, default_timeout=TIMEOUT
+    ).run()
+
+    [live] = keyed_blocks(app.main, LIVE_KEY)
+    assert [text.value for text in live.markdown] == ["It is"]
+    assert not app.exception
+
+
+def test_once_the_answer_ends_only_its_text_is_left():
+    app = AppTest.from_function(
+        streaming_page, kwargs={"stop_while_streaming": False}, default_timeout=TIMEOUT
+    ).run()
+
+    assert keyed_blocks(app.main, LIVE_KEY) == []
+    assert [text.value for text in app.markdown] == ["How many copies?", "It is six."]
+    assert not app.exception
 
 
 def submitted(script, question: str, **kwargs) -> AppTest:
