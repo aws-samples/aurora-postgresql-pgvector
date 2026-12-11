@@ -161,11 +161,7 @@ def test_the_agent_is_built_once_per_session(lab, monkeypatch):
     assert built == [1]
 
 
-def labels(lab) -> list[tuple[str, bool]]:
-    return [(c.args[0], c.kwargs["expanded"]) for c in lab.app.st.expander.call_args_list]
-
-
-def test_each_step_shows_the_sql_statement_then_the_rows(lab):
+def test_each_step_shows_the_sql_statement_then_the_rows(lab, expander_labels):
     sql = "SELECT category, sum(line_revenue)\nFROM analytics.order_lines\nGROUP BY 1"
     calls = [
         {
@@ -186,7 +182,7 @@ def test_each_step_shows_the_sql_statement_then_the_rows(lab):
 
     lab.app.show_tool_calls(calls, first=1, live=True)
 
-    assert labels(lab) == [
+    assert expander_labels(lab.app.st) == [
         (
             ":gray[1] `run_query` :gray[SELECT category, sum(line\\_revenue) FROM "
             "analytics.order\\_lines GROUP BY...] :blue-badge[live] :blue-badge[1 row] "
@@ -221,7 +217,7 @@ def test_rows_that_are_not_all_objects_show_as_json_since_they_make_no_table(lab
     assert lab.app.st.json.call_args_list[0] == call(rows)
 
 
-def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab):
+def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab, expander_labels):
     calls = [
         {
             "name": "run_query",
@@ -254,7 +250,7 @@ def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab):
 
     lab.app.show_tool_calls(calls)
 
-    shown = [label for label, _ in labels(lab)]
+    shown = [label for label, _ in expander_labels(lab.app.st)]
     assert shown[0].endswith(":blue-badge[live] :blue-badge[1 row]")
     assert shown[1].endswith(":violet-badge[lake] :blue-badge[1 row]")
     assert shown[2].endswith(":gray-badge[live + lake] :blue-badge[2 rows]")
@@ -263,7 +259,7 @@ def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab):
     )
 
 
-def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab):
+def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab, expander_labels):
     found = {
         "name": "run_query",
         "input": {"sql": "DELETE FROM analytics.orders"},
@@ -273,7 +269,7 @@ def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab):
 
     lab.app.show_tool_calls([found])
 
-    assert labels(lab)[0][0].endswith(
+    assert expander_labels(lab.app.st)[0][0].endswith(
         ":blue-badge[live] :red-badge[error\\: permission denied for view orders]"
     )
     lab.app.st.error.assert_called_once_with("permission denied for view orders")

@@ -171,9 +171,7 @@ def show_details(call: dict) -> None:
     streamlit_ui.show_raw(st, call)
 
 
-def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each tool call as a numbered step; the live turn's first step opens."""
-    streamlit_ui.show_steps(st, calls, step_label, show_details, first=first, live=live)
+show_tool_calls = streamlit_ui.tool_steps(lambda: st, step_label, show_details)
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:

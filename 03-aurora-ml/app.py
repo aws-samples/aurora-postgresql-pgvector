@@ -51,12 +51,7 @@ def current_agent():
     return st.session_state["agent"]
 
 
-def step_label(number: int, call: dict) -> str:
-    """Return the step's label: number, tool, its query or movie id, outcome and duration."""
-    argument = str(call["input"].get("query", call["input"].get("movie_id", "")))
-    return streamlit_ui.step_label(
-        number, call, argument, [streamlit_ui.outcome_badge(call["outcome"])]
-    )
+step_label = streamlit_ui.outcome_step_label("query", "movie_id")
 
 
 def movie_row(movie: dict, with_distance: bool) -> dict:
@@ -91,9 +86,7 @@ def show_details(call: dict) -> None:
     streamlit_ui.show_raw(st, call)
 
 
-def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each tool call as a numbered step; the live turn's first step opens."""
-    streamlit_ui.show_steps(st, calls, step_label, show_details, first=first, live=live)
+show_tool_calls = streamlit_ui.tool_steps(lambda: st, step_label, show_details)
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:

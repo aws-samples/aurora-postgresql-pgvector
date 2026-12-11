@@ -112,19 +112,14 @@ def sidebar() -> None:
         streamlit_ui.caption(st, MODEL_LINE)
 
 
-def step_label(number: int, call: dict) -> str:
-    """Return the step's label: number, specialist, its question, outcome and duration."""
-    question = str(call["input"].get("question", ""))
-    return streamlit_ui.step_label(
-        number, call, question, [streamlit_ui.outcome_badge(call["outcome"])]
-    )
+step_label = streamlit_ui.outcome_step_label("question")
 
 
 def inner_call_line(inner: dict) -> str:
     """Return one of the specialist's own tool calls as a line: tool, main argument, outcome."""
     arguments = inner["input"]
-    argument = next((arguments[key] for key in ARGUMENT_KEYS if arguments.get(key)), None)
-    shown = streamlit_ui.shorten(argument if argument else json.dumps(arguments))
+    argument = streamlit_ui.main_argument(arguments, ARGUMENT_KEYS)
+    shown = streamlit_ui.shorten(argument or json.dumps(arguments))
     return (
         f"`{inner['name']}` :gray[{streamlit_ui.escape(shown)}] "
         f"{streamlit_ui.outcome_badge(inner['outcome'])}"

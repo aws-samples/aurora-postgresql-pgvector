@@ -603,7 +603,7 @@ def test_the_app_says_which_memory_it_uses(lab):
 
 
 def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
-    lab, monkeypatch, shown_captions
+    lab, monkeypatch, shown_captions, expander_labels
 ):
     orchestrator = ScriptedModel(("tool", "ask_catalog", {"question": "q"}), ("text", "done"))
     specialist = ScriptedModel(("tool", "search_products", {"query": "q"}), ("text", "id 42"))
@@ -619,14 +619,10 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
     assert calls[1]["result"]["input_tokens"] == 200
     assert calls[1]["outcome"].endswith("orchestrator tokens: 200 input, 40 output")
     assert type(calls[0]["ms"]) is int and "ms" not in calls[1]
-    [(label, expanded)] = labels(lab)
+    [(label, expanded)] = expander_labels(lab.app.st)
     assert label.startswith(":gray[1] `ask_catalog` :gray[q] :blue-badge[1 tool call, 1 source] ")
     assert expanded is True
     assert shown_captions(lab.app.st)[-1] == f"Orchestrator turn: {calls[1]['outcome']}"
-
-
-def labels(lab) -> list[tuple[str, bool]]:
-    return [(c.args[0], c.kwargs["expanded"]) for c in lab.app.st.expander.call_args_list]
 
 
 def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
@@ -650,7 +646,9 @@ def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
 ZERO = ":orange-badge[0 rows]"
 
 
-def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer(lab):
+def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer(
+    lab, expander_labels
+):
     result = {
         "answer": "Revenue grew **12%**.",
         "tool_calls": [
@@ -675,7 +673,7 @@ def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer
 
     lab.app.show_tool_calls(calls, first=1, live=True)
 
-    assert labels(lab) == [
+    assert expander_labels(lab.app.st) == [
         (
             ":gray[1] `ask_analytics` :gray[Revenue?] :blue-badge[2 tool calls, 2 sources] "
             ":gray[2.4 s]",
@@ -696,7 +694,7 @@ def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer
     ]
 
 
-def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab, shown_captions):
+def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab, shown_captions, expander_labels):
     call = {
         "name": "ask_catalog",
         "input": {"question": "Desks?"},
@@ -706,7 +704,7 @@ def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab, shown_captions):
 
     lab.app.show_tool_calls([call])
 
-    assert labels(lab) == [
+    assert expander_labels(lab.app.st) == [
         (":gray[1] `ask_catalog` :gray[Desks?] :orange-badge[0 tool calls, 0 sources]", False)
     ]
     assert shown_captions(lab.app.st) == []

@@ -200,16 +200,14 @@ def search_call(result: dict, **extra) -> dict:
     return {**found, "result": result, "outcome": "unused", **extra}
 
 
-def labels(app) -> list[tuple[str, bool]]:
-    return [(c.args[0], c.kwargs["expanded"]) for c in app.st.expander.call_args_list]
-
-
-def test_a_search_step_shows_the_chunk_count_the_nearest_distance_and_the_duration(app):
+def test_a_search_step_shows_the_chunk_count_the_nearest_distance_and_the_duration(
+    app, expander_labels
+):
     found = search_call({"results": [chunk(0.25, number=23), chunk(0.182)]}, ms=38)
 
     app.show_tool_calls([found], first=1, live=True)
 
-    assert labels(app) == [
+    assert expander_labels(app.st) == [
         (
             ":gray[1] `search_documents` :gray[Aurora copies] "
             ":blue-badge[2 chunks, nearest 0.182] :gray[38 ms]",
@@ -234,7 +232,7 @@ def test_a_search_step_shows_the_chunk_count_the_nearest_distance_and_the_durati
     )
 
 
-def test_a_knowledge_base_step_shows_passages_by_score(app):
+def test_a_knowledge_base_step_shows_passages_by_score(app, expander_labels):
     passage = "word " * 40
     found = {
         "name": "retrieve_from_knowledge_base",
@@ -251,7 +249,7 @@ def test_a_knowledge_base_step_shows_passages_by_score(app):
 
     app.show_tool_calls([found], first=2, live=True)
 
-    assert labels(app) == [
+    assert expander_labels(app.st) == [
         (
             ":gray[2] `retrieve_from_knowledge_base` :gray[VACUUM options] "
             ":blue-badge[2 passages, best score 0.710] :gray[1.4 s]",
@@ -271,36 +269,36 @@ def test_a_knowledge_base_step_shows_passages_by_score(app):
     )
 
 
-def test_one_chunk_is_singular(app):
+def test_one_chunk_is_singular(app, expander_labels):
     app.show_tool_calls([search_call({"results": [chunk(0.3)]})])
 
-    assert ":blue-badge[1 chunk, nearest 0.300]" in labels(app)[0][0]
+    assert ":blue-badge[1 chunk, nearest 0.300]" in expander_labels(app.st)[0][0]
 
 
-def test_zero_results_show_an_orange_badge_and_no_table(app):
+def test_zero_results_show_an_orange_badge_and_no_table(app, expander_labels):
     found = search_call({"results": []}, outcome="0 results", ms=12)
 
     app.show_tool_calls([found])
 
-    assert labels(app)[0][0].endswith(":orange-badge[0 results] :gray[12 ms]")
+    assert expander_labels(app.st)[0][0].endswith(":orange-badge[0 results] :gray[12 ms]")
     app.st.dataframe.assert_not_called()
 
 
-def test_an_error_shows_a_red_badge_and_the_error_with_its_fix(app):
+def test_an_error_shows_a_red_badge_and_the_error_with_its_fix(app, expander_labels):
     result = {"error": "the rag.documents table is empty", "fix": "Run `ingest.py`."}
     found = search_call(result, outcome="error: the rag.documents table is empty", ms=5)
 
     app.show_tool_calls([found])
 
-    assert ":red-badge[error\\: the rag.documents table is empty]" in labels(app)[0][0]
+    assert ":red-badge[error\\: the rag.documents table is empty]" in expander_labels(app.st)[0][0]
     app.st.error.assert_called_once_with("the rag.documents table is empty\n\nRun `ingest.py`.")
     app.st.dataframe.assert_not_called()
 
 
-def test_a_replayed_turn_without_durations_is_collapsed_and_shows_no_duration(app):
+def test_a_replayed_turn_without_durations_is_collapsed_and_shows_no_duration(app, expander_labels):
     app.show_tool_calls([search_call({"results": [chunk(0.182)]})])
 
-    label, expanded = labels(app)[0]
+    label, expanded = expander_labels(app.st)[0]
     assert label.endswith(":blue-badge[1 chunk, nearest 0.182]")
     assert expanded is False
 

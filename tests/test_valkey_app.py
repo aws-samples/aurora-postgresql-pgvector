@@ -475,18 +475,14 @@ def test_a_new_conversation_starts_a_new_session(lab, monkeypatch):
     assert lab.app.st.session_state["transcript"] == []
 
 
-def labels(lab) -> list[tuple[str, bool]]:
-    return [(c.args[0], c.kwargs["expanded"]) for c in lab.app.st.expander.call_args_list]
-
-
 def cache_label(badge: str) -> str:
     return f":gray[1] `semantic_cache` :gray[{QUESTION}] {badge}"
 
 
-def test_a_hit_is_one_open_step_with_a_green_badge_and_the_matched_question(lab):
+def test_a_hit_is_one_open_step_with_a_green_badge_and_the_matched_question(lab, expander_labels):
     run(lab, FakeCache(lab.hit))
 
-    [(label, expanded)] = labels(lab)
+    [(label, expanded)] = expander_labels(lab.app.st)
     assert label.startswith(cache_label(":green-badge[hit, similarity 0.97, "))
     assert label.endswith(" ms]") and expanded is True
     rows = lab.app.st.dataframe.call_args.args[0]
@@ -500,10 +496,12 @@ def test_a_hit_is_one_open_step_with_a_green_badge_and_the_matched_question(lab)
     )
 
 
-def test_a_miss_is_gray_then_the_agents_steps_then_its_timing_last(lab):
+def test_a_miss_is_gray_then_the_agents_steps_then_its_timing_last(lab, expander_labels):
     run(lab, FakeCache(lab.far_miss))
 
-    [(cache, cache_open), (search, search_open), (timing, timing_open)] = labels(lab)
+    [(cache, cache_open), (search, search_open), (timing, timing_open)] = expander_labels(
+        lab.app.st
+    )
     assert cache.startswith(
         cache_label(":gray-badge[miss, nearest stored question at similarity 0.85 (needs 0.90), ")
     )
@@ -520,34 +518,34 @@ def test_a_miss_is_gray_then_the_agents_steps_then_its_timing_last(lab):
     ]
 
 
-def test_an_empty_cache_is_a_gray_miss_with_no_question_to_show(lab):
+def test_an_empty_cache_is_a_gray_miss_with_no_question_to_show(lab, expander_labels):
     run(lab, FakeCache(lab.empty_miss))
 
-    assert labels(lab)[0][0].startswith(
+    assert expander_labels(lab.app.st)[0][0].startswith(
         cache_label(":gray-badge[miss, the cache holds no question yet, ")
     )
     assert len(lab.app.st.dataframe.call_args_list) == 1
 
 
-def test_a_cache_error_is_red_and_shows_the_reason_in_full(lab):
+def test_a_cache_error_is_red_and_shows_the_reason_in_full(lab, expander_labels):
     error = ValkeyConnectionError(REFUSED)
 
     run(lab, FakeCache(lab.far_miss, lookup_error=error))
 
     outcome = f"error: {SHOWN_REASON}; asked the agent instead"
-    assert labels(lab)[0][0] == cache_label(streamlit_ui.badge("red", outcome))
-    assert labels(lab)[0][0].endswith("...]")
+    assert expander_labels(lab.app.st)[0][0] == cache_label(streamlit_ui.badge("red", outcome))
+    assert expander_labels(lab.app.st)[0][0].endswith("...]")
     lab.app.st.error.assert_called_once_with(f"{SHOWN_REASON}; asked the agent instead")
 
 
-def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab):
+def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab, expander_labels):
     outcome = run(lab, FakeCache(lab.far_miss))
     replayed = [{key: value for key, value in c.items() if key != "ms"} for c in outcome.calls]
     lab.app.st.expander.reset_mock()
 
     lab.app.show_tool_calls(replayed)
 
-    shown = labels(lab)
+    shown = expander_labels(lab.app.st)
     assert [label.split(" ")[:2] for label, _ in shown] == [
         [":gray[1]", "`semantic_cache`"],
         [":gray[2]", "`search_travel_knowledge`"],

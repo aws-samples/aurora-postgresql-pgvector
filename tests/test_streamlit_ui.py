@@ -199,3 +199,30 @@ def test_a_fraction_column_is_a_bar_from_0_to_1_with_three_decimals_unless_told(
         call("Similarity", help="Higher is closer", min_value=0.0, max_value=1.0, format="%.2f"),
     ]
     assert distance is similarity is st.column_config.ProgressColumn.return_value
+
+
+def test_a_steps_view_draws_with_the_st_it_finds_at_each_call():
+    first, second = MagicMock(), MagicMock()
+    current = [first]
+    details = MagicMock()
+    show = streamlit_ui.tool_steps(lambda: current[0], lambda number, c: str(number), details)
+
+    show([{"name": "a"}], live=True)
+    current[0] = second
+    show([{"name": "b"}], first=2)
+
+    first.expander.assert_called_once_with("1", expanded=True)
+    second.expander.assert_called_once_with("2", expanded=False)
+    assert details.call_args_list == [call({"name": "a"}), call({"name": "b"})]
+
+
+def test_an_outcome_step_label_shows_the_first_input_that_has_a_value():
+    label = streamlit_ui.outcome_step_label("query", "movie_id")
+
+    by_query = label(1, {"name": "t", "input": {"query": "heist"}, "outcome": "2 results"})
+    by_id = label(2, {"name": "t", "input": {"query": "", "movie_id": 0}, "outcome": "summary"})
+    neither = label(3, {"name": "t", "input": {}, "outcome": "error: x"})
+
+    assert by_query == ":gray[1] `t` :gray[heist] :blue-badge[2 results]"
+    assert by_id == ":gray[2] `t` :gray[0] :blue-badge[summary]"
+    assert neither == ":gray[3] `t` :red-badge[error\\: x]"

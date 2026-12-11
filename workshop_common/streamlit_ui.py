@@ -8,6 +8,7 @@ in ``.streamlit/config.toml`` that is active in the browser gives its shade.
 
 import re
 from collections.abc import Callable, Sequence
+from typing import Any
 
 LABEL_CHARS = 70
 USER_AVATAR = ":material/person:"
@@ -78,6 +79,24 @@ def step_label(number: int, call: dict, argument: str, badges: Sequence[str]) ->
     return " ".join(parts)
 
 
+def main_argument(arguments: dict, keys: Sequence[str]) -> str:
+    """Return the first of ``keys`` that ``arguments`` holds with a value, as text, else ``""``."""
+    return next((str(arguments[key]) for key in keys if arguments.get(key) not in (None, "")), "")
+
+
+def outcome_step_label(*keys: str) -> StepLabel:
+    """Return a step label that shows the call's main argument and its outcome as a badge.
+
+    The main argument is the first input among ``keys`` that has a value.
+    """
+
+    def label(number: int, call: dict) -> str:
+        argument = main_argument(call["input"], keys)
+        return step_label(number, call, argument, [outcome_badge(call["outcome"])])
+
+    return label
+
+
 def show_steps(
     st,
     calls: list[dict],
@@ -103,6 +122,24 @@ def show_steps(
         failed = outcome_color(call.get("outcome", "")) == "red"
         with st.expander(label(number, call), expanded=live and (number == 1 or failed)):
             details(call)
+
+
+def tool_steps(
+    streamlit: Callable[[], Any], label: StepLabel, details: StepDetails
+) -> Callable[..., None]:
+    """Return a lab's ``show_tool_calls(calls, first=1, live=False)``, drawn by ``show_steps``.
+
+    Args:
+        streamlit: Returns the lab's ``st``. It is looked up at each call, so a test that
+            replaces the lab's ``st`` with a recording double sees what is drawn.
+        label: Returns the expander label for a step number and a call.
+        details: Draws a call's details inside its expander.
+    """
+
+    def show(calls: list[dict], first: int = 1, live: bool = False) -> None:
+        show_steps(streamlit(), calls, label, details, first=first, live=live)
+
+    return show
 
 
 def show_error(st, result: dict) -> None:

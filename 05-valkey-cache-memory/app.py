@@ -201,9 +201,7 @@ def show_details(call: dict) -> None:
     streamlit_ui.show_raw(st, call)
 
 
-def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each call as a numbered step; the live turn's first step, the cache check, opens."""
-    streamlit_ui.show_steps(st, calls, step_label, show_details, first=first, live=live)
+show_tool_calls = streamlit_ui.tool_steps(lambda: st, step_label, show_details)
 
 
 def _milliseconds(started: float) -> int:

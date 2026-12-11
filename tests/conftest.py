@@ -150,6 +150,19 @@ def load_lab_module():
 
 
 @pytest.fixture
+def expander_labels():
+    """Return a reader of the step expanders a recording Streamlit double drew, in order.
+
+    Each step is its label and whether it opened expanded.
+    """
+
+    def labels(st) -> list[tuple[str, bool]]:
+        return [(c.args[0], c.kwargs["expanded"]) for c in st.expander.call_args_list]
+
+    return labels
+
+
+@pytest.fixture
 def shown_captions():
     """Return a reader of the captions a recording Streamlit double drew, in order.
 
