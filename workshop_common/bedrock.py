@@ -26,12 +26,8 @@ from strands.models import BedrockModel, CacheConfig
 from strands.types.exceptions import ModelThrottledException
 
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
+from workshop_common.restart import RESTART_WITH
 
-# A running command or app keeps the environment it started with, so a changed variable takes
-# effect only after a restart from the terminal that started it. Each fix says so in these words.
-RESTART_WITH = (
-    "in the terminal that started this command or app, stop it, run {command}, then start it again"
-)
 NO_REGION_ERROR = "No AWS Region is set, so the labs do not know where to call Amazon Bedrock"
 # region() reads the AWS configuration on every call, so an app sees a new configured Region at
 # its next page load, without a restart.
