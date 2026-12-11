@@ -146,8 +146,8 @@ MARKETPLACE_PERMISSIONS = (
 def test_set_up_once_names_what_the_marketplace_subscription_needs_and_no_form():
     """Serverless models are on by default, and the first call to Claude subscribes the account.
 
-    AWS's guide asks for Anthropic's use case form only for models earlier than Claude Opus 4.7,
-    so no README asks for it, nor for Bedrock model access.
+    AWS's guide asks for Anthropic's use case form only for older Anthropic models, not for
+    Claude Sonnet 5.5 or Claude Haiku 5.5, so no README asks for it, nor for Bedrock model access.
     """
     section = README.read_text(encoding="utf-8").split("\n## Set up once\n", 1)[1]
     section = " ".join(section.split("\n## ", 1)[0].split())

@@ -67,8 +67,8 @@ MARKETPLACE = "aws marketplace"
 # required AWS Marketplace actions", or "not authorized to perform: aws-marketplace:Subscribe".
 MARKETPLACE_PERMISSIONS = ("marketplace actions", "aws-marketplace:")
 # AWS's guide ("Request access to models") asks for Anthropic's one-time use case form only for
-# Anthropic models earlier than Claude Opus 4.7, so the labs' models need none. Bedrock can still
-# answer FTUFormNotFilled, so the fix says what to do then. The model catalog lists models by name.
+# older Anthropic models, not for Claude Sonnet 5.5 or Claude Haiku 5.5. Bedrock can still answer
+# FTUFormNotFilled, so the fix says what to do then. The model catalog lists models by name.
 USE_CASE_FORM_FIX = (
     "Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit it from "
     "the model catalog: in the Amazon Bedrock console, open {model_name} in the playground and "
