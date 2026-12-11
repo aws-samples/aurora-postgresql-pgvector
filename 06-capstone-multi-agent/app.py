@@ -34,7 +34,7 @@ from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 from workshop_common.valkey_connection import VALKEY_ERRORS, valkey_cause, valkey_problem
 
 TURN = "turn"
-TITLE = "Lab 6: Capstone: Multi-Agent Assistant"
+TITLE = "Capstone: Multi-Agent Assistant"
 CAPTION = (
     "An orchestrator agent asks specialist agents about products, documents and orders, "
     "then answers from what they return."

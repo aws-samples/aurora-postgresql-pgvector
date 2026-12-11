@@ -793,17 +793,17 @@ def test_the_app_says_it_is_checking_valkey_before_it_connects(lab):
     lab.app.st.spinner.assert_called_once_with("Checking Valkey…")
 
 
-def test_the_page_and_its_title_name_lab_6(lab, shown_captions):
+def test_the_page_names_lab_6_once_above_the_title(lab, shown_captions):
     lab.app.st.chat_input.return_value = None
     lab.app.st.button.return_value = False
     lab.app.main()
 
     st = lab.app.st
     st.set_page_config.assert_called_once_with(
-        page_title="Lab 6: Capstone: Multi-Agent Assistant", layout="centered"
+        page_title="Capstone: Multi-Agent Assistant", layout="centered"
     )
     st.markdown.assert_any_call(":primary[Lab 6]")
-    st.title.assert_called_once_with("Lab 6: Capstone: Multi-Agent Assistant")
+    st.title.assert_called_once_with("Capstone: Multi-Agent Assistant")
     captions = shown_captions(st)
     assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
     for name, _ in lab.app.SPECIALISTS:
