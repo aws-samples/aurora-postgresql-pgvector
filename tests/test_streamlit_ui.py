@@ -1,5 +1,6 @@
 """Tests for the shared look of the lab apps, with Streamlit replaced by a recording double."""
 
+import re
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -264,6 +265,28 @@ def test_several_running_tools_read_as_the_verb_and_their_distinct_names():
     assert streamlit_ui.running_label(specialists, {}, "Asking") == "Asking ask\\_a and ask\\_b"
     assert streamlit_ui.running_label(three, {}, "Asking") == "Asking ask\\_a, ask\\_b and ask\\_c"
     assert streamlit_ui.running_label(twice, {}) == "Running run\\_query"
+
+
+def css_rules(css):
+    """Return each innermost CSS rule as (selector, declarations), with no nested braces."""
+    return [(selector.strip(), body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+
+def top_level(selector):
+    """Return the selector with every parenthesised part removed."""
+    while "(" in selector:
+        selector = re.sub(r"\([^()]*\)", "", selector)
+    return selector
+
+
+def test_a_stream_that_ends_in_a_table_or_code_block_has_the_dot_on_a_line_below_it():
+    below = [(s, body) for s, body in css_rules(streamlit_ui.BREATHING_CSS) if ":has(" in s]
+
+    [(selector, moving), (_, reduced)] = below
+    assert ":last-child:not(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol)" in selector
+    assert "display: block" in moving and "animation: pgv-breathe" in moving
+    assert "animation: none" in reduced
+    assert all("," not in top_level(s) for s, _ in below), "keep :has() out of the inline rule"
 
 
 def test_the_breathing_css_is_one_static_style_block_that_stops_for_reduced_motion():

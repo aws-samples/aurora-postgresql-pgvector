@@ -17,30 +17,41 @@ BRAND = ":material/database: **pgvector workshop**"
 MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>!|~$:&])")
 DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
 LIVE_KEY = "pgv-live"
+_MARKDOWN = f".st-key-{LIVE_KEY} [data-testid='stMarkdownContainer']"
 _DOT_AFTER = (
-    f".st-key-{LIVE_KEY} [data-testid='stMarkdownContainer'] > "
-    ":is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,\n"
-    f".st-key-{LIVE_KEY} [data-testid='stMarkdownContainer'] > "
-    ":is(ul, ol):last-child > li:last-child::after"
+    f"{_MARKDOWN} > :is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,\n"
+    f"{_MARKDOWN} > :is(ul, ol):last-child > li:last-child::after"
 )
+_DOT_BELOW = (
+    f"{_MARKDOWN}:has(> :last-child:not(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol))::after"
+)
+_DOT = """content: "";
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background-color: currentColor;
+  animation: pgv-breathe 1.6s ease-in-out infinite;"""
 BREATHING_CSS = f"""<style>
 @keyframes pgv-breathe {{
   0%, 100% {{ opacity: 1; transform: scale(1); }}
   50% {{ opacity: 0.55; transform: scale(0.7); }}
 }}
 {_DOT_AFTER} {{
-  content: "";
+  {_DOT}
   display: inline-block;
-  width: 0.55em;
-  height: 0.55em;
   margin-left: 0.4em;
-  border-radius: 50%;
-  background-color: currentColor;
   vertical-align: 0.05em;
-  animation: pgv-breathe 1.6s ease-in-out infinite;
+}}
+{_DOT_BELOW} {{
+  {_DOT}
+  display: block;
+  margin-top: 0.4em;
 }}
 @media (prefers-reduced-motion: reduce) {{
   {_DOT_AFTER} {{
+    animation: none;
+  }}
+  {_DOT_BELOW} {{
     animation: none;
   }}
 }}
