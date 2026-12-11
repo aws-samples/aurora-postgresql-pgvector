@@ -144,8 +144,10 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
 
    Each tool call is a numbered step. Open it to see the full SQL statement the agent sent and
    the rows that came back. If `DB_CLUSTER_ARN` or `MCP_READER_SECRET_ARN` is missing, the page
-   shows which one and says to stop the app, run `workshop-refresh-env` and
-   `source ~/.workshop/pg-env.sh` in the terminal that started it, then start it again.
+   shows which one with this fix: "The workshop stack creates the cluster and the read-only
+   reader secret, and `workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. In the
+   terminal that started this command or app, stop it, run `workshop-refresh-env` and
+   `source ~/.workshop/pg-env.sh`, then start it again."
 
 The agent calls the server with the cluster's identifier and writer endpoint. It gets them from
 the system prompt, which `build_agent` fills in from `DescribeDBClusters`, because the server

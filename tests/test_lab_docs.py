@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from workshop_common.tools.products import HNSW_EF_SEARCH
+from workshop_common.bedrock import CREDENTIALS_FIX
+from workshop_common.catalog import NOT_LAB_1_TABLE
+from workshop_common.db import CONNECT_FIX, SETTINGS_FIX
+from workshop_common.tools.analytics import NOT_SEEDED, SEED_FIX, SETUP_FIX
+from workshop_common.tools.kb import EXPORT_KB_ID
+from workshop_common.tools.products import HNSW_EF_SEARCH, NOT_LAB_1_FIX, PRODUCTS_FIX
+from workshop_common.tools.rag import DOCUMENTS_FIX
+from workshop_common.valkey_connection import HOST_FIX, NETWORK_HINT, NO_HOST
 
 REPO = Path(__file__).resolve().parent.parent
 LAB2_QUESTION = "Which VACUUM options are new in PostgreSQL 16?"
@@ -92,3 +99,43 @@ def test_the_lab_3_cluster_role_invokes_only_the_two_models_the_sql_calls():
         "global.anthropic.claude-sonnet-5-5",
         "anthropic.claude-sonnet-5-5",
     }
+
+
+def opening(text: str) -> str:
+    """Return the first sentence of ``text``, as a README quotes it before "..."."""
+    return text[: text.index(". ") + 1]
+
+
+LAB_1 = "01-pgvector-fundamentals/README.md"
+LAB_2 = "02-agentic-rag/README.md"
+LAB_4 = "04-mcp-data-agent/README.md"
+LAB_5 = "05-valkey-cache-memory/README.md"
+LAB_6 = "06-capstone-multi-agent/README.md"
+QUOTED_FIXES = {
+    "lab 1 database settings": (LAB_1, SETTINGS_FIX),
+    "lab 1 database connection, first sentence": (LAB_1, f"{opening(CONNECT_FIX)} ..."),
+    "lab 1 table that lab 1 did not build": (LAB_1, NOT_LAB_1_TABLE),
+    "lab 2 knowledge base lookup": (LAB_2, EXPORT_KB_ID),
+    "lab 4 products check line": (LAB_4, f"Fix: {PRODUCTS_FIX}"),
+    "lab 4 mcp server settings": (LAB_4, SETUP_FIX),
+    "lab 5 credentials": (LAB_5, CREDENTIALS_FIX),
+    "lab 6 orders check line": (LAB_6, f"{NOT_SEEDED}. Fix: {SEED_FIX}"),
+    "lab 6 valkey check line": (LAB_6, f"{NO_HOST}. Fix: {HOST_FIX}"),
+    "lab 6 database settings": (LAB_6, SETTINGS_FIX),
+    "lab 6 products": (LAB_6, PRODUCTS_FIX),
+    "lab 6 table that lab 1 did not build": (LAB_6, NOT_LAB_1_FIX),
+    "lab 6 documents": (LAB_6, DOCUMENTS_FIX),
+    "lab 6 mcp server settings": (LAB_6, SETUP_FIX),
+    "lab 6 memory without valkey, start": (
+        LAB_6, f"{NO_HOST}. {HOST_FIX[: HOST_FIX.index(':')]} ..."
+    ),
+    "lab 6 valkey network": (LAB_6, NETWORK_HINT),
+    "lab 6 credentials": (LAB_6, CREDENTIALS_FIX),
+}
+
+
+@pytest.mark.parametrize(("readme", "quoted"), QUOTED_FIXES.values(), ids=QUOTED_FIXES)
+def test_a_readme_quotes_each_fix_as_the_code_builds_it(readme, quoted):
+    text = " ".join((REPO / readme).read_text(encoding="utf-8").split())
+
+    assert " ".join(quoted.split()) in text

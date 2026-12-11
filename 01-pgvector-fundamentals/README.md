@@ -45,8 +45,11 @@ Ready for Lab 1.
 ```
 
 A ❌ line names what is missing and the fix. If the database settings are missing, the fix is
-`source ~/.workshop/pg-env.sh`. If the database does not answer, the fix is
-`workshop-refresh-env`, which reloads the settings.
+"In the terminal that started this command or app, stop it, run `source ~/.workshop/pg-env.sh`,
+then start it again." If the database does not answer, the fix begins "On the workshop box,
+check that the Aurora cluster is available, and reload PGHOST, PGPORT, PGUSER and PGPASSWORD: in
+the terminal that started this command or app, stop it, run `workshop-refresh-env`, then start
+it again. ..."
 
 ## Run it
 

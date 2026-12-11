@@ -142,9 +142,11 @@ Run every command from the repository root, in a terminal that has the database 
    - 1: no AWS Region is set, with the one-line fix; or Amazon Bedrock or AWS refused the model
      call, for example because the IAM role may not invoke Claude Haiku 5.5, the account's AWS
      Marketplace subscription to it is not set up yet, or the credentials expired. The message
-     names the fix. For expired or unknown credentials on the workshop box, the fix is
-     `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`, so the
-     instance role is used. Any other error also exits with 1, with Python's traceback.
+     names the fix. For expired or unknown credentials, the fix is "On the workshop box, the
+     instance role supplies the credentials: in the terminal that started this command or app,
+     stop it, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`,
+     then start it again. On your own computer, refresh your AWS credentials, then start it
+     again the same way." Any other error also exits with 1, with Python's traceback.
 
    When Bedrock refuses a call that came after a tool call, Strands may print
    `exception=<...> | event loop cycle failed` just before the message; the message is the line
