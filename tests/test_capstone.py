@@ -379,9 +379,11 @@ def test_without_a_valkey_host_the_conversation_stays_in_the_process(lab):
     memory = lab.orchestrator.open_memory("s1")
 
     assert memory.kind == lab.orchestrator.PROCESS_MEMORY and memory.session_manager is None
-    assert memory.description.startswith(
+    assert memory.description == (
         "Memory: this process only, so no later run can continue the conversation. "
-        "Valkey is not used. VALKEY_HOST is not set."
+        "Valkey is not used. VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, "
+        "task 1: in the terminal that started this command or app, stop it, run "
+        "`export VALKEY_HOST=<endpoint>`, then start it again."
     )
     assert "restart" not in memory.description
 

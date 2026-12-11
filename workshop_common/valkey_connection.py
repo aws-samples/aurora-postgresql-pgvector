@@ -16,6 +16,8 @@ from strands.types.exceptions import SessionException
 from valkey.cluster import ValkeyCluster
 from valkey.exceptions import ResponseError, ValkeyClusterException, ValkeyError
 
+from workshop_common.restart import RESTART_WITH
+
 DEFAULT_PORT = 6379
 CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 10
@@ -39,10 +41,15 @@ NETWORK_HINT = (
 )
 NO_HOST = "VALKEY_HOST is not set"
 HOST_FIX = (
-    "Set it to the cache endpoint from Lab 5, task 1, for example: "
-    "export VALKEY_HOST=<endpoint>."
+    "Set it to the cache endpoint from Lab 5, task 1: "
+    + RESTART_WITH.format(command="`export VALKEY_HOST=<endpoint>`")
+    + "."
 )
-PORT_FIX = f"Set it to the cache's port: export VALKEY_PORT={DEFAULT_PORT}."
+PORT_FIX = (
+    "Set it to the cache's port: "
+    + RESTART_WITH.format(command=f"`export VALKEY_PORT={DEFAULT_PORT}`")
+    + "."
+)
 
 
 class ValkeySettingError(RuntimeError):

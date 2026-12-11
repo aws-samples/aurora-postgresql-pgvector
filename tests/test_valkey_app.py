@@ -483,8 +483,11 @@ def test_a_missing_valkey_host_is_shown_with_its_fix_and_builds_no_agent(lab, mo
 
     assert lab.app.current_agent() is None
 
-    message = lab.app.st.error.call_args.args[0]
-    assert "VALKEY_HOST is not set" in message
+    assert lab.app.st.error.call_args.args[0] == (
+        "VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1: in the terminal "
+        "that started this command or app, stop it, run `export VALKEY_HOST=<endpoint>`, then "
+        "start it again."
+    )
     assert "agent" not in lab.app.st.session_state
 
 
@@ -497,7 +500,8 @@ def test_an_invalid_valkey_port_is_shown_with_its_fix_and_builds_no_agent(lab, m
 
     assert lab.app.st.error.call_args.args[0] == (
         f"VALKEY_PORT is '{port}', which is not a port number. Set it to the cache's port: "
-        "export VALKEY_PORT=6379."
+        "in the terminal that started this command or app, stop it, run "
+        "`export VALKEY_PORT=6379`, then start it again."
     )
     assert "agent" not in lab.app.st.session_state
 

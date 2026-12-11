@@ -579,8 +579,9 @@ def test_a_missing_valkey_host_stops_the_command_with_its_fix_and_code_2(
 
     assert stopped.value.code == 2
     assert capsys.readouterr().err == (
-        "VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1, for example: "
-        "export VALKEY_HOST=<endpoint>.\n"
+        "VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1: in the terminal "
+        "that started this command or app, stop it, run `export VALKEY_HOST=<endpoint>`, then "
+        "start it again.\n"
     )
 
 
@@ -597,7 +598,8 @@ def test_an_invalid_valkey_port_stops_the_command_with_its_fix_and_code_2(
     assert stopped.value.code == 2
     assert capsys.readouterr().err == (
         f"VALKEY_PORT is '{port}', which is not a port number. Set it to the cache's port: "
-        "export VALKEY_PORT=6379.\n"
+        "in the terminal that started this command or app, stop it, run "
+        "`export VALKEY_PORT=6379`, then start it again.\n"
     )
 
 

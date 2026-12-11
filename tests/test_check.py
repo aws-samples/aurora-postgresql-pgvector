@@ -375,7 +375,8 @@ def test_a_cache_with_a_port_that_is_not_a_port_is_a_cross_with_the_port_fix(
     assert code == 1
     assert lines[2] == (
         f"{FAIL} Lab 5 Valkey cache: VALKEY_PORT is '{port}', which is not a port number. "
-        "Fix: Set it to the cache's port: export VALKEY_PORT=6379."
+        "Fix: Set it to the cache's port: in the terminal that started this command or app, "
+        "stop it, run `export VALKEY_PORT=6379`, then start it again."
     )
     assert lines[-1] == f"Not ready for Lab 5. Fix each {FAIL} line, then run this check again."
 
