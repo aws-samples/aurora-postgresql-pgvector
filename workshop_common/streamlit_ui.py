@@ -1,0 +1,143 @@
+"""The look the lab apps share: the page header, the sidebar parts and each tool call as a step.
+
+Like ``streamlit_chat``, the functions take the ``streamlit`` module (``st``) as an argument, so
+the app tests can pass a recording double. Nothing here sets a colour: badges and coloured text
+name a theme colour (``blue``, ``orange``, ``gray``, ``primary``), and the light or dark theme
+in ``.streamlit/config.toml`` that is active in the browser gives its shade.
+"""
+
+import re
+from collections.abc import Callable, Sequence
+
+LABEL_CHARS = 70
+USER_AVATAR = ":material/person:"
+ASSISTANT_AVATAR = ":material/smart_toy:"
+BRAND = ":material/database: **pgvector workshop**"
+MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>!|~$:&])")
+
+StepLabel = Callable[[int, dict], str]
+StepDetails = Callable[[dict], None]
+
+
+def escape(text: str) -> str:
+    """Return ``text`` with the marks Markdown would act on escaped, so it shows as written.
+
+    Queries, SQL and error texts carry ``*``, ``_``, ``$``, backticks and brackets, and a ``]``
+    would end the badge or coloured text around it.
+    """
+    return MARKDOWN_MARKS.sub(r"\\\1", text)
+
+
+def shorten(text: str, limit: int = LABEL_CHARS) -> str:
+    """Return ``text`` on one line, cut to ``limit`` characters and ``...`` when it is longer."""
+    line = " ".join(str(text).split())
+    return line if len(line) <= limit else line[:limit].rstrip() + "..."
+
+
+def format_duration(ms: int) -> str:
+    """Return ``38 ms`` below one second and ``1.4 s`` from 1000 ms up."""
+    return f"{ms} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+
+
+def badge(color: str, text: str) -> str:
+    """Return a badge in a theme colour holding ``text``, shortened to one line."""
+    return f":{color}-badge[{escape(shorten(text))}]"
+
+
+def outcome_color(outcome: str) -> str:
+    """Return ``red`` for an error, ``orange`` for zero results (``0 rows``) and else ``blue``."""
+    if outcome.startswith("error"):
+        return "red"
+    if outcome.startswith("0 "):
+        return "orange"
+    return "blue"
+
+
+def outcome_badge(outcome: str) -> str:
+    """Return the outcome as a badge in its colour."""
+    return badge(outcome_color(outcome), outcome)
+
+
+def step_label(number: int, call: dict, argument: str, badges: Sequence[str]) -> str:
+    """Return one step's expander label in Markdown.
+
+    Args:
+        number: The step's place in the turn, from 1.
+        call: The tool call; its ``name`` is shown as inline code and its ``ms``, when the call
+            has one, as the duration. Calls replayed from older transcripts have no ``ms``.
+        argument: The call's main argument, shown shortened to ``LABEL_CHARS`` in gray.
+        badges: Badges from ``badge`` or ``outcome_badge``, shown after the argument.
+    """
+    parts = [f":gray[{number}]", f"`{call['name']}`"]
+    if argument:
+        parts.append(f":gray[{escape(shorten(argument))}]")
+    parts.extend(badges)
+    if "ms" in call:
+        parts.append(f":gray[{format_duration(call['ms'])}]")
+    return " ".join(parts)
+
+
+def show_steps(
+    st,
+    calls: list[dict],
+    label: StepLabel,
+    details: StepDetails,
+    *,
+    first: int = 1,
+    live: bool = False,
+) -> None:
+    """Show each call as a numbered step: an expander labelled ``label(number, call)``.
+
+    Args:
+        st: The Streamlit module.
+        calls: The calls to show, in order.
+        label: Returns the expander label for a step number and a call.
+        details: Draws a call's details inside its expander.
+        first: The number of the first call in ``calls``.
+        live: True while the turn is being answered. Its first step then opens expanded; the
+            steps of replayed turns stay collapsed.
+    """
+    for number, call in enumerate(calls, start=first):
+        with st.expander(label(number, call), expanded=live and number == 1):
+            details(call)
+
+
+def show_error(st, result: dict) -> None:
+    """Show a tool's ``error`` and, when it has one, its ``fix``."""
+    fix = result.get("fix")
+    st.error(f"{result['error']}\n\n{fix}" if fix else result["error"])
+
+
+def show_raw(st, call: dict) -> None:
+    """Show the call's raw input and result as collapsed JSON."""
+    st.json({"input": call["input"], "result": call["result"]}, expanded=False)
+
+
+def page_header(st, lab: int, title: str, caption: str) -> None:
+    """Show the lab number in the primary colour, the app's title and one line on what it does."""
+    st.markdown(f":primary[Lab {lab}]")
+    st.title(title)
+    st.caption(caption)
+
+
+def sidebar_brand(st) -> None:
+    """Show the workshop's name at the top of the sidebar."""
+    st.markdown(BRAND)
+
+
+def sidebar_section(st, heading: str) -> None:
+    """Show a small bold section heading in the sidebar."""
+    st.markdown(f"**{heading}**")
+
+
+def tool_card(st, name: str, reaches: str):
+    """Show a tool in a bordered box: its name as inline code and a caption of what it reaches.
+
+    Returns:
+        The box, so a caller can add a widget to it with ``with``.
+    """
+    card = st.container(border=True)
+    with card:
+        st.markdown(f"`{name}`")
+        st.caption(reaches)
+    return card

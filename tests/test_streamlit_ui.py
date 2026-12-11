@@ -1,0 +1,150 @@
+"""Tests for the shared look of the lab apps, with Streamlit replaced by a recording double."""
+
+from unittest.mock import MagicMock, call
+
+import pytest
+
+from workshop_common import streamlit_ui
+
+
+@pytest.mark.parametrize(
+    ("ms", "shown"),
+    [(0, "0 ms"), (38, "38 ms"), (999, "999 ms"), (1000, "1.0 s"), (1449, "1.4 s")],
+)
+def test_a_duration_reads_in_milliseconds_below_a_second_and_in_seconds_from_one(ms, shown):
+    assert streamlit_ui.format_duration(ms) == shown
+
+
+@pytest.mark.parametrize(
+    ("outcome", "color"),
+    [
+        ("5 results", "blue"),
+        ("summary", "blue"),
+        ("1 row", "blue"),
+        ("0 results", "orange"),
+        ("0 rows", "orange"),
+        ("0 tool calls, 0 sources", "orange"),
+        ("10 rows", "blue"),
+        ("error: the rag.documents table is empty", "red"),
+    ],
+)
+def test_the_outcome_badge_is_red_for_an_error_orange_for_zero_results_else_blue(outcome, color):
+    assert streamlit_ui.outcome_color(outcome) == color
+    assert streamlit_ui.outcome_badge(outcome).startswith(f":{color}-badge[")
+
+
+def test_a_step_label_reads_number_tool_argument_outcome_and_duration():
+    found = {"name": "search_documents", "ms": 38}
+
+    label = streamlit_ui.step_label(1, found, "Aurora copies of data", ["B1", "B2"])
+
+    assert label == ":gray[1] `search_documents` :gray[Aurora copies of data] B1 B2 :gray[38 ms]"
+
+
+def test_a_step_from_a_second_on_shows_seconds():
+    label = streamlit_ui.step_label(3, {"name": "t", "ms": 1000}, "", [])
+
+    assert label == ":gray[3] `t` :gray[1.0 s]"
+
+
+def test_a_replayed_call_without_a_duration_shows_none():
+    label = streamlit_ui.step_label(2, {"name": "run_query"}, "SELECT 1", ["B"])
+
+    assert label == ":gray[2] `run_query` :gray[SELECT 1] B"
+
+
+def test_markdown_in_an_argument_or_a_badge_shows_as_written():
+    hostile = "a*b [x] `y` $5 :red[z] <b> ~s~ c_d | e & f!\nnext line"
+
+    label = streamlit_ui.step_label(1, {"name": "t"}, hostile, [])
+    shown = streamlit_ui.badge("red", hostile)
+
+    escaped = r"a\*b \[x\] \`y\` \$5 \:red\[z\] \<b\> \~s\~ c\_d \| e \& f\! next line"
+    assert label == f":gray[1] `t` :gray[{escaped}]"
+    assert shown == f":red-badge[{escaped}]"
+
+
+def test_a_long_argument_is_cut_to_the_label_length_on_one_line():
+    argument = "SELECT   category,\n  sum(revenue) FROM analytics.orders " + "x" * 100
+
+    label = streamlit_ui.step_label(1, {"name": "run_query"}, argument, [])
+
+    shown = label.removeprefix(":gray[1] `run_query` :gray[").removesuffix("]")
+    assert shown.startswith("SELECT category, sum(revenue) FROM analytics.orders x")
+    assert shown.endswith("...")
+    assert len(shown) == streamlit_ui.LABEL_CHARS + len("...")
+
+
+def test_the_live_turns_first_step_opens_and_every_other_step_is_closed():
+    st = MagicMock()
+    shown = []
+    calls = [{"name": "a"}, {"name": "b"}]
+
+    streamlit_ui.show_steps(
+        st, calls, lambda number, c: f"{number} {c['name']}", shown.append, live=True
+    )
+    streamlit_ui.show_steps(st, calls, lambda number, c: f"{number} {c['name']}", shown.append)
+    streamlit_ui.show_steps(
+        st, calls[1:], lambda number, c: f"{number} {c['name']}", shown.append, first=2, live=True
+    )
+
+    assert st.expander.call_args_list == [
+        call("1 a", expanded=True),
+        call("2 b", expanded=False),
+        call("1 a", expanded=False),
+        call("2 b", expanded=False),
+        call("2 b", expanded=False),
+    ]
+    assert shown == [calls[0], calls[1], calls[0], calls[1], calls[1]]
+
+
+def test_an_error_shows_with_its_fix_when_there_is_one():
+    st = MagicMock()
+
+    streamlit_ui.show_error(st, {"error": "PGHOST is not set", "fix": "Run `pg-env.sh`."})
+    streamlit_ui.show_error(st, {"error": "boom"})
+
+    assert st.error.call_args_list == [call("PGHOST is not set\n\nRun `pg-env.sh`."), call("boom")]
+
+
+def test_the_raw_input_and_result_are_collapsed_json():
+    st = MagicMock()
+
+    streamlit_ui.show_raw(st, {"name": "t", "input": {"q": 1}, "result": {"n": 2}, "ms": 3})
+
+    st.json.assert_called_once_with({"input": {"q": 1}, "result": {"n": 2}}, expanded=False)
+
+
+def test_the_header_is_the_lab_number_the_title_and_a_caption():
+    st = MagicMock()
+
+    streamlit_ui.page_header(st, 2, "Agentic RAG on Aurora PostgreSQL", "What it does.")
+
+    assert st.mock_calls == [
+        call.markdown(":primary[Lab 2]"),
+        call.title("Agentic RAG on Aurora PostgreSQL"),
+        call.caption("What it does."),
+    ]
+
+
+def test_a_tool_card_is_a_bordered_box_with_the_name_and_what_it_reaches():
+    st = MagicMock()
+
+    card = streamlit_ui.tool_card(st, "search_documents", "PDF chunks in Aurora PostgreSQL")
+
+    st.container.assert_called_once_with(border=True)
+    assert card is st.container.return_value
+    st.markdown.assert_called_once_with("`search_documents`")
+    st.caption.assert_called_once_with("PDF chunks in Aurora PostgreSQL")
+
+
+def test_the_sidebar_starts_with_the_workshop_name_and_uses_bold_headings():
+    st = MagicMock()
+
+    streamlit_ui.sidebar_brand(st)
+    streamlit_ui.sidebar_section(st, "Retrievers")
+
+    assert st.markdown.call_args_list == [
+        call(":material/database: **pgvector workshop**"),
+        call("**Retrievers**"),
+    ]
