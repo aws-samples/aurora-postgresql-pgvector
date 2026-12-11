@@ -8,8 +8,8 @@ import asyncio
 import importlib
 import json
 import sys
-from threading import get_ident
 from pathlib import Path
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
