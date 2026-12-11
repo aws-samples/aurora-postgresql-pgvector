@@ -328,6 +328,24 @@ def test_a_stop_in_a_label_write_propagates_and_every_tool_use_keeps_its_result(
     assert model.steps == [("text", "Done.")], "a stopped turn must not ask the model again"
 
 
+def test_a_cancellation_in_a_label_write_is_raised_not_kept_as_a_stop():
+    """A cancelled task must end; only Streamlit's stop or rerun waits for the tool results."""
+    agent = ChatAgent()
+    watch = streamlit_chat.tool_watch(agent)
+
+    def cancelled(uses):
+        raise asyncio.CancelledError
+
+    watch.on_change = cancelled
+    use = {"toolUseId": "1", "name": "t", "input": {}}
+    event = BeforeToolCallEvent(agent=agent, selected_tool=None, tool_use=use, invocation_state={})
+
+    with pytest.raises(asyncio.CancelledError):
+        watch.tool_started(event)
+
+    assert watch.stopped is None
+
+
 @pytest.mark.parametrize("stop", STOPS, ids=["stop", "rerun"])
 def test_a_stop_in_the_answer_drops_the_turn_and_draws_nothing_more(stop):
     page = Page()
