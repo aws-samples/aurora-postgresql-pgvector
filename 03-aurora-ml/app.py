@@ -31,7 +31,7 @@ def current_agent():
     return st.session_state["agent"]
 
 
-def show_tool_calls(calls: list[dict]) -> None:
+def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
     """Show each tool call as an expander: tool, its main argument, outcome, then the details."""
     for call in calls:
         argument = call["input"].get("query", call["input"].get("movie_id", ""))

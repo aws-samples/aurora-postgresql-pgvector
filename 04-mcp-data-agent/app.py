@@ -49,7 +49,7 @@ def call_label(call: dict) -> str:
     return f"{prefix}{call['name']}: {subject} ({call['outcome']})"
 
 
-def show_tool_calls(calls: list[dict]) -> None:
+def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
     """Show each tool call as an expander with its full SQL, then the rows or the error."""
     for call in calls:
         with st.expander(call_label(call)):

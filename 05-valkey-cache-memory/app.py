@@ -114,7 +114,7 @@ def sidebar() -> None:
             st.rerun()
 
 
-def show_tool_calls(calls: list[dict]) -> None:
+def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
     """Show each call as an expander: name, query, outcome, then the details."""
     for call in calls:
         query = call["input"].get("query", "")

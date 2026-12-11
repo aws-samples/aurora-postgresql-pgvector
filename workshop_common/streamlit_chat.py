@@ -6,16 +6,25 @@ Lab-specific rendering (how one tool call looks) stays in each lab and is passed
 """
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
+from workshop_common.streamlit_ui import ASSISTANT_AVATAR, USER_AVATAR
 
 CURSOR = "▌"
+AVATARS = {"user": USER_AVATAR, "assistant": ASSISTANT_AVATAR}
 
-ShowToolCalls = Callable[[list[dict]], None]
 StreamAnswer = Callable[[Any, str, Any, Any], Awaitable[tuple[str, list[dict]]]]
+
+
+class ShowToolCalls(Protocol):
+    """Draws tool calls as numbered steps inside the current Streamlit context."""
+
+    def __call__(self, calls: list[dict], first: int = 1, live: bool = False) -> None:
+        """Show ``calls`` numbered from ``first``; ``live`` is True while the turn is answered."""
 
 
 @dataclass(frozen=True)
@@ -23,15 +32,31 @@ class ToolCallView:
     """How one lab reads and shows its tool calls.
 
     Attributes:
-        show: Renders a list of call dicts (``name``, ``input``, ``result``, ``outcome``)
-            inside the current Streamlit context.
+        show: Renders a list of call dicts (``name``, ``input``, ``result``, ``outcome`` and
+            ``ms``) as steps numbered from ``first``.
         parse: Turns a ``toolResult`` block into the dict stored as the call's ``result``.
         describe: Turns that dict into the one-line ``outcome``.
+        first_step: The number of the turn's first tool call, 2 when the lab shows a step of its
+            own before the agent's calls.
     """
 
     show: ShowToolCalls
     parse: Callable[[dict], dict] = parse_result
     describe: Callable[[dict], str] = describe_result
+    first_step: int = 1
+
+
+def _finished_call(use: dict, started: float, found: dict, view: ToolCallView) -> dict:
+    """Return the call dict for a tool use whose ``toolResult`` just arrived."""
+    ms = round((time.perf_counter() - started) * 1000)
+    result = view.parse(found)
+    return {
+        "name": use["name"],
+        "input": use["input"],
+        "result": result,
+        "outcome": view.describe(result),
+        "ms": ms,
+    }
 
 
 async def stream_answer(
@@ -47,9 +72,11 @@ async def stream_answer(
         view: How the lab reads and shows a tool call.
 
     Returns:
-        The answer text and the list of tool calls.
+        The answer text and the list of tool calls. Each call's ``ms`` is the time from the
+        first sight of its ``toolUse`` to its ``toolResult``, in whole milliseconds.
     """
     pending: dict[str, dict] = {}
+    started: dict[str, float] = {}
     calls: list[dict] = []
     text = ""
     async for event in agent.stream_async(question):
@@ -59,19 +86,13 @@ async def stream_answer(
         message = event.get("message", {})
         for use in tool_uses(message):
             pending[use["toolUseId"]] = use
+            if use["toolUseId"] not in started:
+                started[use["toolUseId"]] = time.perf_counter()
         for found in tool_results(message):
-            use = pending[found["toolUseId"]]
-            result = view.parse(found)
-            calls.append(
-                {
-                    "name": use["name"],
-                    "input": use["input"],
-                    "result": result,
-                    "outcome": view.describe(result),
-                }
-            )
+            use_id = found["toolUseId"]
+            calls.append(_finished_call(pending[use_id], started[use_id], found, view))
             with calls_box:
-                view.show(calls[-1:])
+                view.show(calls[-1:], first=view.first_step + len(calls) - 1, live=True)
     answer_box.markdown(text)
     return text, calls
 
@@ -79,7 +100,7 @@ async def stream_answer(
 def replay_transcript(st, transcript: list[dict], show_tool_calls: ShowToolCalls) -> None:
     """Draw every earlier turn: the tool calls of an answer, then its text."""
     for turn in transcript:
-        with st.chat_message(turn["role"]):
+        with st.chat_message(turn["role"], avatar=AVATARS[turn["role"]]):
             show_tool_calls(turn.get("calls", []))
             st.markdown(turn["content"])
 
@@ -93,9 +114,9 @@ def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) 
     """
     history_length = len(agent.messages)
     transcript.append({"role": "user", "content": question})
-    with st.chat_message("user"):
+    with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(question)
-    with st.chat_message("assistant"):
+    with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
         calls_box, answer_box = st.container(), st.empty()
         try:
             text, calls = asyncio.run(stream(agent, question, calls_box, answer_box))

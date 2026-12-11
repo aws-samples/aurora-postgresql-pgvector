@@ -89,7 +89,7 @@ def current_agent(use_kb: bool):
     return agent
 
 
-def show_tool_calls(calls: list[dict]) -> None:
+def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
     """Show each tool call as an expander: tool, query, result count, then the details."""
     for call in calls:
         query = call["input"].get("query", "")

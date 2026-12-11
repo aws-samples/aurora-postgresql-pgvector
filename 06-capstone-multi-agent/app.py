@@ -126,7 +126,7 @@ def show_specialist(call: dict) -> None:
     st.markdown(result.get("answer", ""))
 
 
-def show_tool_calls(calls: list[dict]) -> None:
+def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
     """Show each specialist call as an expander and the turn's metrics as a caption."""
     for call in calls:
         if call["name"] == TURN:
