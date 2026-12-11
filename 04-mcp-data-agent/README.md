@@ -129,6 +129,12 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
 
    It prints each tool call, the SQL for a `run_query` call, then the answer.
 
+   When Amazon Bedrock refuses the model call, the script prints `Amazon Bedrock in <Region>
+   refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix and exits with 1.
+   When Bedrock refuses a call that came after a tool call, Strands may print
+   `exception=<...> | event loop cycle failed` just before the message; the message is the line
+   to act on.
+
 4. Or open the chat:
 
    ```bash

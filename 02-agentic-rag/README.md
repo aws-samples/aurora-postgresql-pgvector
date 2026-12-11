@@ -88,6 +88,12 @@ the database settings and the Region.
 
    The script prints each tool call with its result count, then the cited answer.
 
+   When Amazon Bedrock refuses the model call, the script prints `Amazon Bedrock in <Region>
+   refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix and exits with 1.
+   When Bedrock refuses a call that came after a tool call, Strands may print
+   `exception=<...> | event loop cycle failed` just before the message; the message is the line
+   to act on.
+
 3. Start the chat app:
 
    ```bash

@@ -350,7 +350,13 @@ def test_a_refusal_after_a_tool_call_arrives_inside_an_event_loop_exception(
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET).endswith(SONNET_FORM)
 
 
-@pytest.mark.parametrize("readme", ["05-valkey-cache-memory", "06-capstone-multi-agent"])
+@pytest.mark.parametrize("readme", [
+    "02-agentic-rag",
+    "03-aurora-ml",
+    "04-mcp-data-agent",
+    "05-valkey-cache-memory",
+    "06-capstone-multi-agent",
+])
 def test_the_readme_quotes_the_line_strands_logs_just_before_the_message(
     bedrock_playing, caplog, readme
 ):

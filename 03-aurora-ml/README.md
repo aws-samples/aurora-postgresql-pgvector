@@ -180,6 +180,12 @@ uv run streamlit run 03-aurora-ml/app.py
 The script prints each tool call and its outcome, then the answer. The app streams the answer and
 shows each tool call in an expander with its input and result.
 
+When Amazon Bedrock refuses the model call, the script prints `Amazon Bedrock in <Region>
+refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix and exits with 1.
+When Bedrock refuses a call that came after a tool call, Strands may print
+`exception=<...> | event loop cycle failed` just before the message; the message is the line
+to act on.
+
 ## How it works
 
 ### What runs where
