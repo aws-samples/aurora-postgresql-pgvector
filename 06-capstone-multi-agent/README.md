@@ -143,8 +143,8 @@ step 3 also uses the documents from Lab 2, task 1.
 The exit codes of `orchestrator.py` are those of Lab 5's `agent.py`: 2 for a wrong command, 3
 when Valkey fails during the question, 4 when the saved conversation cannot be loaded, 130 for
 Ctrl-C, and 1, with the fix, when Amazon Bedrock refuses the orchestrator's model call. With no
-AWS Region set, it exits with 1 before it starts and prints the one-line fix, like the Lab 2 and
-Lab 3 agents.
+AWS Region set, it exits with 1 before it starts and prints the one-line fix, like the agents of
+Labs 2 to 5.
 
 ### Which memory is in use
 

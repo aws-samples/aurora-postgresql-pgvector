@@ -139,12 +139,12 @@ Run every command from the repository root, in a terminal that has the database 
    - 3: Valkey cannot be reached or returned an error.
    - 4: the saved conversation for `--session` cannot be loaded, for example because a message
      expired. Run it with another `--session`.
-   - 1: Amazon Bedrock or AWS refused the model call, for example because the account has not
-     submitted Anthropic's use case form, the IAM role may not invoke Claude Haiku 5.5, or the
-     credentials expired. The message names the fix. For expired or unknown credentials
-     on the workshop box, the fix is `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
-     AWS_SESSION_TOKEN AWS_PROFILE`, so the instance role is used. Any other error also exits
-     with 1, with Python's traceback.
+   - 1: no AWS Region is set, with the one-line fix; or Amazon Bedrock or AWS refused the model
+     call, for example because the account has not submitted Anthropic's use case form, the IAM
+     role may not invoke Claude Haiku 5.5, or the credentials expired. The message names the
+     fix. For expired or unknown credentials on the workshop box, the fix is
+     `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`, so the
+     instance role is used. Any other error also exits with 1, with Python's traceback.
 
    When Bedrock refuses a call that came after a tool call, Strands may print
    `exception=<...> | event loop cycle failed` just before the message; the message is the line

@@ -472,6 +472,8 @@ def test_an_agent_without_credentials_exits_1_with_the_fix(script):
 @pytest.mark.parametrize("script", [
     "02-agentic-rag/agent.py",
     "03-aurora-ml/agent.py",
+    "04-mcp-data-agent/agent.py",
+    "05-valkey-cache-memory/agent.py",
     "06-capstone-multi-agent/orchestrator.py",
 ])
 def test_an_agent_without_a_region_exits_1_with_the_region_fix_and_no_traceback(script):

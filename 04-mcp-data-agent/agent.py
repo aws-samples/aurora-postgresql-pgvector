@@ -16,7 +16,7 @@ from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 
 from workshop_common.agent_events import describe_rows, parse_rows, tool_results, tool_uses
-from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.bedrock import agent_model, region_or_exit, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.analytics import (
     McpServerNotStarted,
@@ -88,13 +88,16 @@ def print_tool_calls(agent: Agent) -> None:
 def main() -> None:
     """Ask one question and print the SQL the agent ran and the answer.
 
-    Ctrl-C stops the MCP server and exits with status 130 (see ``stopping_on_ctrl_c``). However
-    else the question ends, an Amazon Bedrock failure included, the agent's ``cleanup`` stops
-    the MCP server before the command exits, so the server never outlives it.
+    With no AWS Region set, it exits with status 1 and the one-line Region fix before it starts
+    the MCP server. Ctrl-C stops the MCP server and exits with status 130 (see
+    ``stopping_on_ctrl_c``). However else the question ends, an Amazon Bedrock failure
+    included, the agent's ``cleanup`` stops the MCP server before the command exits, so the
+    server never outlives it.
     """
     parser = argparse.ArgumentParser(description="Ask the lab 4 agent one question.")
     parser.add_argument("question")
     arguments = parser.parse_args()
+    region_or_exit()
     with stopping_on_ctrl_c():
         agent = start_agent()
         if isinstance(agent, dict):
