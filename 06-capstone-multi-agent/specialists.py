@@ -6,8 +6,9 @@ fresh ``Agent`` for one question, let it call its own tools, and return a dict:
     {"answer": str, "tool_calls": [{"name", "input", "outcome"}], "sources": [str]}
 
 When the specialist's tools could not run because a prerequisite is missing, the dict is the
-tool's own ``{"error", "fix"}`` instead, with the lab that creates the prerequisite named.
-The orchestrator relays it to the participant.
+tool's own ``{"error", "fix"}`` instead, so the fix is the one for the failure that happened.
+When the analytics MCP server does not start, the cause is not known here, so that fix also
+names what the server needs from Lab 4. The orchestrator relays it to the participant.
 """
 
 import atexit
@@ -40,16 +41,6 @@ from workshop_common.tools.kb import kb_problem, retrieve_from_knowledge_base
 from workshop_common.tools.products import search_products
 from workshop_common.tools.rag import search_documents
 
-CATALOG_PREREQUISITE = (
-    "ask_catalog needs the products table that Lab 1 (pgvector Fundamentals) loads and "
-    "embeds, and the database settings from `source ~/.workshop/pg-env.sh`."
-)
-KNOWLEDGE_PREREQUISITE = (
-    "ask_knowledge needs the rag.documents table that Lab 2, task 1 loads with "
-    "`uv run python 02-agentic-rag/ingest.py`, the database settings from "
-    "`source ~/.workshop/pg-env.sh`, and, for the Knowledge Base, KB_ID from Lab 2, "
-    "task 3."
-)
 ANALYTICS_PREREQUISITE = (
     "ask_analytics needs Lab 4 (Query Your Data with MCP): its orders data, the read-only reader "
     "secret, and DB_CLUSTER_ARN and MCP_READER_SECRET_ARN in ~/.workshop/pg-env.sh."
@@ -181,17 +172,16 @@ def prerequisite_problem(calls: list[dict]) -> dict[str, str] | None:
     return {"error": calls[0]["result"]["error"], "fix": calls[0]["result"]["fix"]}
 
 
-def answer_with(agent: Agent, question: str, prerequisite: str) -> dict[str, Any]:
+def answer_with(agent: Agent, question: str) -> dict[str, Any]:
     """Ask ``agent`` the question, clean it up and return the specialist's result dict.
 
     Args:
         agent: The specialist's agent, built for this one question.
         question: What the orchestrator asks.
-        prerequisite: What to tell the participant to set up when the tools cannot run.
 
     Returns:
-        ``{"answer", "tool_calls", "sources"}``, or ``{"error", "fix"}`` when every tool call
-        reported a missing prerequisite.
+        ``{"answer", "tool_calls", "sources"}``, or the first tool's ``{"error", "fix"}`` when
+        every tool call reported a missing prerequisite.
     """
     try:
         result = agent(question)
@@ -200,7 +190,7 @@ def answer_with(agent: Agent, question: str, prerequisite: str) -> dict[str, Any
         agent.cleanup()
     problem = prerequisite_problem(calls)
     if problem:
-        return with_prerequisite(problem, prerequisite)
+        return problem
     return {
         "answer": str(result).strip(),
         "tool_calls": [{key: call[key] for key in ("name", "input", "outcome")} for call in calls],
@@ -208,9 +198,7 @@ def answer_with(agent: Agent, question: str, prerequisite: str) -> dict[str, Any
     }
 
 
-def run_specialist(
-    question: str, *, tools: list, system_prompt: str, prerequisite: str
-) -> dict[str, Any]:
+def run_specialist(question: str, *, tools: list, system_prompt: str) -> dict[str, Any]:
     """Answer ``question`` with a fresh Haiku agent that has ``tools`` (see ``answer_with``)."""
     agent = Agent(
         model=agent_model(CLAUDE_HAIKU),
@@ -218,7 +206,7 @@ def run_specialist(
         system_prompt=system_prompt,
         callback_handler=None,
     )
-    return answer_with(agent, question, prerequisite)
+    return answer_with(agent, question)
 
 
 @tool
@@ -235,15 +223,10 @@ def ask_catalog(question: str) -> dict:
 
     Returns:
         ``answer``, ``tool_calls`` (each with ``name``, ``input`` and ``outcome``) and
-        ``sources`` (the products it found); or ``error`` and ``fix`` when the catalog is not
-        set up.
+        ``sources`` (the products it found); or ``error`` and ``fix`` when the search cannot
+        run, such as without the database settings or the products table.
     """
-    return run_specialist(
-        question,
-        tools=[search_products],
-        system_prompt=CATALOG_PROMPT,
-        prerequisite=CATALOG_PREREQUISITE,
-    )
+    return run_specialist(question, tools=[search_products], system_prompt=CATALOG_PROMPT)
 
 
 @tool
@@ -260,16 +243,14 @@ def ask_knowledge(question: str) -> dict:
     Returns:
         ``answer``, ``tool_calls`` (each with ``name``, ``input`` and ``outcome``) and
         ``sources`` (the documents and passages it used); or ``error`` and ``fix`` when the
-        documents are not loaded.
+        search cannot run, such as without the database settings or the documents.
     """
     tools = [search_documents]
     prompt = KNOWLEDGE_PROMPT
     if kb_problem() is None:
         tools.append(retrieve_from_knowledge_base)
         prompt += KNOWLEDGE_TWO_TOOLS_PROMPT
-    return run_specialist(
-        question, tools=tools, system_prompt=prompt, prerequisite=KNOWLEDGE_PREREQUISITE
-    )
+    return run_specialist(question, tools=tools, system_prompt=prompt)
 
 
 def stop_analytics() -> None:
@@ -306,14 +287,16 @@ def analytics_tools() -> tuple[MCPClient, dict[str, str]] | dict[str, str]:
 def analytics_agent() -> Agent | dict[str, str]:
     """Build an analytics agent on the shared MCP client, or return ``{"error", "fix"}``.
 
-    The first successful build starts the server. A ``KEEPALIVE`` consumer keeps it running
+    A missing or wrong setting returns its own fix. A server that does not start can have one of
+    several causes, so its fix also names ``ANALYTICS_PREREQUISITE``. The first successful build
+    starts the server. A ``KEEPALIVE`` consumer keeps it running
     when an agent is cleaned up, so the next question reuses it. Questions that arrive together
     wait here, so the server starts once.
     """
     with _analytics_lock:
         prepared = analytics_tools()
         if isinstance(prepared, dict):
-            return with_prerequisite(prepared, ANALYTICS_PREREQUISITE)
+            return prepared
         client, connection = prepared
         prompt = SYSTEM_PROMPT + CONNECTION_PROMPT.format(**connection)
         try:
@@ -351,4 +334,4 @@ def ask_analytics(question: str) -> dict:
     agent = analytics_agent()
     if isinstance(agent, dict):
         return agent
-    return answer_with(agent, question, ANALYTICS_PREREQUISITE)
+    return answer_with(agent, question)

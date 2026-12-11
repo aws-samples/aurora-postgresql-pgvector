@@ -6,14 +6,18 @@ server by a stub tool provider, so the tests run offline.
 
 import asyncio
 import importlib
+import os
 import sys
 from pathlib import Path
 from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import boto3
+import psycopg
 import pytest
 from botocore.exceptions import ClientError
+from botocore.stub import Stubber
 from conftest import ScriptedModel
 from strands import tool
 from strands.tools.tool_provider import ToolProvider
@@ -23,7 +27,12 @@ from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
 from workshop_common import streamlit_chat
 from workshop_common.agent_events import tool_results, tool_uses
+from workshop_common.db import CONNECT_FIX, NO_SETTINGS_ERROR, SETTINGS_FIX
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
+from workshop_common.tools import kb, products, rag
+from workshop_common.tools.analytics import SETUP_FIX
+from workshop_common.tools.products import PRODUCTS_FIX
+from workshop_common.tools.rag import DOCUMENTS_FIX, NO_DOCUMENTS, NO_DOCUMENTS_TABLE
 
 LAB = "06-capstone-multi-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -202,7 +211,7 @@ def test_a_specialist_error_reaches_the_orchestrator_model_whole(lab, monkeypatc
     agent("robot kits?")
 
     second_request = orchestrator.requests[1].messages
-    assert "PGHOST is not set" in second_request and "Lab 1" in second_request
+    assert "PGHOST is not set" in second_request and "pg-env.sh" in second_request
     [call] = lab.orchestrator.specialist_calls(agent.messages)
     assert call["outcome"].startswith("error: PGHOST is not set")
 
@@ -214,39 +223,114 @@ def run_tool(tool_function, question="a question"):
     return tool_function(question)
 
 
-def test_the_catalog_specialist_returns_the_error_dict_when_the_catalog_is_missing(
-    lab, monkeypatch
-):
+SCRATCH_DATABASE = "capstone_specialists_test"
+ZERO_EMBEDDING = [0.0] * 1024
+NO_SETTINGS = {"error": NO_SETTINGS_ERROR, "fix": SETTINGS_FIX}
+
+
+@pytest.fixture
+def database(conn, monkeypatch):
+    """Create an empty scratch database with pgvector, point PGDATABASE at it, return PGHOST.
+
+    Request it before ``lab``, which unsets PGHOST, and set PGHOST again in the test.
+    """
+    conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+    conn.execute(f"CREATE DATABASE {SCRATCH_DATABASE}")
+    monkeypatch.setenv("PGDATABASE", SCRATCH_DATABASE)
+    ssl = {"sslmode": os.environ["PGSSLMODE"]} if "PGSSLMODE" in os.environ else {}
+    with psycopg.connect(autocommit=True, **ssl) as db:
+        db.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    try:
+        yield os.environ["PGHOST"]
+    finally:
+        conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+
+
+def ask_knowledge_with(lab, monkeypatch, tool_name="search_documents"):
+    """Ask the knowledge specialist, whose scripted model calls ``tool_name`` once."""
+    specialist = ScriptedModel(("tool", tool_name, {"query": "vacuum"}), ("text", "-"))
+    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setattr(rag, "embed", lambda _query: ZERO_EMBEDDING)
+    return lab.specialists.ask_knowledge("What is autovacuum?")
+
+
+def test_without_the_database_settings_the_catalog_fix_is_the_settings_fix(lab, monkeypatch):
     specialist = ScriptedModel(("tool", "search_products", {"query": "robot kits"}), ("text", "-"))
     use_models(lab, monkeypatch, specialist=specialist)
 
+    assert lab.specialists.ask_catalog("robot kits?") == NO_SETTINGS
+
+
+def test_without_a_products_table_the_catalog_fix_is_the_lab_1_load(database, lab, monkeypatch):
+    monkeypatch.setenv("PGHOST", database)
+    specialist = ScriptedModel(("tool", "search_products", {"query": "robot kits"}), ("text", "-"))
+    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setattr(products, "embed", lambda _query: ZERO_EMBEDDING)
+
     result = lab.specialists.ask_catalog("robot kits?")
 
-    assert set(result) == {"error", "fix"}
-    assert "PGHOST is not set" in result["error"]
-    assert "Lab 1" in result["fix"] and "pg-env.sh" in result["fix"]
+    assert result["fix"] == PRODUCTS_FIX
 
 
-def test_the_knowledge_specialist_returns_the_error_dict_when_the_documents_are_missing(
-    lab, monkeypatch
+def test_without_the_database_settings_the_knowledge_fix_is_the_settings_fix(lab, monkeypatch):
+    """The walk's case: the documents were loaded, but this terminal had no PGHOST."""
+    assert ask_knowledge_with(lab, monkeypatch) == NO_SETTINGS
+
+
+def test_a_database_that_does_not_answer_gives_the_connection_fix(lab, monkeypatch):
+    monkeypatch.setenv("PGHOST", "127.0.0.1")
+    monkeypatch.setenv("PGPORT", UNREADABLE_PORT)
+
+    result = ask_knowledge_with(lab, monkeypatch)
+
+    assert result["error"].startswith("could not connect to the database: ")
+    assert result["fix"] == CONNECT_FIX
+
+
+@pytest.mark.parametrize(
+    ("table", "error"),
+    [
+        ("", NO_DOCUMENTS_TABLE),
+        ("CREATE SCHEMA rag; CREATE TABLE rag.documents (id int)", NO_DOCUMENTS),
+    ],
+    ids=["missing", "empty"],
+)
+def test_only_a_database_without_documents_gives_the_ingest_fix(
+    database, lab, monkeypatch, table, error
 ):
-    specialist = ScriptedModel(("tool", "search_documents", {"query": "vacuum"}), ("text", "-"))
-    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setenv("PGHOST", database)
+    if table:
+        with psycopg.connect(autocommit=True) as db:
+            db.execute(table)
 
-    result = lab.specialists.ask_knowledge("What is autovacuum?")
-
-    assert set(result) == {"error", "fix"}
-    assert "PGHOST is not set" in result["error"]
-    assert "Lab 2" in result["fix"] and "ingest.py" in result["fix"]
+    assert ask_knowledge_with(lab, monkeypatch) == {"error": error, "fix": DOCUMENTS_FIX}
 
 
-def test_the_analytics_specialist_names_lab_4_when_the_cluster_is_not_set(lab, monkeypatch):
+def test_only_the_knowledge_base_source_gives_the_kb_id_fix(lab, monkeypatch):
+    monkeypatch.setenv("KB_ID", "KBTEST1234")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    client = boto3.client("bedrock-agent-runtime", region_name="us-west-2")
+    stubber = Stubber(client)
+    stubber.add_client_error("retrieve", "ResourceNotFoundException", http_status_code=404)
+    monkeypatch.setattr(kb, "agent_runtime_client", lambda: client)
+
+    with stubber:
+        result = ask_knowledge_with(lab, monkeypatch, "retrieve_from_knowledge_base")
+
+    stubber.assert_no_pending_responses()
+    assert result == {
+        "error": "the Knowledge Base KBTEST1234 was not found in this Region",
+        "fix": kb.lookup_fix(),
+    }
+
+
+def test_without_the_cluster_settings_the_analytics_fix_is_the_settings_fix(lab, monkeypatch):
     use_models(lab, monkeypatch)
 
     result = lab.specialists.ask_analytics("Revenue in 2026?")
 
-    assert set(result) == {"error", "fix"}
-    assert "DB_CLUSTER_ARN" in result["error"] and "Lab 4" in result["fix"]
+    assert "DB_CLUSTER_ARN" in result["error"]
+    assert result["fix"] == SETUP_FIX
 
 
 def test_the_analytics_specialist_names_lab_4_when_the_server_does_not_start(lab, monkeypatch):
@@ -880,13 +964,8 @@ def test_the_page_names_lab_6_once_above_the_title(lab, shown_captions):
     assert captions[-1] == f"Orchestrator: {CLAUDE_SONNET}. Specialists: {CLAUDE_HAIKU}."
 
 
-def test_each_prerequisite_note_names_its_lab_as_the_cover_does(lab):
-    notes = lab.specialists
-
-    assert "Lab 1 (pgvector Fundamentals)" in notes.CATALOG_PREREQUISITE
-    assert "Lab 2, task 1" in notes.KNOWLEDGE_PREREQUISITE
-    assert "Lab 2, task 3" in notes.KNOWLEDGE_PREREQUISITE
-    assert "Lab 4 (Query Your Data with MCP)" in notes.ANALYTICS_PREREQUISITE
+def test_the_analytics_note_names_its_lab_as_the_cover_does(lab):
+    assert "Lab 4 (Query Your Data with MCP)" in lab.specialists.ANALYTICS_PREREQUISITE
 
 
 def model_access_refused():
