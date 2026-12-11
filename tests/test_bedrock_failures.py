@@ -85,14 +85,12 @@ def test_the_form_fix_names_the_model_as_the_model_catalog_lists_it():
     assert "open Claude Haiku 5.5 from the model catalog" in problem
 
 
-@pytest.mark.parametrize("message", [
-    "Your account is not authorized to access this model. Your AWS Marketplace subscription for "
-    "this model is still being processed. Try again after 15 minutes.",
-    "Model access is denied due to IAM user or service role is not authorized to perform the "
-    "required AWS Marketplace actions (aws-marketplace:ViewSubscriptions, "
-    "aws-marketplace:Subscribe) to enable access to this model.",
-])
-def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes(message):
+def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes():
+    """MPAgreementBeingCreated, from AWS's troubleshooting page."""
+    message = (
+        "Your account is not authorized to access this model. Your AWS Marketplace subscription "
+        "for this model is still being processed. Try again after 15 minutes."
+    )
     error = refused("AccessDeniedException", message, status=403)
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
@@ -100,8 +98,36 @@ def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes(
         f"Marketplace subscription to the model is not complete (AccessDeniedException: "
         f"{message.rstrip('.')}). Fix: The model's AWS Marketplace subscription may still be in "
         "progress: wait up to 15 minutes, then run this again. If it still fails, fix what the "
-        "AWS message names, such as the account's payment method or the IAM role's AWS "
-        "Marketplace permissions."
+        "AWS message names, such as the account's payment method."
+    )
+
+
+# The two messages AWS's "resolve AWS Marketplace permissions errors" article quotes for a first
+# call by an identity that may not subscribe the account to the model.
+MARKETPLACE_PERMISSIONS = [
+    "Model access is denied due to IAM user or service role is not authorized to perform the "
+    "required AWS Marketplace actions (aws-marketplace:ViewSubscriptions, "
+    "aws-marketplace:Subscribe) to enable access to this model.",
+    "Model access is denied due to arn:aws:sts::123456789012:assumed-role/WSParticipantRole/i-0abc "
+    "is not authorized to perform: aws-marketplace:Subscribe on resource: * because no "
+    "identity-based policy allows the action.",
+]
+
+
+@pytest.mark.parametrize("message", MARKETPLACE_PERMISSIONS)
+def test_missing_marketplace_permissions_name_them_or_a_first_caller_who_has_them(message):
+    error = refused("AccessDeniedException", message, status=403)
+
+    assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity in "
+        "use may not subscribe the account to the model in AWS Marketplace "
+        f"(AccessDeniedException: {message.rstrip('.')}). Fix: The first call to "
+        f"{CLAUDE_SONNET} in an account subscribes the account to it in AWS Marketplace. Allow "
+        "the IAM role or user in use aws-marketplace:Subscribe, aws-marketplace:ViewSubscriptions "
+        "and aws-marketplace:Unsubscribe when called through Amazon Bedrock (the "
+        "AmazonBedrockFullAccess managed policy grants them), or have someone with those "
+        f"permissions make the first call to {CLAUDE_SONNET} in this account. Then run this "
+        "again; the subscription can take up to 2 minutes."
     )
 
 

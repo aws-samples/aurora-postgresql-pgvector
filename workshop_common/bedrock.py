@@ -63,6 +63,9 @@ CREDENTIALS_FIX = (
 # (HTTP 404), which botocore can raise as ResourceNotFoundException.
 USE_CASE_DETAILS = "use case details"
 MARKETPLACE = "aws marketplace"
+# An identity that may not subscribe the account to a model: "not authorized to perform the
+# required AWS Marketplace actions", or "not authorized to perform: aws-marketplace:Subscribe".
+MARKETPLACE_PERMISSIONS = ("marketplace actions", "aws-marketplace:")
 # Serverless models need no access request, but an account must submit Anthropic's use case form
 # once before it can call an Anthropic model. The model catalog lists models by name.
 USE_CASE_FORM_FIX = (
@@ -74,7 +77,17 @@ USE_CASE_FORM_FIX = (
 SUBSCRIPTION_FIX = (
     "The model's AWS Marketplace subscription may still be in progress: wait up to 15 minutes, "
     "then run this again. If it still fails, fix what the AWS message names, such as the "
-    "account's payment method or the IAM role's AWS Marketplace permissions."
+    "account's payment method."
+)
+# The first call to a model sold through AWS Marketplace subscribes the account, so that caller
+# needs these actions through Bedrock. After that, any role in the account can call the model.
+MARKETPLACE_PERMISSION_FIX = (
+    "The first call to {model} in an account subscribes the account to it in AWS Marketplace. "
+    "Allow the IAM role or user in use aws-marketplace:Subscribe, "
+    "aws-marketplace:ViewSubscriptions and aws-marketplace:Unsubscribe when called through "
+    "Amazon Bedrock (the AmazonBedrockFullAccess managed policy grants them), or have someone "
+    "with those permissions make the first call to {model} in this account. Then run this "
+    "again; the subscription can take up to 2 minutes."
 )
 # Any other AccessDeniedException: IAM permissions, or expired temporary credentials.
 PERMISSION_FIX = (
@@ -111,6 +124,10 @@ _REFUSALS = {
     "subscription": (
         "the account's AWS Marketplace subscription to the model is not complete",
         SUBSCRIPTION_FIX,
+    ),
+    "marketplace permission": (
+        "the AWS identity in use may not subscribe the account to the model in AWS Marketplace",
+        MARKETPLACE_PERMISSION_FIX,
     ),
     "permission": (
         "the AWS identity in use is not allowed to call it, or its credentials have expired",
@@ -355,13 +372,22 @@ def _refusal_kind(code: str, text: str, status: object) -> str:
     if USE_CASE_DETAILS in lowered:
         return "form"
     denied = code == "AccessDeniedException"
-    if MARKETPLACE in lowered and (denied or status == 403):
-        return "subscription"
+    marketplace = _marketplace_kind(lowered) if denied or status == 403 else None
+    if marketplace:
+        return marketplace
     if denied:
         return "permission"
     if code == "ValidationException":
         return _validation_kind(text)
     return _REFUSAL_BY_CODE.get(code, "other")
+
+
+def _marketplace_kind(lowered: str) -> str | None:
+    if any(words in lowered for words in MARKETPLACE_PERMISSIONS):
+        return "marketplace permission"
+    if MARKETPLACE in lowered:
+        return "subscription"
+    return None
 
 
 def _validation_kind(text: str) -> str:
