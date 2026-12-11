@@ -28,9 +28,9 @@ review summary are computed in the database, and the Python process only runs qu
   creates and attaches it. Outside the workshop, create a role that `rds.amazonaws.com` can
   assume, with this policy, replacing `<Region>` and `<account-id>`. It invokes
   `amazon.titan-embed-text-v2:0` and `global.anthropic.claude-sonnet-5-5`; the three Sonnet
-  statements are the ones
-  [global cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html)
-  requires. The last statement lets the cluster's first call to Claude start the account's AWS
+  statements are AWS's example policy for
+  [global cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html).
+  The last statement lets the cluster's first call to Claude start the account's AWS
   Marketplace subscription to it, through Amazon Bedrock only, as `AmazonBedrockFullAccess`
   grants it.
 
@@ -48,7 +48,12 @@ review summary are computed in the database, and the Python process only runs qu
         "Sid": "SonnetGlobalProfile",
         "Effect": "Allow",
         "Action": "bedrock:InvokeModel",
-        "Resource": "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5"
+        "Resource": "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5",
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestedRegion": "<Region>"
+          }
+        }
       },
       {
         "Sid": "SonnetInRegionModelThroughProfile",
@@ -57,6 +62,7 @@ review summary are computed in the database, and the Python process only runs qu
         "Resource": "arn:aws:bedrock:<Region>::foundation-model/anthropic.claude-sonnet-5-5",
         "Condition": {
           "StringEquals": {
+            "aws:RequestedRegion": "<Region>",
             "bedrock:InferenceProfileArn": "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5"
           }
         }
@@ -285,8 +291,9 @@ Lab 3. The cases are: `PGHOST` unset, the database unreachable, a blank query, n
 schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no
 embeddings yet, and, for `summarize_reviews`, an id that no movie has. Other errors raise. That
 includes an error from Bedrock through the cluster, such as an AWS Marketplace subscription to
-Claude that is not set up yet or a cluster role without `bedrock:InvokeModel`. The agent reports
-the message to the user.
+Claude that is not set up yet, a cluster role without `bedrock:InvokeModel`, or, on the account's
+first call to Claude, a cluster role without the Marketplace statement. The agent reports the
+message to the user.
 
 ### Check it on a cluster
 
