@@ -142,7 +142,8 @@ _REFUSALS = {
 }
 # The reason when the call was retried before it failed: by botocore (``RetryAttempts`` in the
 # error's response metadata) or by Strands, whose retry strategy retries a
-# ModelThrottledException. Every lab agent keeps Strands' default strategy, six attempts.
+# ModelThrottledException. Every lab agent keeps Strands' default strategy, six attempts, and
+# tests/test_bedrock_failures.py holds both.
 _AFTER_RETRIES = {
     "throttled": "requests were still throttled after retries",
     "busy": "the model was busy, even after retries",

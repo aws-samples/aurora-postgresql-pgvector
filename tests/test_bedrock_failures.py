@@ -1,5 +1,6 @@
 """Amazon Bedrock and AWS failures end the lab commands with a message, not a traceback."""
 
+import ast
 import os
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from botocore.exceptions import (
     SSOTokenLoadError,
 )
 from strands import Agent, ModelRetryStrategy, tool
+from strands.event_loop import _retry
 from strands.types.exceptions import EventLoopException, ModelThrottledException
 
 from workshop_common import bedrock
@@ -369,6 +371,66 @@ def ask(model, attempts=1):
     with pytest.raises(Exception) as raised:
         agent("a question")
     return raised.value
+
+
+# Every file in the labs and workshop_common that builds a Strands Agent.
+AGENT_FILES = {
+    "02-agentic-rag/agent.py",
+    "03-aurora-ml/agent.py",
+    "04-mcp-data-agent/agent.py",
+    "05-valkey-cache-memory/agent.py",
+    "06-capstone-multi-agent/orchestrator.py",
+    "06-capstone-multi-agent/specialists.py",
+}
+
+
+def agent_calls():
+    """Yield ``(file:line, call)`` for every ``Agent(...)`` in the labs and workshop_common."""
+    sources = [*REPO.glob("0*/**/*.py"), *(REPO / "workshop_common").glob("**/*.py")]
+    for path in sorted(sources):
+        if ".venv" in path.parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Agent":
+                yield f"{path.relative_to(REPO)}:{node.lineno}", node
+
+
+def test_no_lab_agent_passes_a_retry_strategy():
+    """The "after retries" reasons rely on every lab agent keeping Strands' default strategy."""
+    calls = dict(agent_calls())
+
+    assert {where.split(":")[0] for where in calls} == AGENT_FILES
+    assert [
+        where for where, call in calls.items()
+        if any(keyword.arg in {"retry_strategy", None} for keyword in call.keywords)
+    ] == []
+
+
+def test_strands_default_retry_strategy_makes_six_attempts_before_it_raises(
+    bedrock_playing, monkeypatch
+):
+    async def no_wait(delay):
+        return None
+
+    monkeypatch.setattr(_retry, "asyncio", type("NoWait", (), {"sleep": staticmethod(no_wait)}))
+    throttled = [refused("ThrottlingException", "Too many requests") for _ in range(6)]
+    model = bedrock_playing(*throttled, AssertionError("a seventh attempt"))
+    play, attempts = model.client.converse_stream, []
+
+    def counted(**request):
+        attempts.append(request)
+        return play(**request)
+
+    model.client.converse_stream = counted
+    agent = Agent(model=model, tools=[lookup], callback_handler=None)
+
+    with pytest.raises(ModelThrottledException) as raised:
+        agent("a question")
+
+    assert len(attempts) == 6
+    assert "requests were still throttled after retries" in bedrock.bedrock_problem(
+        raised.value, CLAUDE_SONNET
+    )
 
 
 def test_a_refusal_on_the_first_call_arrives_as_the_client_error(bedrock_playing):
