@@ -1710,6 +1710,15 @@ def test_a_job_reverted_to_another_runner_is_flagged(checker, tmp_path, runner):
         f"{CI_PATH}:7: runs-on must be {checker.RUNNER_IMAGE}, not {runner.strip(chr(39))}"]
 
 
+@pytest.mark.parametrize("value", ["\n      - ubuntu-24.04", "\n      group: larger-runners"])
+def test_a_runs_on_whose_value_is_on_the_next_lines_is_flagged(checker, tmp_path, value):
+    write(tmp_path, CI_PATH, jobs_on(checker.RUNNER_IMAGE).replace(
+        f" {checker.RUNNER_IMAGE}\n", f"{value}\n"))
+
+    assert collected(checker, tmp_path) == [
+        f"{CI_PATH}:3: runs-on must be {checker.RUNNER_IMAGE}, not a value on the next lines"]
+
+
 @pytest.mark.parametrize("label", ["ubuntu-latest", "macos-latest", "windows-latest"])
 def test_a_latest_runner_label_anywhere_in_a_workflow_is_flagged(checker, tmp_path, label):
     matrix = f"    strategy:\n      matrix:\n        os: [{label}]\n"

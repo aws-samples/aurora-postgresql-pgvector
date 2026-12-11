@@ -629,7 +629,7 @@ FULL_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 # The image every CI job runs on. GitHub moves its -latest labels to a new image on its own
 # calendar; run 48733793127 (e5fa348, December 2026) logged "Image: ubuntu-26.04" in every job.
 RUNNER_IMAGE = "ubuntu-26.04"
-RUNS_ON = re.compile(r"^\s*runs-on:\s*[\"']?([^\s\"'#]+)")
+RUNS_ON = re.compile(r"^\s*runs-on:\s*[\"']?([^\s\"'#]*)")
 LATEST_RUNNER = re.compile(r"(?<![\w.-])[a-z]+-latest(?![\w.-])")
 
 
@@ -674,7 +674,8 @@ def runner_problems(where, line):
     if found:
         if found.group(1) == RUNNER_IMAGE:
             return []
-        return [f"{where}: runs-on must be {RUNNER_IMAGE}, not {found.group(1)}"]
+        value = found.group(1) or "a value on the next lines"
+        return [f"{where}: runs-on must be {RUNNER_IMAGE}, not {value}"]
     return [
         f"{where}: {label.group(0)} moves to a new runner image without notice; "
         f"run on {RUNNER_IMAGE}"
