@@ -56,6 +56,7 @@ def chat_page(fail_with: str):
     from conftest import ChatAgent, add_message, said
 
     from workshop_common import streamlit_chat
+    from workshop_common.pins import CLAUDE_SONNET
 
     async def stream(agent, question, calls_box, answer_box):
         await add_message(agent, said(question))
@@ -70,7 +71,7 @@ def chat_page(fail_with: str):
     streamlit_chat.replay_transcript(st, transcript, lambda calls, live: None)
 
     def answer(question):
-        streamlit_chat.ask(st, agent, question, transcript, stream)
+        streamlit_chat.ask(st, agent, question, transcript, stream, model_id=CLAUDE_SONNET)
 
     streamlit_chat.take_question(st, "Ask a question", answer)
 
@@ -81,6 +82,7 @@ def streaming_page(stop_while_streaming: bool):
     from conftest import ChatAgent
 
     from workshop_common import streamlit_chat
+    from workshop_common.pins import CLAUDE_SONNET
 
     async def stream(agent, question, calls_box, answer_box):
         answer_box.stream("It is")
@@ -90,7 +92,9 @@ def streaming_page(stop_while_streaming: bool):
         return "It is six.", []
 
     transcript = st.session_state.setdefault("transcript", [])
-    streamlit_chat.ask(st, ChatAgent(), "How many copies?", transcript, stream)
+    streamlit_chat.ask(
+        st, ChatAgent(), "How many copies?", transcript, stream, model_id=CLAUDE_SONNET
+    )
 
 
 def keyed_blocks(node, key: str) -> list[Block]:

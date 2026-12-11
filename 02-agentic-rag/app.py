@@ -221,7 +221,7 @@ def main() -> None:
 
 def ask(agent, question: str, transcript: list[dict]) -> None:
     """Show the question, stream the agent's answer and record both in the transcript."""
-    streamlit_chat.ask(st, agent, question, transcript, stream_answer)
+    streamlit_chat.ask(st, agent, question, transcript, stream_answer, model_id=CLAUDE_SONNET)
 
 
 if __name__ == "__main__":

@@ -355,6 +355,27 @@ def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):
     assert len(agent.messages) == 1
 
 
+def test_a_refused_answer_names_the_agent_model_and_its_fix(lab):
+    invalid = "The provided model identifier is invalid."
+    response = {
+        "Error": {"Code": "ValidationException", "Message": invalid},
+        "ResponseMetadata": {"HTTPStatusCode": 400},
+    }
+
+    async def refuse(agent_arg, question, calls_box, answer_box):
+        raise ClientError(response, "ConverseStream")
+
+    lab.app.stream_answer = refuse
+
+    lab.app.ask(ChatAgent(), "q", [])
+
+    assert lab.app.st.error.call_args.args[0] == (
+        f"The answer failed: Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the "
+        "model is not available in us-west-2 (ValidationException: The provided model identifier "
+        "is invalid). Fix: Check AWS_REGION and the model ID, then run this again."
+    )
+
+
 def test_the_cli_streams_the_answer_then_the_sql_with_no_result_for_an_unanswered_call(
     lab, monkeypatch, capsys, command_line_agent
 ):

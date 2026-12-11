@@ -552,6 +552,33 @@ class Box:
         return False
 
 
+def lose_valkey_in_a_turn(lab, monkeypatch, client) -> str:
+    """Ask through the app while Valkey stops answering, and return the error the page shows."""
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setattr(lab.orchestrator, "valkey_client", lambda: client)
+
+    def lose_valkey():
+        client.down = True
+
+    use_models(lab, monkeypatch, orchestrator=ScriptedModel(("text", "-"), on_request=lose_valkey))
+    transcript = []
+
+    lab.app.ask(lab.app.current_agent(), "a question", transcript)
+
+    assert transcript == []
+    [shown] = [error.args[0] for error in lab.app.st.error.call_args_list]
+    return shown
+
+
+def test_valkey_lost_during_a_turn_in_the_app_is_one_sentence_then_ask_again(
+    lab, monkeypatch, flaky_cluster_client
+):
+    shown = lose_valkey_in_a_turn(lab, monkeypatch, flaky_cluster_client)
+
+    assert shown.startswith("The answer failed: Could not reach Valkey at cache.example:6379")
+    assert shown.endswith(" The turn was not saved. Ask the question again in a moment.")
+
+
 def test_the_app_says_which_memory_it_uses(lab):
     lab.app.st.button.return_value = False
     agent = lab.app.current_agent()

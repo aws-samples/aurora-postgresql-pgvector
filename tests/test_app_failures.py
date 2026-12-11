@@ -2,9 +2,11 @@
 
 Each test runs an app file as ``streamlit run`` does, so an exception that reaches Streamlit
 shows up as ``app.exception``: the traceback a participant would see on the page. A missing
-Region and an Ingest that Amazon Bedrock refuses must each be one line with its fix instead.
+Region, an Ingest that Amazon Bedrock refuses and a refused answer must each be one line with its
+fix instead.
 """
 
+import importlib
 import io
 import sys
 from pathlib import Path
@@ -30,6 +32,18 @@ TIMEOUT = 30
 SAMPLE_PDF = ROOT / "02-agentic-rag" / "data" / "Amazon Bedrock FAQs.pdf"
 SCRATCH_DATABASE = "app_failures_test"
 DENIED = "You don't have access to the model with the specified model ID."
+# AWS's FTUFormNotFilled (HTTP 404): botocore can raise it as ResourceNotFoundException.
+FORM_MESSAGE = (
+    "Model use case details have not been submitted for this account. Fill out the Anthropic use "
+    "case details form before using the model. If you have already filled out the form, try "
+    "again in 15 minutes."
+)
+# The module of each lab that builds the agent the app asks, with the name it calls the model by.
+AGENT_MODULES = {
+    "02-agentic-rag": "agent",
+    "03-aurora-ml": "agent",
+    "06-capstone-multi-agent": "orchestrator",
+}
 
 
 @pytest.fixture
@@ -122,3 +136,35 @@ def test_an_ingest_that_bedrock_refuses_shows_the_fix_and_no_traceback(
         "stored twice."
     ]
     assert not app.success
+
+
+@pytest.mark.parametrize("lab_on_path", list(AGENT_MODULES), indirect=True)
+def test_a_turn_bedrock_refuses_shows_the_refusal_and_its_fix_and_no_traceback(
+    lab_on_path, bedrock_playing, monkeypatch
+):
+    for name in ("KB_ID", "VALKEY_HOST", "VALKEY_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    refusal = {
+        "Error": {"Code": "ResourceNotFoundException", "Message": FORM_MESSAGE},
+        "ResponseMetadata": {"HTTPStatusCode": 404, "RetryAttempts": 0},
+    }
+    builder = importlib.import_module(AGENT_MODULES[lab_on_path])
+    monkeypatch.setattr(
+        builder,
+        "agent_model",
+        lambda *args, **kwargs: bedrock_playing(ClientError(refusal, "ConverseStream")),
+    )
+    app = run_app(lab_on_path)
+
+    app.chat_input[0].set_value("Which one?").run()
+
+    assert not app.exception, [error.value for error in app.exception]
+    assert [error.value for error in app.error] == [
+        "The answer failed: Amazon Bedrock in us-west-2 refused the call to "
+        "global.anthropic.claude-sonnet-5-5: the account has not submitted Anthropic's use case "
+        f"details (ResourceNotFoundException: {FORM_MESSAGE.rstrip('.')}). Fix: Amazon Bedrock "
+        "asks for Anthropic's one-time use case form for this account. Submit it from the model "
+        "catalog: in the Amazon Bedrock console, open Claude Sonnet 5.5 in the playground and "
+        "submit the form. Then run this again."
+    ]
+    assert app.chat_input[0].disabled is False

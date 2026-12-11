@@ -191,7 +191,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
 
 def ask(agent, question: str, transcript: list[dict]) -> None:
     """Show the question, stream the answer and record both in the transcript."""
-    streamlit_chat.ask(st, agent, question, transcript, stream_answer)
+    streamlit_chat.ask(st, agent, question, transcript, stream_answer, model_id=CLAUDE_SONNET)
 
 
 def main() -> None:

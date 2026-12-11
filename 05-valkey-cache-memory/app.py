@@ -27,6 +27,7 @@ from valkey.exceptions import ResponseError
 from agent import build_agent
 from cache import DEFAULT_THRESHOLD, LookupResult, SemanticCache
 from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.bedrock import AwsFailure, aws_failure
 from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.pins import CLAUDE_HAIKU, EMBEDDING_MODEL, VALKEY_MAJOR_VERSION
 from workshop_common.valkey_connection import (
@@ -233,6 +234,10 @@ def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
     """Look the question up and return the result (None on an error) and the call to show.
 
     The outcome gives the reason in plain words; the result keeps valkey-py's own text.
+
+    Raises:
+        AwsFailure: If Amazon Bedrock refused to embed the question. The message names the
+            embedding model, not the agent's, so the failed turn says which call to fix.
     """
     started = time.perf_counter()
     try:
@@ -240,6 +245,8 @@ def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
     except VALKEY_ERRORS as error:
         outcome = f"error: {valkey_reason(error)}; asked the agent instead"
         return None, _cache_call(question, {"error": str(error)}, outcome)
+    except (BotoCoreError, ClientError) as error:
+        raise AwsFailure(aws_failure(error, EMBEDDING_MODEL)) from error
     milliseconds = _milliseconds(started)
     result = {"hit": found.hit, "similarity": found.similarity, "lookup_ms": milliseconds}
     if found.hit:
@@ -357,7 +364,9 @@ def ask(agent, question: str, transcript: list[dict]) -> None:
 
     The turn opens on the cache check's label, which ``stream_answer`` draws, not on Thinking.
     """
-    streamlit_chat.ask(st, agent, question, transcript, stream_answer, first_label=None)
+    streamlit_chat.ask(
+        st, agent, question, transcript, stream_answer, model_id=CLAUDE_HAIKU, first_label=None
+    )
 
 
 def main() -> None:

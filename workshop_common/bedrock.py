@@ -170,6 +170,15 @@ _CREDENTIAL_ERRORS = (
 _NETWORK_ERRORS = (BotoConnectionError, HTTPClientError)
 
 
+class AwsFailure(RuntimeError):
+    """An Amazon Bedrock or AWS failure already put in words, from ``aws_failure``.
+
+    Raise it from the botocore error when that call was not to the model that the caller of
+    ``bedrock_problem`` names, such as Lab 5's cache embedding the question at the start of an
+    agent's turn: ``bedrock_problem`` then returns its message as it is.
+    """
+
+
 def region() -> str:
     """Return the Region the labs call: ``AWS_REGION``, else the AWS configuration's Region.
 
@@ -270,11 +279,12 @@ def bedrock_problem(error: BaseException, model_id: str | None = None) -> str | 
     """Return what to tell the participant about an Amazon Bedrock or AWS failure, or None.
 
     The message reads "<what failed>. Fix: <what to do>." and names the Region and the model.
-    It looks through ``error`` and its causes, because Strands 1.48.0 surfaces a refused model
-    call in three ways: the botocore ``ClientError`` itself; ``ModelThrottledException``, raised
-    from the ``ClientError`` once Strands' retries run out; and either of those inside
-    ``EventLoopException`` when the refused call came after a tool call. Botocore raises a
-    ``BotoCoreError``, such as ``NoCredentialsError``, when it cannot make the call at all.
+    An ``AwsFailure`` gives its own message. It looks through ``error`` and its causes, because
+    Strands 1.48.0 surfaces a refused model call in three ways: the botocore ``ClientError``
+    itself; ``ModelThrottledException``, raised from the ``ClientError`` once Strands' retries
+    run out; and either of those inside ``EventLoopException`` when the refused call came after
+    a tool call. Botocore raises a ``BotoCoreError``, such as ``NoCredentialsError``, when it
+    cannot make the call at all.
 
     Args:
         error: The exception the command caught.
@@ -285,6 +295,8 @@ def bedrock_problem(error: BaseException, model_id: str | None = None) -> str | 
     """
     strands_retried = False
     for current in _causes(error):
+        if isinstance(current, AwsFailure):
+            return str(current)
         strands_retried = strands_retried or isinstance(current, ModelThrottledException)
         if isinstance(current, (ClientError, BotoCoreError)):
             return aws_failure(current, model_id, strands_retried=strands_retried)

@@ -35,7 +35,7 @@ from strands.hooks import (
 )
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
-from workshop_common.bedrock import region
+from workshop_common.bedrock import bedrock_problem, region
 from workshop_common.streamlit_ui import (
     ASSISTANT_AVATAR,
     BREATHING_CSS,
@@ -53,6 +53,7 @@ logging.getLogger("opentelemetry.context").setLevel(logging.CRITICAL)
 
 THINKING = "Thinking"
 WAIT = "Wait for the answer to finish"
+ASK_AGAIN = "Ask the question again in a moment."
 AVATARS = {"user": USER_AVATAR, "assistant": ASSISTANT_AVATAR}
 QUESTION_KEY = "pgv-question"
 WAIT_KEY = "pgv-wait"
@@ -367,6 +368,7 @@ def ask(
     transcript: list[dict],
     stream: StreamAnswer,
     *,
+    model_id: str,
     first_label: str | None = THINKING,
 ) -> None:
     """Show the question, stream the agent's answer and record both in the transcript.
@@ -374,10 +376,12 @@ def ask(
     The breathing dot and ``first_label`` show as soon as the question does, and the turn ends
     with the answer text alone. A lab whose stream draws its own first label, such as Lab 5's
     cache check, passes None. When the answer fails (for example throttling after the retries),
-    remove the dot and any partial answer, show the error, drop the unanswered turn from the
-    transcript and restore the agent's history, so the next question starts from a consistent
-    conversation. A stop or rerun from Streamlit drops the turn the same way and draws nothing,
-    since Streamlit refuses every write after a stop.
+    remove the dot and any partial answer, show the error (see ``failure_line``), drop the
+    unanswered turn from the transcript and restore the agent's history, so the next question
+    starts from a consistent conversation. A stop or rerun from Streamlit drops the turn the same
+    way and draws nothing, since Streamlit refuses every write after a stop.
+
+    ``model_id`` is the agent's model, which a refusal from Amazon Bedrock names.
     """
     tool_watch(agent)  # its hooks note the turn's messages, even a Lab 5 hit's, from the first
     asked = {"role": "user", "content": question}
@@ -396,7 +400,7 @@ def ask(
         except Exception as error:  # any model or tool failure must leave the session usable
             _forget_turn(agent, added, asked, transcript)
             answer.clear()
-            message = f"The answer failed: {error}. Ask the question again in a moment."
+            message = f"The answer failed: {failure_line(error, model_id)}"
             st.error(message)
             st.session_state[FAILED_KEY] = {"question": question, "error": message}
             return
@@ -407,6 +411,20 @@ def ask(
             _TURN_MESSAGES.reset(turn)
         answer.markdown(text)
     transcript.append({"role": "assistant", "content": text, "calls": calls})
+
+
+def failure_line(error: Exception, model_id: str) -> str:
+    """Return what to say about a failed answer, after "The answer failed: ".
+
+    An Amazon Bedrock or AWS failure that ``bedrock_problem`` recognises gives its own message
+    and fix, since asking again does not help with a refusal such as denied access. Any other
+    error is its text as one sentence, then ``ASK_AGAIN``.
+    """
+    problem = bedrock_problem(error, model_id)
+    if problem is not None:
+        return problem
+    text = str(error).strip().rstrip(".") or type(error).__name__
+    return f"{text}. {ASK_AGAIN}"
 
 
 def _forget_turn(agent, added: list[dict], asked: dict, transcript: list[dict]) -> None:

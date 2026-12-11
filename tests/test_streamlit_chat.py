@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
+from botocore.exceptions import ClientError
 from conftest import ChatAgent, ScriptedModel, add_message, said, tool_hook
 from strands import Agent, tool
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
@@ -13,6 +14,8 @@ from streamlit.runtime.scriptrunner import RerunData, RerunException, StopExcept
 
 from workshop_common import streamlit_chat
 from workshop_common.agent_events import tool_results, tool_uses
+from workshop_common.bedrock import AwsFailure
+from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 from workshop_common.streamlit_ui import (
     ASSISTANT_AVATAR,
     BREATHING_CSS,
@@ -375,7 +378,7 @@ def test_a_stop_in_the_answer_drops_the_turn_and_draws_nothing_more(stop):
     transcript = [{"role": "user", "content": "earlier"}]
 
     with pytest.raises((StopException, RerunException)):
-        streamlit_chat.ask(page.st, agent, "new", transcript, stopped)
+        streamlit_chat.ask(page.st, agent, "new", transcript, stopped, model_id=CLAUDE_SONNET)
 
     assert agent.messages == [said("earlier")]
     assert [turn["content"] for turn in transcript] == ["earlier"]
@@ -435,12 +438,72 @@ def test_a_failed_answer_shows_the_error_restores_the_history_and_leaves_no_dot(
     agent = ChatAgent(said("earlier"))
     transcript = [{"role": "user", "content": "earlier"}]
 
-    streamlit_chat.ask(page.st, agent, "new", transcript, fail)
+    streamlit_chat.ask(page.st, agent, "new", transcript, fail, model_id=CLAUDE_SONNET)
 
     assert agent.messages == [said("earlier")]
     assert [turn["content"] for turn in transcript] == ["earlier"]
     assert "throttled" in page.st.error.call_args.args[0]
     assert page.answer_area() == (None, None)
+
+
+def failing_with(error: Exception):
+    """Return a stream that fails at once with ``error``."""
+
+    async def fail(agent, question, calls_box, answer_box):
+        raise error
+
+    return fail
+
+
+def shown_failure(error: Exception, model_id: str = CLAUDE_SONNET) -> str:
+    """Ask through the shared ``ask`` with a stream that fails, and return the error shown."""
+    page = Page()
+    page.st.session_state = {}
+    streamlit_chat.ask(page.st, ChatAgent(), "q", [], failing_with(error), model_id=model_id)
+    [shown] = [call.args[0] for call in page.st.error.call_args_list]
+    assert page.st.session_state[streamlit_chat.FAILED_KEY]["error"] == shown
+    return shown
+
+
+DENIED = "You don't have access to the model with the specified model ID."
+
+
+def test_a_refusal_bedrock_recognises_shows_its_fix_for_the_model_not_ask_again():
+    response = {
+        "Error": {"Code": "AccessDeniedException", "Message": DENIED},
+        "ResponseMetadata": {"HTTPStatusCode": 403},
+    }
+
+    shown = shown_failure(ClientError(response, "ConverseStream"), CLAUDE_HAIKU)
+
+    assert shown == (
+        "The answer failed: Amazon Bedrock in us-west-2 refused the call to "
+        "global.anthropic.claude-haiku-5-5: the AWS identity in use is not allowed to call it, or "
+        "its credentials have expired (AccessDeniedException: You don't have access to the model "
+        "with the specified model ID). Fix: Allow the IAM role or user in use to invoke "
+        "global.anthropic.claude-haiku-5-5 in us-west-2. If it uses temporary credentials, they "
+        "may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
+        "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on "
+        "your own computer, refresh your AWS credentials. Then run this again."
+    )
+
+
+def test_a_failure_already_put_in_words_is_shown_as_it_is():
+    shown = shown_failure(AwsFailure("Amazon Bedrock refused the embedding call. Fix: Wait."))
+
+    assert shown == "The answer failed: Amazon Bedrock refused the embedding call. Fix: Wait."
+
+
+@pytest.mark.parametrize(("error", "line"), [
+    (RuntimeError("throttled"), "throttled"),
+    (RuntimeError("The turn was not saved."), "The turn was not saved"),
+    (RuntimeError("  lost the connection.  "), "lost the connection"),
+    (TimeoutError(), "TimeoutError"),
+], ids=["no period", "a period", "spaces", "no text"])
+def test_any_other_failure_is_one_sentence_then_ask_again(error, line):
+    assert shown_failure(error) == (
+        f"The answer failed: {line}. Ask the question again in a moment."
+    )
 
 
 def test_the_dot_shows_at_once_and_a_successful_answer_ends_as_plain_text():
@@ -454,7 +517,7 @@ def test_the_dot_shows_at_once_and_a_successful_answer_ends_as_plain_text():
 
     transcript: list[dict] = []
 
-    streamlit_chat.ask(page.st, ChatAgent(), "q", transcript, answer)
+    streamlit_chat.ask(page.st, ChatAgent(), "q", transcript, answer, model_id=CLAUDE_SONNET)
 
     assert seen_at_start == [(None, (LIVE_KEY, "Thinking"))]
     assert page.answer_area() == ("yes", None)
@@ -491,7 +554,9 @@ def test_only_the_static_css_goes_through_st_html_never_the_question_or_the_answ
     streamlit_chat.take_question(
         page.st,
         "Ask",
-        lambda question: streamlit_chat.ask(page.st, MarkupAgent(), question, [], stream),
+        lambda question: streamlit_chat.ask(
+            page.st, MarkupAgent(), question, [], stream, model_id=CLAUDE_SONNET
+        ),
     )
 
     assert page.st.html.call_args_list == [call(streamlit_chat.CHAT_CSS)]

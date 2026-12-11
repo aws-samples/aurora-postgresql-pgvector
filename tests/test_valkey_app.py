@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
-from botocore.exceptions import NoCredentialsError
+from botocore.exceptions import ClientError, NoCredentialsError
 from conftest import tool_hook
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry, MessageAddedEvent
 from strands.models import Model
@@ -398,6 +398,62 @@ def test_a_memory_write_that_valkey_refuses_is_not_called_a_lost_connection(lab,
         "allowed), so the agent could not save this turn to its memory. Ask the question "
         "again in a moment."
     )
+
+
+DENIED = "You don't have access to the model with the specified model ID."
+
+
+def refused(operation: str) -> ClientError:
+    """Return the AccessDeniedException Amazon Bedrock gives an identity that may not call it."""
+    response = {
+        "Error": {"Code": "AccessDeniedException", "Message": DENIED},
+        "ResponseMetadata": {"HTTPStatusCode": 403},
+    }
+    return ClientError(response, operation)
+
+
+def denied_line(model: str) -> str:
+    """Return the failed turn's line for an AccessDeniedException on a call to ``model``."""
+    return (
+        f"The answer failed: Amazon Bedrock in us-west-2 refused the call to {model}: the AWS "
+        "identity in use is not allowed to call it, or its credentials have expired "
+        f"(AccessDeniedException: {DENIED.rstrip('.')}). Fix: Allow the IAM role or user in use "
+        f"to invoke {model} in us-west-2. If it uses temporary credentials, they may have "
+        "expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
+        "refresh your AWS credentials. Then run this again."
+    )
+
+
+class RefusedAgent(FakeAgent):
+    """An agent whose first model call Amazon Bedrock refuses."""
+
+    async def stream_async(self, question):
+        self.questions.append(question)
+        raise refused("ConverseStream")
+        yield
+
+
+def test_a_cache_embedding_that_bedrock_refuses_names_the_embedding_model(lab):
+    agent = FakeAgent()
+    lab.app.st.session_state["cache"] = FakeCache(lab.far_miss, lookup_error=refused("InvokeModel"))
+    transcript = []
+
+    lab.app.ask(agent, QUESTION, transcript)
+
+    assert lab.app.st.error.call_args.args[0] == denied_line(EMBEDDING_MODEL)
+    assert agent.questions == [] and transcript == []
+
+
+def test_an_agent_call_that_bedrock_refuses_names_the_agent_model(lab):
+    agent = RefusedAgent()
+    lab.app.st.session_state["cache"] = FakeCache(lab.far_miss)
+    transcript = []
+
+    lab.app.ask(agent, QUESTION, transcript)
+
+    assert lab.app.st.error.call_args.args[0] == denied_line(CLAUDE_HAIKU)
+    assert agent.questions == [QUESTION] and transcript == []
 
 
 def test_a_missing_valkey_host_is_shown_with_its_fix_and_builds_no_agent(lab, monkeypatch):
