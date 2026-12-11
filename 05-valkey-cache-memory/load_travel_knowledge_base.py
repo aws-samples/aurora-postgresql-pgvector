@@ -47,10 +47,10 @@ def read_rows(csv_path: Path) -> list[Row]:
     """
     with csv_path.open(newline="", encoding="utf-8-sig") as csv_file:
         reader = csv.reader(csv_file)
-        return [parse_row(row, f"{csv_path.name} line {reader.line_num}") for row in reader]
+        return [_parse_row(row, f"{csv_path.name} line {reader.line_num}") for row in reader]
 
 
-def parse_row(row: list[str], where: str) -> Row:
+def _parse_row(row: list[str], where: str) -> Row:
     """Return one CSV row as ``(id, content, category)``, or fail naming ``where`` it is."""
     if len(row) != COLUMNS:
         raise ValueError(f"{where}: expected {COLUMNS} columns, found {len(row)}")
