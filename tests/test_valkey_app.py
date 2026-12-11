@@ -5,6 +5,7 @@ one-node cluster with the search module) and skip when it is unset.
 """
 
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -19,7 +20,8 @@ from valkey import Valkey
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
 from valkey.exceptions import ResponseError, ValkeyClusterException
 
-from workshop_common import valkey_connection
+from workshop_common import streamlit_ui, valkey_connection
+from workshop_common.pins import CLAUDE_HAIKU, EMBEDDING_MODEL
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -61,10 +63,14 @@ class FakeCache:
         return "cache:x"
 
 
+SENTENCE = {"id": 4, "content": "Trains leave every 10 minutes.", "category": "transport"}
+SEARCH_RESULT = json.dumps({"results": [{**SENTENCE, "distance": 0.214}]})
+
+
 class FakeAgent:
     """Streams one tool call and an answer, like the real agent."""
 
-    def __init__(self, result_text='{"results": [1]}'):
+    def __init__(self, result_text=SEARCH_RESULT):
         self.result_text = result_text
         self.questions = []
         self.messages = []
@@ -469,12 +475,107 @@ def test_a_new_conversation_starts_a_new_session(lab, monkeypatch):
     assert lab.app.st.session_state["transcript"] == []
 
 
-def test_the_expander_label_shows_the_cache_outcome(lab):
-    call = {"name": "semantic_cache", "input": {"query": QUESTION}, "result": {}, "outcome": "x"}
+def labels(lab) -> list[tuple[str, bool]]:
+    return [(c.args[0], c.kwargs["expanded"]) for c in lab.app.st.expander.call_args_list]
 
-    lab.app.show_tool_calls([call])
 
-    assert lab.app.st.expander.call_args.args[0] == f"semantic_cache: {QUESTION} (x)"
+def cache_label(badge: str) -> str:
+    return f":gray[1] `semantic_cache` :gray[{QUESTION}] {badge}"
+
+
+def test_a_hit_is_one_open_step_with_a_green_badge_and_the_matched_question(lab):
+    run(lab, FakeCache(lab.hit))
+
+    [(label, expanded)] = labels(lab)
+    assert label.startswith(cache_label(":green-badge[hit, similarity 0.97, "))
+    assert label.endswith(" ms]") and expanded is True
+    rows = lab.app.st.dataframe.call_args.args[0]
+    assert rows == [{"Stored question": "Airport to Sydney?", "Similarity": 0.97}]
+    lab.app.st.column_config.ProgressColumn.assert_called_once_with(
+        "Similarity",
+        help="Cosine similarity from Valkey vector search, higher is closer",
+        min_value=0.0,
+        max_value=1.0,
+        format="%.2f",
+    )
+
+
+def test_a_miss_is_gray_then_the_agents_steps_then_its_timing_last(lab):
+    run(lab, FakeCache(lab.far_miss))
+
+    [(cache, cache_open), (search, search_open), (timing, timing_open)] = labels(lab)
+    assert cache.startswith(
+        cache_label(":gray-badge[miss, nearest stored question at similarity 0.85 (needs 0.90), ")
+    )
+    assert search.startswith(
+        ":gray[2] `search_travel_knowledge` :gray[airport] :blue-badge[1 results] :gray["
+    )
+    assert search.endswith(" ms]")
+    assert timing.startswith(":gray[3] `agent` :blue-badge[answered in ")
+    assert timing.endswith(", stored in the cache]")
+    assert (cache_open, search_open, timing_open) == (True, False, False)
+    sentences = lab.app.st.dataframe.call_args_list[1].args[0]
+    assert sentences == [
+        {"Category": "transport", "Sentence": SENTENCE["content"], "Distance": 0.214}
+    ]
+
+
+def test_an_empty_cache_is_a_gray_miss_with_no_question_to_show(lab):
+    run(lab, FakeCache(lab.empty_miss))
+
+    assert labels(lab)[0][0].startswith(
+        cache_label(":gray-badge[miss, the cache holds no question yet, ")
+    )
+    assert len(lab.app.st.dataframe.call_args_list) == 1
+
+
+def test_a_cache_error_is_red_and_shows_the_reason_in_full(lab):
+    error = ValkeyConnectionError(REFUSED)
+
+    run(lab, FakeCache(lab.far_miss, lookup_error=error))
+
+    outcome = f"error: {SHOWN_REASON}; asked the agent instead"
+    assert labels(lab)[0][0] == cache_label(streamlit_ui.badge("red", outcome))
+    assert labels(lab)[0][0].endswith("...]")
+    lab.app.st.error.assert_called_once_with(f"{SHOWN_REASON}; asked the agent instead")
+
+
+def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab):
+    outcome = run(lab, FakeCache(lab.far_miss))
+    replayed = [{key: value for key, value in c.items() if key != "ms"} for c in outcome.calls]
+    lab.app.st.expander.reset_mock()
+
+    lab.app.show_tool_calls(replayed)
+
+    shown = labels(lab)
+    assert [label.split(" ")[:2] for label, _ in shown] == [
+        [":gray[1]", "`semantic_cache`"],
+        [":gray[2]", "`search_travel_knowledge`"],
+        [":gray[3]", "`agent`"],
+    ]
+    assert shown[1][0].endswith(":blue-badge[1 results]")
+    assert not any(expanded for _, expanded in shown)
+
+
+def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch):
+    monkeypatch.delenv("VALKEY_HOST", raising=False)
+    lab.app.st.button.return_value = False
+
+    lab.app.main()
+
+    st = lab.app.st
+    st.set_page_config.assert_called_once_with(
+        page_title="Semantic cache and agent memory", layout="centered"
+    )
+    st.markdown.assert_any_call(":primary[Lab 5]")
+    st.title.assert_called_once_with("Semantic cache and agent memory with Valkey")
+    captions = [c.args[0] for c in st.caption.call_args_list]
+    assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
+    st.markdown.assert_any_call("`search_travel_knowledge`")
+    session_id = st.session_state["session_id"]
+    st.markdown.assert_any_call(f"Session ID: `{session_id}`")
+    assert st.button.call_args.args[0] == "New conversation"
+    assert captions[-1] == f"Model: {CLAUDE_HAIKU}. Embeddings: {EMBEDDING_MODEL}."
 
 
 # --- after Valkey stops answering, the next question works without a restart --------------------
@@ -658,7 +759,10 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     last = answer_through_the_app(lab, OTHER, transcript)
 
     fallback = f"error: {flaky_cluster_client.REASON}; asked the agent instead"
-    assert cache_call == f"semantic_cache: {FOLLOW_UP} ({fallback})"
+    shown = streamlit_ui.escape(FOLLOW_UP)
+    assert cache_call == f":gray[1] `semantic_cache` :gray[{shown}] " + streamlit_ui.badge(
+        "red", fallback
+    )
     at = f"Valkey at {os.environ['VALKEY_HOST']}:{os.environ.get('VALKEY_PORT', 6379)}"
     assert failed == (
         f"The answer failed: the app lost its connection to {at} "

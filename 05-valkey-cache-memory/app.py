@@ -7,8 +7,9 @@ loading the knowledge base:
 
 Each question first goes to the semantic cache in Valkey. A similar earlier question is a hit and
 its stored answer appears at once. Otherwise the agent answers, and its final text is stored.
-Every turn lists the cache check with its outcome, similarity and latency. The agent keeps its
-conversation in Valkey under the session ID shown in the sidebar.
+Every turn starts with the cache check as step 1, with its outcome, similarity and latency, and
+ends with the agent's time when the agent answered. The agent keeps its conversation in Valkey
+under the session ID shown in the sidebar.
 """
 
 import logging
@@ -24,9 +25,9 @@ from strands.types.exceptions import EventLoopException, SessionException
 from valkey.exceptions import ResponseError
 
 from agent import build_agent
-from cache import LookupResult, SemanticCache
-from workshop_common import streamlit_chat
-from workshop_common.pins import VALKEY_MAJOR_VERSION
+from cache import DEFAULT_THRESHOLD, LookupResult, SemanticCache
+from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.pins import CLAUDE_HAIKU, EMBEDDING_MODEL, VALKEY_MAJOR_VERSION
 from workshop_common.valkey_connection import (
     VALKEY_ERRORS,
     ValkeySettingError,
@@ -38,6 +39,16 @@ from workshop_common.valkey_connection import (
 )
 
 CACHE_CALL = "semantic_cache"
+AGENT_CALL = "agent"
+PAGE_TITLE = "Semantic cache and agent memory"
+TITLE = "Semantic cache and agent memory with Valkey"
+CAPTION = (
+    "A semantic cache in Valkey answers similar questions without the model, "
+    "and the agent keeps its memory in Valkey."
+)
+MODEL_LINE = f"Model: {CLAUDE_HAIKU}. Embeddings: {EMBEDDING_MODEL}."
+SIMILARITY_HELP = "Cosine similarity from Valkey vector search, higher is closer"
+DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
 # The settings worked until the connection was lost, so the hint names what can change mid-turn.
 LOST_CONNECTION_HINT = (
     "Check that the cache is available and that its security group allows TCP 6379 and 6380 "
@@ -104,22 +115,97 @@ def new_conversation() -> None:
 
 
 def sidebar() -> None:
-    """Show the session ID the agent's memory is stored under and a button for a new one."""
+    """Show the cache, the agent's tool, the memory's session ID and a New conversation button."""
     with st.sidebar:
-        st.header("Agent memory")
-        st.write(f"Session ID: `{st.session_state.get('session_id', '')}`")
-        st.write("Messages are stored in Valkey under `session:<id>` for 24 hours.")
+        streamlit_ui.sidebar_brand(st)
+        streamlit_ui.sidebar_section(st, "Semantic cache")
+        st.caption(
+            f"Valkey vector search over earlier questions. Similarity {DEFAULT_THRESHOLD:.2f} "
+            "or more is a hit and answers without the agent."
+        )
+        streamlit_ui.sidebar_section(st, "Tools")
+        streamlit_ui.tool_card(
+            st,
+            "search_travel_knowledge",
+            "Travel sentences in Aurora PostgreSQL, ranked by pgvector cosine distance",
+        )
+        streamlit_ui.sidebar_section(st, "Agent memory")
+        st.markdown(f"Session ID: `{st.session_state.get('session_id', '')}`")
+        st.caption("Messages are stored in Valkey under `session:<id>` for 24 hours.")
         if st.button("New conversation"):
             new_conversation()
             st.rerun()
+        st.caption(MODEL_LINE)
+
+
+def cache_color(result: dict) -> str:
+    """Return the cache step's badge colour: red for an error, green for a hit, gray for a miss."""
+    if "error" in result:
+        return "red"
+    return "green" if result.get("hit") else "gray"
+
+
+def step_label(number: int, call: dict) -> str:
+    """Return the step's label: number, name, question or query, outcome and duration."""
+    if call["name"] == CACHE_CALL:
+        badge = streamlit_ui.badge(cache_color(call["result"]), call["outcome"])
+    else:
+        badge = streamlit_ui.outcome_badge(call["outcome"])
+    argument = "" if call["name"] == AGENT_CALL else call["input"].get("query", "")
+    return streamlit_ui.step_label(number, call, argument, [badge])
+
+
+def progress_column(label: str, help_text: str, number_format: str):
+    """Return a 0 to 1 progress column."""
+    return st.column_config.ProgressColumn(
+        label, help=help_text, min_value=0.0, max_value=1.0, format=number_format
+    )
+
+
+def show_cache_details(call: dict) -> None:
+    """Show why the lookup failed, or the stored question it compared and its similarity."""
+    result = call["result"]
+    if "error" in result:
+        st.error(call["outcome"].removeprefix("error: "))
+        return
+    question = result.get("matched_question") or result.get("nearest_question")
+    if question:
+        st.dataframe(
+            [{"Stored question": question, "Similarity": result["similarity"]}],
+            hide_index=True,
+            column_config={"Similarity": progress_column("Similarity", SIMILARITY_HELP, "%.2f")},
+        )
+
+
+def show_search_details(call: dict) -> None:
+    """Show the travel sentences a search found, or its error and fix."""
+    result = call["result"]
+    if "error" in result:
+        streamlit_ui.show_error(st, result)
+        return
+    rows = [
+        {"Category": hit["category"], "Sentence": hit["content"], "Distance": hit["distance"]}
+        for hit in result.get("results", [])
+    ]
+    if rows:
+        config = {"Distance": progress_column("Distance", DISTANCE_HELP, "%.3f")}
+        st.dataframe(rows, hide_index=True, column_config=config)
+
+
+def show_details(call: dict) -> None:
+    """Show a step's table, error or outcome, then the raw input and result."""
+    if call["name"] == CACHE_CALL:
+        show_cache_details(call)
+    elif call["name"] == AGENT_CALL:
+        st.markdown(streamlit_ui.escape(call["outcome"]))
+    else:
+        show_search_details(call)
+    streamlit_ui.show_raw(st, call)
 
 
 def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each call as an expander: name, query, outcome, then the details."""
-    for call in calls:
-        query = call["input"].get("query", "")
-        with st.expander(f"{call['name']}: {query} ({call['outcome']})"):
-            st.json({"input": call["input"], "result": call["result"]})
+    """Show each call as a numbered step; the live turn's first step, the cache check, opens."""
+    streamlit_ui.show_steps(st, calls, step_label, show_details, first=first, live=live)
 
 
 def _milliseconds(started: float) -> int:
@@ -214,7 +300,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     cache = st.session_state["cache"]
     found, cache_call = check_cache(cache, question)
     with calls_box:
-        show_tool_calls([cache_call])
+        show_tool_calls([cache_call], live=True)
     if found is not None and found.hit:
         answer_box.markdown(found.answer)
         with memory_errors():
@@ -223,17 +309,21 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     started = time.perf_counter()
     with memory_errors():
         text, calls = await streamlit_chat.stream_answer(
-            agent, question, calls_box, answer_box, streamlit_chat.ToolCallView(show_tool_calls)
+            agent,
+            question,
+            calls_box,
+            answer_box,
+            streamlit_chat.ToolCallView(show_tool_calls, first_step=2),
         )
     stored = store_answer(cache, question, text, calls)
     timing = {
-        "name": "agent",
+        "name": AGENT_CALL,
         "input": {"query": question},
         "result": {"seconds": round(time.perf_counter() - started, 2)},
         "outcome": f"answered in {_milliseconds(started) / 1000:.1f} s, {stored}",
     }
     with calls_box:
-        show_tool_calls([timing])
+        show_tool_calls([timing], first=len(calls) + 2, live=True)
     return text, [cache_call, *calls, timing]
 
 
@@ -244,8 +334,8 @@ def ask(agent, question: str, transcript: list[dict]) -> None:
 
 def main() -> None:
     """Draw the page, replay the transcript and answer a new question."""
-    st.set_page_config(page_title="Semantic cache and agent memory", page_icon=None)
-    st.title("Semantic cache and agent memory with Valkey")
+    st.set_page_config(page_title=PAGE_TITLE, layout="centered")
+    streamlit_ui.page_header(st, 5, TITLE, CAPTION)
     agent = current_agent()
     sidebar()
     if agent is None:
