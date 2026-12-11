@@ -1,13 +1,13 @@
 """Check what a lab needs before you start it: ``uv run python -m workshop_common.check <lab>``.
 
 Each prerequisite gets one line. A check mark means it is ready. A cross (required) or a warning
-sign (optional) comes with what is missing and the fix, which names a lab task or a command. An
-hourglass marks what one of the lab's own tasks creates while it does not exist yet, and names
-that task. Anything else wrong with such an item is a cross, except a Knowledge Base that exists
-while this terminal has no ``KB_ID``: that line is a warning, the same line Lab 6 shows. The
-prerequisites are what earlier labs and their console steps create, plus the lab's own
-environment values. The lines come from the same ``{"error", "fix"}`` checks the agents' tools
-run, so the check and the tools say the same thing.
+sign (optional, or a setting this terminal lacks) comes with what is missing and the fix, which
+names a lab task or a command. An hourglass marks what one of the lab's own tasks creates while it
+does not exist yet, and names that task. Anything else wrong with such an item is a cross, except a
+Knowledge Base that exists while this terminal has no ``KB_ID``: that line is a warning, the same
+line Lab 6 shows. The prerequisites are what earlier labs and their console steps create, plus the
+lab's own environment values. The lines come from the same ``{"error", "fix"}`` checks the agents'
+tools run, so the check and the tools say the same thing.
 
 The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
 an hourglass does not fail it. It reads the environment and opens one database connection, and
@@ -272,6 +272,14 @@ def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
 
     A waiting line reads "not created yet" and names the task, or says it was not checked when
     the database line failed.
+
+    Args:
+        prerequisite: The line's prerequisite, which gives its label.
+        role: The role ``shown_role`` chose, which gives the mark and any suffix.
+        outcome: What the prerequisite's check returned.
+
+    Returns:
+        The mark, the label, then the passed text, the waiting text, or the error and its fix.
     """
     label = f"{prerequisite.label}{role.suffix}"
     if isinstance(outcome, str):
