@@ -9,9 +9,8 @@ import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
-
 from datetime import UTC, datetime
+from pathlib import Path
 
 import boto3
 import psycopg
@@ -607,6 +606,58 @@ def test_each_connect_and_the_handshake_wait_at_most_the_ping_timeout(
     assert connect_timeouts
     assert set(connect_timeouts) == {1.5}
     assert elapsed < 2.5, elapsed
+
+
+DROPPED = ("10.0.0.1", "10.0.0.2")
+
+
+@pytest.fixture
+def three_addresses(monkeypatch, silent_port):
+    """Return a function that resolves ``cache.example`` to three addresses, as the cache did.
+
+    A dropped address never completes TCP: its connect waits the full timeout and fails, as a
+    dropped SYN does. ``silent`` makes the third address the local listener that accepts the
+    connection and never sends a byte; otherwise it is dropped too.
+    """
+    real_connect = socket.socket.connect
+
+    def connect(sock, address):
+        if address[0] in DROPPED or address[0] == "10.0.0.3":
+            time.sleep(sock.gettimeout())
+            raise TimeoutError("timed out")
+        return real_connect(sock, address)
+
+    def resolve(silent: bool) -> None:
+        third = ("127.0.0.1", silent_port) if silent else ("10.0.0.3", 6379)
+        found = [*((host, 6379) for host in DROPPED), third]
+        answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", address) for address in found]
+        monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: answer)
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        monkeypatch.setenv("VALKEY_HOST", "cache.example")
+        monkeypatch.setenv("VALKEY_PORT", "6379")
+
+    return resolve
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["none accepts", "the last is silent"])
+@pytest.mark.parametrize("options", [{"timeout": 0.2}, {}], ids=["check 5", "Lab 6 memory"])
+def test_a_silent_cache_waits_once_per_address_then_once_for_a_reply(
+    three_addresses, monkeypatch, options, silent
+):
+    """The bound the READMEs state: each address's connect in turn, then one reply, no retry."""
+    monkeypatch.setattr(valkey_connection, "CONNECT_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(valkey_connection, "READ_TIMEOUT_SECONDS", 0.6)
+    connect = options.get("timeout", 0.2)
+    reply = options.get("timeout", 0.6)
+    three_addresses(silent)
+
+    started = time.monotonic()
+    with pytest.raises(valkey_connection.VALKEY_ERRORS):
+        valkey_connection.valkey_client(**options)
+    elapsed = time.monotonic() - started
+
+    expected = 2 * connect + reply if silent else 3 * connect
+    assert expected <= elapsed < expected + 0.3, elapsed
 
 
 def test_the_lab_5_readme_states_the_ping_timeout():

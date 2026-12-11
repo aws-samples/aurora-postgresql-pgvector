@@ -13,7 +13,14 @@ from workshop_common.tools.analytics import NOT_SEEDED, SEED_FIX, SETUP_FIX
 from workshop_common.tools.kb import EXPORT_KB_ID
 from workshop_common.tools.products import HNSW_EF_SEARCH, NOT_LAB_1_FIX, PRODUCTS_FIX
 from workshop_common.tools.rag import DOCUMENTS_FIX
-from workshop_common.valkey_connection import HOST_FIX, NETWORK_HINT, NO_HOST
+from workshop_common.valkey_connection import (
+    CONNECT_TIMEOUT_SECONDS,
+    HOST_FIX,
+    NETWORK_HINT,
+    NO_HOST,
+    PING_TIMEOUT_SECONDS,
+    READ_TIMEOUT_SECONDS,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 LAB2_QUESTION = "Which VACUUM options are new in PostgreSQL 16?"
@@ -139,3 +146,20 @@ def test_a_readme_quotes_each_fix_as_the_code_builds_it(readme, quoted):
     text = " ".join((REPO / readme).read_text(encoding="utf-8").split())
 
     assert " ".join(quoted.split()) in text
+
+
+# The workshop cache's endpoint resolved to three addresses on the test events, one per subnet.
+CACHE_ADDRESSES = 3
+
+
+def test_the_readmes_state_how_long_an_unreachable_cache_takes_to_give_up():
+    """The client connects to each address in turn, then waits once for a reply (see test_check)."""
+    lab_5 = " ".join((REPO / LAB_5).read_text(encoding="utf-8").split())
+    lab_6 = " ".join((REPO / LAB_6).read_text(encoding="utf-8").split())
+    check = CACHE_ADDRESSES * PING_TIMEOUT_SECONDS + PING_TIMEOUT_SECONDS
+    memory = CACHE_ADDRESSES * CONNECT_TIMEOUT_SECONDS + READ_TIMEOUT_SECONDS
+
+    assert f"can take up to {check} seconds to give up." in lab_5
+    assert f"can take up to {memory} seconds to give up." in lab_6
+    assert f"up to {CONNECT_TIMEOUT_SECONDS} seconds to connect to each" in lab_6
+    assert f"adds up to {READ_TIMEOUT_SECONDS} seconds." in lab_6
