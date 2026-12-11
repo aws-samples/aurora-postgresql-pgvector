@@ -484,8 +484,8 @@ def test_the_script_stops_with_the_bedrock_fix_before_it_changes_products(
     assert stop.value.code == 1
     assert capsys.readouterr().err.splitlines()[-1] == (
         f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: a service quota is "
-        "used up (ServiceQuotaExceededException: Quota used up). Fix: Wait a minute, then run "
-        "this again. If it keeps failing, ask for a higher Amazon Bedrock quota for "
-        f"{EMBEDDING_MODEL} in the Service Quotas console. The products table was not changed."
+        "used up (ServiceQuotaExceededException: Quota used up). Fix: Wait a minute, then try "
+        f"again. If it keeps failing, ask for a higher Amazon Bedrock quota for {EMBEDDING_MODEL} "
+        "in the Service Quotas console. The products table was not changed."
     )
     assert products_table() == before
