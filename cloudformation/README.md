@@ -87,7 +87,7 @@ buckets hold little data.
 
 Delete in this order. The workshop's Cleanup page has the commands.
 
-1. The Knowledge Base `aurora-pg-demo-kb` from Lab 2, which you created in the console.
+1. The Knowledge Base `aurora-pg-demo-kb`, which you created in Lab 2.
 2. The ElastiCache cache `azflights-cache` from Lab 5, then its security group `azflights-cache-sg`.
 3. The objects in the three buckets. CloudFormation cannot delete a bucket that holds objects.
 4. The stack.
