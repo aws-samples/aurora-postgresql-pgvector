@@ -108,6 +108,10 @@ export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "kno
 uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
 ```
 
+When the Region has no Knowledge Base named `aurora-pg-demo-kb`, the lookup sets `KB_ID` to
+`None`. The tool and `python -m workshop_common.check` treat that as not set and name the
+Knowledge Base and the Region to check.
+
 In the app, `KB_ID` turns on the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
 conversation when you switch the toggle. The tool calls the Knowledge Base in the same Region as
 the model and the embeddings: `AWS_REGION`, or the `region` in `~/.aws/config` when `AWS_REGION`

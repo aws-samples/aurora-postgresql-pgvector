@@ -285,7 +285,7 @@ def aws_failure(
         model_id: The model the command called, when it is known.
         strands_retried: Strands' retry strategy retried the call before ``error``.
     """
-    where = _region_or_unknown()
+    where = region_or_unknown()
     if isinstance(error, ClientError):
         retried = strands_retried or _botocore_retries(error) > 0
         return _refusal(error, where, model_id or UNKNOWN_MODEL, retried)
@@ -313,7 +313,8 @@ def stopping_on_bedrock_failure(model_id: str, outcome: str = "") -> Iterator[No
         raise SystemExit(1) from error
 
 
-def _region_or_unknown() -> str:
+def region_or_unknown() -> str:
+    """Return ``region()``, or "your Region" when none is set, for a message that names it."""
     try:
         return region()
     except (RuntimeError, BotoCoreError):

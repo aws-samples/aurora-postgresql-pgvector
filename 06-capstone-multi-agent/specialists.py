@@ -11,7 +11,6 @@ The orchestrator relays it to the participant.
 """
 
 import atexit
-import os
 import threading
 from typing import Any
 
@@ -37,7 +36,7 @@ from workshop_common.tools.analytics import (
     server_start_problem,
 )
 from workshop_common.tools.analytics_prompt import CONNECTION_PROMPT, SYSTEM_PROMPT
-from workshop_common.tools.kb import retrieve_from_knowledge_base
+from workshop_common.tools.kb import kb_problem, retrieve_from_knowledge_base
 from workshop_common.tools.products import search_products
 from workshop_common.tools.rag import search_documents
 
@@ -265,7 +264,7 @@ def ask_knowledge(question: str) -> dict:
     """
     tools = [search_documents]
     prompt = KNOWLEDGE_PROMPT
-    if os.environ.get("KB_ID"):
+    if kb_problem() is None:
         tools.append(retrieve_from_knowledge_base)
         prompt += KNOWLEDGE_TWO_TOOLS_PROMPT
     return run_specialist(

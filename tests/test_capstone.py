@@ -310,12 +310,17 @@ def test_the_analytics_specialist_names_lab_4_when_the_server_does_not_start(lab
     assert provider.stops == 1
 
 
-def test_a_missing_knowledge_base_id_leaves_the_knowledge_base_tool_out(lab, monkeypatch):
+@pytest.mark.parametrize("missing", [None, "None"])
+def test_a_missing_knowledge_base_id_leaves_the_knowledge_base_tool_out(
+    lab, monkeypatch, missing
+):
     specialist = ScriptedModel(("text", "-"), ("text", "-"))
     use_models(lab, monkeypatch, specialist=specialist)
+    if missing is not None:
+        monkeypatch.setenv("KB_ID", missing)
 
     lab.specialists.ask_knowledge("What is Aurora?")
-    monkeypatch.setenv("KB_ID", "KB123")
+    monkeypatch.setenv("KB_ID", "KB12345678")
     lab.specialists.ask_knowledge("What is Aurora?")
 
     assert specialist.requests[0].tools == ["search_documents"]

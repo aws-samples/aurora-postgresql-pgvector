@@ -7,13 +7,14 @@ passages it returns.
 
 import functools
 import os
+import re
 from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
 from strands import tool
 
-from workshop_common.bedrock import client_config, region
+from workshop_common.bedrock import client_config, region, region_or_unknown
 from workshop_common.db import AGENT_TERMINAL
 
 MIN_RESULTS = 1
@@ -24,16 +25,39 @@ EXPORT_KB_ID = (
     "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
     f"\"knowledgeBaseSummaries[?name=='{KB_NAME}'].knowledgeBaseId | [0]\")"
 )
-UNSET_KB_FIX = (
-    f"Create the Knowledge Base in Lab 2, task 3, then run `{EXPORT_KB_ID}` in {AGENT_TERMINAL}."
+# The lookup prints None when no Knowledge Base has that name, so KB_ID can be "None".
+NOT_SET = frozenset({"", "None"})
+# The knowledgeBaseId the Retrieve API accepts: an ID or a Knowledge Base ARN. Botocore checks
+# only its length, so a value it does not match would fail at AWS, not here.
+KB_ID_PATTERN = re.compile(
+    r"^[0-9a-zA-Z]{10}$|^arn:aws(-[^:]+)?:bedrock:[a-z0-9-]{1,20}:[0-9]{12}"
+    r":knowledge-base/[0-9a-zA-Z]{10}$"
 )
 
 
+def lookup_fix() -> str:
+    """Return the fix for a missing or wrong ``KB_ID``: the lookup command, with the Region."""
+    where = region_or_unknown()
+    return (
+        f"In Lab 2, task 3, create the Knowledge Base {KB_NAME} in {where}, then run "
+        f"`{EXPORT_KB_ID}` in {AGENT_TERMINAL}. The command sets KB_ID to None when {where} has "
+        "no Knowledge Base of that name."
+    )
+
+
 def kb_problem() -> dict[str, str] | None:
-    """Return the ``{"error", "fix"}`` when ``KB_ID`` is not set, else None."""
-    if os.environ.get("KB_ID"):
-        return None
-    return {"error": NO_KB_ID, "fix": UNSET_KB_FIX}
+    """Return the ``{"error", "fix"}`` when ``KB_ID`` is not a usable ID, else None.
+
+    An unset, empty or "None" ``KB_ID`` is not set. Any other value must be an ID or ARN that
+    the Retrieve API accepts (``KB_ID_PATTERN``).
+    """
+    kb_id = os.environ.get("KB_ID", "").strip()
+    if kb_id in NOT_SET:
+        return {"error": NO_KB_ID, "fix": lookup_fix()}
+    if not KB_ID_PATTERN.match(kb_id):
+        error = f"KB_ID is '{kb_id}', which is not a Knowledge Base ID"
+        return {"error": error, "fix": lookup_fix()}
+    return None
 
 
 @functools.cache
@@ -68,15 +92,15 @@ def retrieve_from_knowledge_base(query: str, k: int = 5) -> dict:
     Returns:
         A dict with ``results``, a list of items with ``content``, ``source_uri`` and ``score``,
         plus ``skipped_non_text`` (a count) when some hits had no text, such as images; or
-        ``error`` and ``fix`` when the query is blank, ``KB_ID`` is not set, or the Knowledge
-        Base does not exist.
+        ``error`` and ``fix`` when the query is blank, ``KB_ID`` is not set or not an ID, or the
+        Knowledge Base does not exist.
     """
     if not query.strip():
         return {"error": "the query is blank", "fix": "Pass a non-empty search phrase."}
     problem = kb_problem()
     if problem:
         return problem
-    knowledge_base_id = os.environ["KB_ID"]
+    knowledge_base_id = os.environ["KB_ID"].strip()
     limit = max(MIN_RESULTS, min(MAX_RESULTS, int(k)))
     try:
         response = agent_runtime_client().retrieve(
@@ -89,7 +113,7 @@ def retrieve_from_knowledge_base(query: str, k: int = 5) -> dict:
             raise
         return {
             "error": f"the Knowledge Base {knowledge_base_id} was not found in this Region",
-            "fix": UNSET_KB_FIX,
+            "fix": lookup_fix(),
         }
     hits = response["retrievalResults"]
     text_hits = [hit for hit in hits if hit.get("content", {}).get("text")]

@@ -178,6 +178,29 @@ def test_every_lab_prints_one_check_mark_per_prerequisite_and_exits_0(
     assert run(str(lab), capsys) == (0, ALL_PASS[lab])
 
 
+KB_WARNING = (
+    f"{WARN} Lab 2 Knowledge Base (optional): KB_ID is not set, so no Knowledge Base is "
+    "selected. Fix: In Lab 2, task 3, create the Knowledge Base aurora-pg-demo-kb in us-west-2, "
+    "then run `export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
+    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")` in the "
+    "terminal that starts this agent. The command sets KB_ID to None when us-west-2 has no "
+    "Knowledge Base of that name."
+)
+
+
+@pytest.mark.parametrize(("lab", "shown"), [
+    ("2", waiting(2, "Lab 2 Knowledge Base", 3)),
+    ("6", KB_WARNING),
+])
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_kb_id_of_none_from_the_lookup_counts_as_not_set(monkeypatch, capsys, lab, shown):
+    monkeypatch.setenv("KB_ID", "None")
+
+    _, lines = run(lab, capsys)
+
+    assert shown in lines
+
+
 def test_lab_6_runs_without_its_optional_parts_and_says_so(
     catalog_db, workshop_env, monkeypatch, capsys
 ):
@@ -196,13 +219,7 @@ def test_lab_6_runs_without_its_optional_parts_and_says_so(
         f"{WARN} Lab 5 Valkey cache (optional)",
     ]
     assert all(NAMES_A_FIX.search(line) for line in lines[3:8]), lines
-    assert lines[4] == (
-        f"{WARN} Lab 2 Knowledge Base (optional): KB_ID is not set, so no Knowledge Base is "
-        "selected. Fix: Create the Knowledge Base in Lab 2, task 3, then run `export "
-        "KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
-        "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")` in the "
-        "terminal that starts this agent."
-    )
+    assert lines[4] == KB_WARNING
     assert lines[8] == (
         f"Ready for Lab 6. What a {WARN} line names is optional: Lab 6 runs without it."
     )
