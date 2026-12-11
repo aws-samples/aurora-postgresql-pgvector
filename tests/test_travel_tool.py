@@ -293,7 +293,7 @@ def test_a_csv_saved_with_a_byte_order_mark_loads(loader, tmp_path):
 @pytest.mark.parametrize(
     "text, problem",
     [
-        ("﻿id,content,category\n", "line 1: the id 'id' is not a whole number"),
+        ("\ufeffid,content,category\n", "line 1: the id 'id' is not a whole number"),
         ("1,Fine.,Destination\nseven,Fine.,Destination\n", "line 2: the id 'seven' is not"),
         ("1,Fine.,Destination\n-2,Fine.,Destination\n", "line 2: the id '-2' is not"),
         ('1,"",Destination\n', "line 1: the content is empty"),
