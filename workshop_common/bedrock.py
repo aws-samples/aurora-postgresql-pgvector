@@ -222,14 +222,23 @@ def bedrock_problem(error: BaseException, model_id: str | None = None) -> str | 
     Returns:
         The message, or None when no Amazon Bedrock or AWS error is behind ``error``.
     """
-    where = _region_or_unknown()
-    model = model_id or UNKNOWN_MODEL
     for current in _causes(error):
-        if isinstance(current, ClientError):
-            return _refusal(current, where, model)
-        if isinstance(current, BotoCoreError):
-            return _sdk_failure(current, where)
+        if isinstance(current, (ClientError, BotoCoreError)):
+            return aws_failure(current, model_id)
     return None
+
+
+def aws_failure(error: ClientError | BotoCoreError, model_id: str | None = None) -> str:
+    """Return the message for a botocore error a command caught itself (see ``bedrock_problem``).
+
+    Args:
+        error: The ``ClientError`` or ``BotoCoreError``.
+        model_id: The model the command called, when it is known.
+    """
+    where = _region_or_unknown()
+    if isinstance(error, ClientError):
+        return _refusal(error, where, model_id or UNKNOWN_MODEL)
+    return _sdk_failure(error, where)
 
 
 @contextmanager

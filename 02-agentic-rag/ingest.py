@@ -20,7 +20,7 @@ from pgvector.psycopg import register_vector
 from pypdf import PdfReader
 from pypdf.errors import FileNotDecryptedError, PyPdfError
 
-from workshop_common.bedrock import bedrock_problem, embed
+from workshop_common.bedrock import aws_failure, embed
 from workshop_common.chunking import chunk_text
 from workshop_common.db import connect
 from workshop_common.pins import EMBEDDING_MODEL
@@ -198,7 +198,7 @@ def main(arguments: list[str]) -> int:
         print(error, file=sys.stderr)
         return 1
     except (ClientError, BotoCoreError) as error:
-        print(bedrock_problem(error, EMBEDDING_MODEL), STOPPED, file=sys.stderr)
+        print(aws_failure(error, EMBEDDING_MODEL), STOPPED, file=sys.stderr)
         return 1
     if failed:
         print(f"{failed} of {len(paths)} files were not ingested.", file=sys.stderr)

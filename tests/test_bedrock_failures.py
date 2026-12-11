@@ -239,6 +239,21 @@ def test_an_error_response_without_a_code_or_a_message_still_reads():
     )
 
 
+@pytest.mark.parametrize("error", [
+    refused("AccessDeniedException"),
+    ClientError({}, "InvokeModel"),
+    NoCredentialsError(),
+    EndpointConnectionError(endpoint_url="https://bedrock-runtime.us-west-2.amazonaws.com/"),
+    ProfileNotFound(profile="lab"),
+])
+def test_a_botocore_error_always_gets_the_message_bedrock_problem_gives_it(error):
+    message = bedrock.aws_failure(error, EMBEDDING_MODEL)
+
+    assert isinstance(message, str)
+    assert message.startswith(("Amazon Bedrock", "No usable", "Could not", "The AWS SDK"))
+    assert message == bedrock.bedrock_problem(error, EMBEDDING_MODEL)
+
+
 @pytest.mark.parametrize("error", [ValueError("x"), RuntimeError("x"), KeyError("x")])
 def test_an_error_that_is_not_from_aws_gets_no_message(error):
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) is None
