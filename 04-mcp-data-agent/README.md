@@ -191,13 +191,14 @@ FROM aurora_analytics_stat_statements()
 WHERE query ILIKE 'SELECT status%lake.order_lines%';
 ```
 
-The `WHERE` clause keeps only the aggregate's row, and leaves out every other statement on the
-cluster, this one included. Run the aggregate and the statistics query again. Each counter adds
-up over the runs. In a test walk, the row read `calls` 1, 1,606 bytes from S3, 107,917 bytes from
-the cache and 1 GET request after the first run, and 2, 3,212, 215,834 and 2 after the second. So
-each run read 1,606 bytes from S3 in one GET request and 107,917 bytes from the cache. The files
-were already in the cache before the first run, because `seed_orders.py` and the count above read
-the lake.
+The `WHERE` clause keeps only the statements that start like the aggregate. It leaves out every
+other statement on the cluster, this statistics query included. Run the aggregate and the
+statistics query again. Each counter adds up over the runs. In a test walk, the row read `calls`
+1, 1,606 bytes from S3, 107,917 bytes from the cache and 1 GET request after the first run, and 2,
+3,212, 215,834 and 2 after the second. So each run read 1,606 bytes from S3 in one GET request
+and 107,917 bytes from the cache. The files were already in the cache before the first run,
+because earlier steps read the lake, such as the count in `seed_orders.py`. The figures depend on
+your cluster, so compare your two readings with each other.
 
 ### Check the read-only layers yourself
 
