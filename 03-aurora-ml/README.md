@@ -24,10 +24,75 @@ review summary are computed in the database, and the Python process only runs qu
 - Nothing from an earlier lab. This lab does not read the `products` table.
 - Aurora PostgreSQL 18.6 with the `vector` and `aws_ml` extensions. Creating `aws_ml` needs a user
   with `rds_superuser`.
-- An IAM role attached to the cluster with the `Bedrock` feature name, allowing
-  `bedrock:InvokeModel` on `amazon.titan-embed-text-v2:0` and
-  `global.anthropic.claude-sonnet-5-5`. The workshop template creates and attaches it. Outside the
-  workshop, create the role and attach it:
+- An IAM role attached to the cluster with the `Bedrock` feature name. The workshop template
+  creates and attaches it. Outside the workshop, create a role that `rds.amazonaws.com` can
+  assume, with this policy, replacing `<Region>` and `<account-id>`. It invokes
+  `amazon.titan-embed-text-v2:0` and `global.anthropic.claude-sonnet-5-5`; the three Sonnet
+  statements are the ones
+  [global cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html)
+  requires. The last statement lets the cluster's first call to Claude start the account's AWS
+  Marketplace subscription to it, through Amazon Bedrock only, as `AmazonBedrockFullAccess`
+  grants it.
+
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "TitanEmbeddingsInRegion",
+        "Effect": "Allow",
+        "Action": "bedrock:InvokeModel",
+        "Resource": "arn:aws:bedrock:<Region>::foundation-model/amazon.titan-embed-text-v2:0"
+      },
+      {
+        "Sid": "SonnetGlobalProfile",
+        "Effect": "Allow",
+        "Action": "bedrock:InvokeModel",
+        "Resource": "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5"
+      },
+      {
+        "Sid": "SonnetInRegionModelThroughProfile",
+        "Effect": "Allow",
+        "Action": "bedrock:InvokeModel",
+        "Resource": "arn:aws:bedrock:<Region>::foundation-model/anthropic.claude-sonnet-5-5",
+        "Condition": {
+          "StringEquals": {
+            "bedrock:InferenceProfileArn": "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5"
+          }
+        }
+      },
+      {
+        "Sid": "SonnetGlobalModelThroughProfile",
+        "Effect": "Allow",
+        "Action": "bedrock:InvokeModel",
+        "Resource": "arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5",
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestedRegion": "unspecified",
+            "bedrock:InferenceProfileArn": "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5"
+          }
+        }
+      },
+      {
+        "Sid": "MarketplaceSubscriptionThroughBedrock",
+        "Effect": "Allow",
+        "Action": [
+          "aws-marketplace:Subscribe",
+          "aws-marketplace:ViewSubscriptions",
+          "aws-marketplace:Unsubscribe"
+        ],
+        "Resource": "*",
+        "Condition": {
+          "StringEquals": {
+            "aws:CalledViaLast": "bedrock.amazonaws.com"
+          }
+        }
+      }
+    ]
+  }
+  ```
+
+  Then attach the role to the cluster:
 
   ```bash
   aws rds add-role-to-db-cluster \
@@ -39,9 +104,12 @@ review summary are computed in the database, and the Python process only runs qu
 
   See [Setting up Aurora PostgreSQL to use Aurora machine learning](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br).
 - Both models in Amazon Bedrock, in the cluster's Region: the cluster calls Bedrock in its own
-  Region. Serverless models are on by default, and the first call to Claude subscribes the
-  account to it in AWS Marketplace, with the permissions and the payment method that
-  [Set up once](../README.md#set-up-once) in the root README names.
+  Region. Serverless models are on by default. Because this lab needs no earlier one, the
+  cluster role's call may be the account's first call to Claude Sonnet 5.5, which starts the
+  account's AWS Marketplace subscription to it. That call needs the Marketplace statement above,
+  and the account needs a valid payment method for AWS Marketplace purchases; the subscription
+  can take up to 15 minutes to set up. See
+  [Request access to models](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html).
 - `psql`, `gunzip` and the repository's Python environment (`uv sync --locked`).
 
 ## Before you start

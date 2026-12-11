@@ -46,3 +46,49 @@ def test_the_lab_1_text_states_the_ef_search_the_tool_sets():
 
     assert len(stated) == 3, stated
     assert set(stated) == {str(HNSW_EF_SEARCH)}
+
+
+# AmazonBedrockFullAccess (v11) grants these, only through Amazon Bedrock:
+# https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonBedrockFullAccess.html
+MARKETPLACE_THROUGH_BEDROCK = {
+    "Effect": "Allow",
+    "Action": [
+        "aws-marketplace:Subscribe",
+        "aws-marketplace:ViewSubscriptions",
+        "aws-marketplace:Unsubscribe",
+    ],
+    "Resource": "*",
+    "Condition": {"StringEquals": {"aws:CalledViaLast": "bedrock.amazonaws.com"}},
+}
+
+
+def lab_3_role_policy() -> dict:
+    """Return the cluster role policy the Lab 3 README gives for use outside the workshop."""
+    text = (REPO / "03-aurora-ml/README.md").read_text(encoding="utf-8")
+    [block] = re.findall(r"```json\n(.*?)```", text, re.DOTALL)
+    return json.loads(block)
+
+
+def test_the_lab_3_cluster_role_may_start_the_marketplace_subscription_through_bedrock():
+    """The cluster role's call to Claude can be the account's first, which subscribes it."""
+    marketplace = [
+        {key: value for key, value in statement.items() if key != "Sid"}
+        for statement in lab_3_role_policy()["Statement"]
+        if any(action.startswith("aws-marketplace:") for action in statement["Action"])
+    ]
+
+    assert marketplace == [MARKETPLACE_THROUGH_BEDROCK]
+
+
+def test_the_lab_3_cluster_role_invokes_only_the_two_models_the_sql_calls():
+    invoked = {
+        statement["Resource"].rsplit("/", 1)[1]
+        for statement in lab_3_role_policy()["Statement"]
+        if statement["Action"] == "bedrock:InvokeModel"
+    }
+
+    assert invoked == {
+        "amazon.titan-embed-text-v2:0",
+        "global.anthropic.claude-sonnet-5-5",
+        "anthropic.claude-sonnet-5-5",
+    }
