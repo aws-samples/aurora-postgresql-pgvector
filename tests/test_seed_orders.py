@@ -459,16 +459,17 @@ def test_main_seeds_uploads_attaches_regrants_and_counts_in_that_order(
     assert "proof: SELECT count(*) FROM lake.order_lines" in printed
 
 
-def test_main_stops_before_the_attach_and_says_to_run_again_when_the_upload_is_denied(
-    seed, pipeline, capsys
+@pytest.mark.parametrize(("code", "status"), [("AccessDenied", 403), ("NoSuchBucket", 404)])
+def test_main_stops_before_the_attach_with_one_fix_when_the_upload_fails(
+    seed, pipeline, capsys, code, status
 ):
     calls, _ = pipeline
     client = s3_client()
     with Stubber(client) as stubber:
         stubber.add_client_error(
             "put_object",
-            service_error_code="AccessDenied",
-            http_status_code=403,
+            service_error_code=code,
+            http_status_code=status,
             expected_params={"Bucket": BUCKET, "Key": KEYS[0], "Body": ANY},
         )
 
@@ -478,9 +479,10 @@ def test_main_stops_before_the_attach_and_says_to_run_again_when_the_upload_is_d
         stubber.assert_no_pending_responses()
 
     assert stop.value.code == 1
-    printed = capsys.readouterr().out
-    assert "AccessDenied" in printed and "s3:PutObject" in printed
-    assert "run this script again" in printed
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        f"Could not write s3://{BUCKET}/{KEYS[0]}: {code}. Fix: {lake.UPLOAD_FIXES[code]}",
+        "The shop tables are seeded, but the lake history is not in Amazon S3 yet.",
+    ]
     assert calls == ["seed", "upload"]
     assert snapshot()["shop.orders"][0] > 0
 

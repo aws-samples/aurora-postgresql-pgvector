@@ -145,6 +145,7 @@ CLUSTER_ARN_FIX = (
     "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh. "
     + restart_with("`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`")
 )
+LAKE_NOT_WRITTEN = "The shop tables are seeded, but the lake history is not in Amazon S3 yet."
 MISSING_PRODUCTS_FIX = (
     "The products table does not exist. Lab 1 creates it: run "
     "`uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run "
@@ -812,7 +813,7 @@ def main(s3_client=None) -> None:
         client = s3_client or boto3.client("s3", region_name=aws_region)
         failure = lake.upload_history(client, bucket, files)
         if failure:
-            print(f"{failure}\nThe shop tables are seeded; run this script again after the fix.")
+            print(f"{failure}\n{LAKE_NOT_WRITTEN}")
             sys.exit(1)
         attach_lake(conn, bucket, lake_region())
         grants = regrant_reader(conn)

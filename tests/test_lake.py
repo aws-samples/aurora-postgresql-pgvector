@@ -10,6 +10,7 @@ import boto3
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from botocore.exceptions import EndpointConnectionError
 from botocore.stub import ANY, Stubber
 
 from workshop_common import lake
@@ -19,6 +20,22 @@ BUCKET = "pgvector-lake-123456789012"
 UTC = timezone.utc
 CUTOFF = lake.HISTORY_CUTOFF
 KEYS = [f"lake/order_lines/order_lines_2025q{n}.parquet" for n in (1, 2, 3, 4)]
+REFRESH_AND_RESTART = (
+    "in the terminal that started this command or app, stop it, run `workshop-refresh-env` and "
+    "`source ~/.workshop/pg-env.sh`, then start it again"
+)
+UPLOAD_FIXES = {
+    "AccessDenied": (
+        "The Code Editor role needs s3:PutObject on the bucket: allow it, then run this script "
+        "again. If LAKE_BUCKET is not the LakeBucket output of the workshop stack, "
+        f"{REFRESH_AND_RESTART}."
+    ),
+    "NoSuchBucket": (
+        "The bucket does not exist, so LAKE_BUCKET is not the LakeBucket output of the workshop "
+        "stack. In the terminal that started this command or app, stop it, run "
+        "`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`, then start it again."
+    ),
+}
 
 
 @pytest.fixture(scope="module")
@@ -182,11 +199,8 @@ def test_upload_makes_four_put_object_calls_with_the_exact_bucket_and_keys():
         stubber.assert_no_pending_responses()
 
 
-@pytest.mark.parametrize(
-    ("code", "fragment"),
-    [("AccessDenied", "s3:PutObject"), ("NoSuchBucket", "LakeBucket")],
-)
-def test_an_upload_error_names_the_bucket_and_the_fix(code, fragment):
+@pytest.mark.parametrize("code", sorted(UPLOAD_FIXES))
+def test_an_upload_error_names_the_bucket_and_the_fix(code):
     client = s3_client()
     with Stubber(client) as stubber:
         stubber.add_client_error(
@@ -198,7 +212,21 @@ def test_an_upload_error_names_the_bucket_and_the_fix(code, fragment):
 
         message = lake.upload_history(client, BUCKET, {key: b"x" for key in KEYS})
 
-    assert BUCKET in message and code in message and fragment in message
+    assert message == f"Could not write s3://{BUCKET}/{KEYS[0]}: {code}. Fix: {UPLOAD_FIXES[code]}"
+
+
+def test_an_unreachable_amazon_s3_says_to_run_the_script_again():
+    class Unreachable:
+        def put_object(self, **_):
+            raise EndpointConnectionError(endpoint_url="https://s3.example")
+
+    message = lake.upload_history(Unreachable(), BUCKET, {KEYS[0]: b"x"})
+
+    assert message == (
+        f"Could not reach Amazon S3 to write s3://{BUCKET}/{KEYS[0]}: Could not connect to the "
+        'endpoint URL: "https://s3.example". Fix: Run this script again when this host can reach '
+        "Amazon S3."
+    )
 
 
 @pytest.mark.parametrize(

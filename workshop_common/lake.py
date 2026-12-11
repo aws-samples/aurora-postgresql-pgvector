@@ -16,7 +16,7 @@ import pyarrow.parquet as pq
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg import sql
 
-from workshop_common.restart import restart_with
+from workshop_common.restart import RESTART_WITH, restart_with
 
 HISTORY_CUTOFF = datetime(2026, 1, 1, tzinfo=timezone.utc)
 HISTORY_YEAR = 2025
@@ -37,16 +37,20 @@ COLUMNS = (
 )
 SCHEMA = pa.schema([(name, parquet_type) for name, parquet_type, _ in COLUMNS])
 
+REFRESH_SETTINGS = "`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`"
 UPLOAD_FIXES = {
     "AccessDenied": (
-        "the Code Editor role needs s3:PutObject on the bucket; check that LAKE_BUCKET names the "
-        "workshop's lake bucket"
+        "The Code Editor role needs s3:PutObject on the bucket: allow it, then run this script "
+        "again. If LAKE_BUCKET is not the LakeBucket output of the workshop stack, "
+        + RESTART_WITH.format(command=REFRESH_SETTINGS)
+        + "."
     ),
     "NoSuchBucket": (
-        "the bucket does not exist; LAKE_BUCKET must be the LakeBucket output of the workshop "
-        "stack (run `workshop-refresh-env` and `source ~/.workshop/pg-env.sh` again)"
+        "The bucket does not exist, so LAKE_BUCKET is not the LakeBucket output of the workshop "
+        "stack. " + restart_with(REFRESH_SETTINGS)
     ),
 }
+OTHER_UPLOAD_FIX = "Check the error above and your AWS credentials, then run this script again."
 
 LIVE_VIEWS = re.compile(
     r"\banalytics\.(customers|orders|order_items|products|order_lines)\b", re.IGNORECASE
@@ -133,10 +137,13 @@ def upload_history(client, bucket: str, files: dict[str, bytes]) -> str | None:
             client.put_object(Bucket=bucket, Key=key, Body=body)
         except ClientError as error:
             code = error.response.get("Error", {}).get("Code", "Unknown")
-            fix = UPLOAD_FIXES.get(code, "check the error above and your AWS credentials")
-            return f"Could not write s3://{bucket}/{key}: {code}. Fix: {fix}."
+            fix = UPLOAD_FIXES.get(code, OTHER_UPLOAD_FIX)
+            return f"Could not write s3://{bucket}/{key}: {code}. Fix: {fix}"
         except BotoCoreError as error:
-            return f"Could not reach Amazon S3 to write s3://{bucket}/{key}: {error}."
+            return (
+                f"Could not reach Amazon S3 to write s3://{bucket}/{key}: {error}. Fix: Run this "
+                "script again when this host can reach Amazon S3."
+            )
     return None
 
 
