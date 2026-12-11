@@ -204,9 +204,10 @@ The check prints one line for each thing the lab needs, and the Region line show
   item exists but something about it is wrong, such as a `VALKEY_PORT` that is not a port
   number, the line is ❌ with the fix. When the Database line is ❌, the ⏳ line for an item in
   the database says that the item was not checked.
-- ⚠️ marks an item that is optional for this lab. Lab 6 has optional items: each specialist
-  works when its own lab is done. Lab 2 shows its Knowledge Base line with ⚠️ when the Knowledge
-  Base exists but `KB_ID` is not set in this terminal.
+- ⚠️ marks an item that is optional for this lab, with `(optional)` after its name. Only Lab 6
+  has optional items: each specialist works when its own lab is done.
+- ⚠️ also marks a Knowledge Base that exists while `KB_ID` is not set in this terminal, in the
+  Lab 2 and Lab 6 checks. The fix sets `KB_ID`, and the line does not fail the check.
 
 The check exits with 0 when no line is ❌, and with 1 otherwise. It reads your environment and
 opens one database connection, and for Labs 5 and 6 it sends the Valkey cache one PING. When

@@ -37,6 +37,8 @@ EXPORT_KB_ID = (
     "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
     f"\"knowledgeBaseSummaries[?name=='{KB_NAME}'].knowledgeBaseId | [0]\")"
 )
+# The page section that sets KB_ID for a Knowledge Base that already exists.
+SET_KB_ID_SECTION = "Lab 2, task 3, section 4 (Set `KB_ID` in a new terminal)"
 LISTING_PERMISSION_FIX = (
     "Allow the AWS identity in use to call bedrock:ListKnowledgeBases, then try again. If it "
     "uses temporary credentials, they may have expired. " + CREDENTIALS_FIX
@@ -65,6 +67,25 @@ def lookup_fix() -> str:
         + RESTART_WITH.format(command=f"`{EXPORT_KB_ID}`")
         + f". The lookup sets KB_ID to None when {where} has no Knowledge Base of that name."
     )
+
+
+def not_set_here_problem() -> dict[str, str]:
+    """Return the ``{"error", "fix"}`` for a Knowledge Base that exists while ``KB_ID`` is unset.
+
+    The lookup found the Knowledge Base, so the fix sets ``KB_ID`` in this terminal, as the page
+    section ``SET_KB_ID_SECTION`` does, and does not say to create it.
+
+    Returns:
+        The error, which names the Knowledge Base and the Region, and the fix.
+    """
+    where = region_or_unknown()
+    return {
+        "error": f"the Knowledge Base {KB_NAME} exists in {where}, but KB_ID is not set in this "
+        "terminal",
+        "fix": f"Set it as {SET_KB_ID_SECTION} shows: "
+        + RESTART_WITH.format(command=f"`{EXPORT_KB_ID}`")
+        + ".",
+    }
 
 
 def kb_problem() -> dict[str, str] | None:

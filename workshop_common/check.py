@@ -4,8 +4,9 @@ Each prerequisite gets one line. A check mark means it is ready. A cross (requir
 sign (optional) comes with what is missing and the fix, which names a lab task or a command. An
 hourglass marks what one of the lab's own tasks creates while it does not exist yet, and names
 that task. Anything else wrong with such an item is a cross, except a Knowledge Base that exists
-while this terminal has no ``KB_ID``: that line is the warning Lab 6 shows. The prerequisites are
-what earlier labs and their console steps create, plus the lab's own environment values.
+while this terminal has no ``KB_ID``: that line is a warning, the same line Lab 6 shows. The
+prerequisites are what earlier labs and their console steps create, plus the lab's own
+environment values.
 The lines come from the same ``{"error", "fix"}`` checks the agents' tools run, so the check and
 the tools say the same thing.
 
@@ -29,7 +30,13 @@ from workshop_common import lake
 from workshop_common.bedrock import NO_REGION_ERROR, NO_REGION_FIX, region
 from workshop_common.db import checked_connect
 from workshop_common.tools import analytics
-from workshop_common.tools.kb import NO_KB_ID, kb_problem, knowledge_base_exists, listing_problem
+from workshop_common.tools.kb import (
+    NO_KB_ID,
+    kb_problem,
+    knowledge_base_exists,
+    listing_problem,
+    not_set_here_problem,
+)
 from workshop_common.tools.products import products_problem
 from workshop_common.tools.rag import NO_DOCUMENTS_TABLE, documents_problem
 from workshop_common.valkey_connection import NO_HOST as NO_VALKEY_HOST
@@ -98,6 +105,9 @@ class Role:
 
 REQUIRED = Role(FAIL, blocks=True)
 OPTIONAL = Role(WARN, blocks=False, suffix=" (optional)")
+# An item the lab uses that exists while this terminal lacks the setting that selects it. It
+# warns without the optional label, and does not fail the check.
+NOT_SET_HERE = Role(WARN, blocks=False)
 
 
 def created_in(task: str) -> Role:
@@ -164,8 +174,8 @@ def knowledge_base(_db: Connection) -> Outcome:
 
     Returns:
         "KB_ID is set"; ``kb_problem``'s problem for a ``KB_ID`` that is not an ID, or when no
-        Knowledge Base has the lab's name; ``NotSetHere`` with that problem when one has; or
-        ``listing_problem``'s problem when the list call fails.
+        Knowledge Base has the lab's name; ``NotSetHere`` with ``not_set_here_problem`` when
+        one has; or ``listing_problem``'s problem when the list call fails.
     """
     problem = kb_problem()
     if problem is None:
@@ -176,7 +186,7 @@ def knowledge_base(_db: Connection) -> Outcome:
         exists = knowledge_base_exists()
     except (RuntimeError, BotoCoreError, ClientError) as error:
         return listing_problem(error)
-    return NotSetHere(problem) if exists else problem
+    return NotSetHere(not_set_here_problem()) if exists else problem
 
 
 KNOWLEDGE_BASE = Prerequisite("Lab 2 Knowledge Base", knowledge_base, absent_error=NO_KB_ID)
@@ -243,7 +253,7 @@ def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role
     warns. Any other problem with it is a real error, so it blocks.
     """
     if isinstance(outcome, NotSetHere) and role.task:
-        return OPTIONAL
+        return NOT_SET_HERE
     if not role.task or isinstance(outcome, (str, Unchecked, NotSetHere)):
         return role
     absent = sentence(outcome["error"]) == sentence(prerequisite.absent_error)
@@ -282,14 +292,16 @@ def sentence(error: str) -> str:
 
 
 def summary(lab: int, missing: list[Role]) -> str:
-    """Return the last line: not ready, or ready and what a waiting or optional line means."""
+    """Return the last line: not ready, or ready and what each kind of waiting or warning means."""
     if any(role.blocks for role in missing):
         return f"Not ready for Lab {lab}. Fix each {FAIL} line, then run this check again."
     notes = [f"Ready for Lab {lab}."]
     if any(role.task for role in missing):
         notes.append(f"A {WAIT} line names what you create during Lab {lab}, so start without it.")
-    if any(role.mark == WARN for role in missing):
+    if OPTIONAL in missing:
         notes.append(f"What a {WARN} line names is optional: Lab {lab} runs without it.")
+    if NOT_SET_HERE in missing:
+        notes.append(f"A {WARN} line names a setting this terminal does not have: its fix sets it.")
     return " ".join(notes)
 
 

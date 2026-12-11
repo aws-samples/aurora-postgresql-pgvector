@@ -266,8 +266,19 @@ def test_a_kb_id_of_none_from_the_lookup_counts_as_not_set(
 
 
 NOT_READY_FOR_LAB_2 = f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
-READY_WITH_A_WARNING_FOR_LAB_2 = (
-    f"Ready for Lab 2. What a {WARN} line names is optional: Lab 2 runs without it."
+KB_FOUND = (
+    "Lab 2 Knowledge Base{suffix}: the Knowledge Base aurora-pg-demo-kb exists in us-west-2, but "
+    "KB_ID is not set in this terminal. Fix: Set it as Lab 2, task 3, section 4 (Set `KB_ID` in a "
+    "new terminal) shows: in the terminal that started this command or app, stop it, run "
+    "`export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
+    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")`, then start "
+    "it again."
+)
+READY_WITH_KB_ID_TO_SET = (
+    f"Ready for Lab 2. A {WARN} line names a setting this terminal does not have: its fix sets it."
+)
+READY_FOR_LAB_6_WITHOUT_OPTIONAL_PARTS = (
+    f"Ready for Lab 6. What a {WARN} line names is optional: Lab 6 runs without it."
 )
 
 
@@ -276,12 +287,13 @@ READY_WITH_A_WARNING_FOR_LAB_2 = (
     [["another-kb"], ["aurora-pg-demo-kb"]],
 ], ids=["first page", "second page"])
 @pytest.mark.usefixtures("every_lab_done")
-def test_a_knowledge_base_without_kb_id_in_this_terminal_says_what_lab_6_says(
+def test_a_knowledge_base_without_kb_id_in_this_terminal_is_one_warning_in_checks_2_and_6(
     monkeypatch, capsys, knowledge_bases, pages
 ):
     """KB_ID lives in one terminal; the Knowledge Base is still there in a new one.
 
-    The lab is not broken, so the line is Lab 6's warning and the check passes.
+    Check 2 runs at the end of Lab 2, which uses the Knowledge Base, so its line and last line
+    do not call it optional. Lab 6 runs without it.
     """
     monkeypatch.delenv("KB_ID")
     stubber = knowledge_bases(*pages)
@@ -289,10 +301,14 @@ def test_a_knowledge_base_without_kb_id_in_this_terminal_says_what_lab_6_says(
     code, lines = run("2", capsys)
 
     assert code == 0
-    assert lines[3] == KB_WARNING
-    assert lines[-1] == READY_WITH_A_WARNING_FOR_LAB_2
+    assert lines[3] == f"{WARN} " + KB_FOUND.format(suffix="")
+    assert lines[-1] == READY_WITH_KB_ID_TO_SET
+    assert not any("optional" in line or "create" in line for line in lines)
     knowledge_bases(*pages)
-    assert run("6", capsys)[1][4] == KB_WARNING
+    code, lines = run("6", capsys)
+    assert code == 0
+    assert lines[4] == f"{WARN} " + KB_FOUND.format(suffix=" (optional)")
+    assert lines[-1] == READY_FOR_LAB_6_WITHOUT_OPTIONAL_PARTS
     stubber.assert_no_pending_responses()
 
 
