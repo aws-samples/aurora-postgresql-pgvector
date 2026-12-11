@@ -161,7 +161,11 @@ def test_the_agent_is_built_once_per_session(lab, monkeypatch):
     assert built == [1]
 
 
-def test_the_expander_shows_each_sql_statement_the_agent_sent(lab):
+def labels(lab) -> list[tuple[str, bool]]:
+    return [(c.args[0], c.kwargs["expanded"]) for c in lab.app.st.expander.call_args_list]
+
+
+def test_each_step_shows_the_sql_statement_then_the_rows(lab):
     sql = "SELECT category, sum(line_revenue)\nFROM analytics.order_lines\nGROUP BY 1"
     calls = [
         {
@@ -169,37 +173,51 @@ def test_the_expander_shows_each_sql_statement_the_agent_sent(lab):
             "input": {"sql": sql, "database": "postgres"},
             "result": {"rows": [{"category": "Books"}]},
             "outcome": "1 row",
+            "ms": 412,
         },
         {
             "name": "get_table_schema",
             "input": {"table_name": "analytics.orders"},
             "result": {"rows": []},
             "outcome": "0 rows",
+            "ms": 1000,
         },
     ]
 
-    lab.app.show_tool_calls(calls)
+    lab.app.show_tool_calls(calls, first=1, live=True)
 
-    labels = [call.args[0] for call in lab.app.st.expander.call_args_list]
-    start = "[live] run_query: SELECT category, sum(line_revenue) FROM analytics"
-    assert labels[0].startswith(start)
-    assert labels[0].endswith("(1 row)")
-    assert labels[1] == "get_table_schema: analytics.orders (0 rows)"
+    assert labels(lab) == [
+        (
+            ":gray[1] `run_query` :gray[SELECT category, sum(line\\_revenue) FROM "
+            "analytics.order\\_lines GROUP BY...] :blue-badge[live] :blue-badge[1 row] "
+            ":gray[412 ms]",
+            True,
+        ),
+        (
+            ":gray[2] `get_table_schema` :gray[analytics.orders] :orange-badge[0 rows] "
+            ":gray[1.0 s]",
+            False,
+        ),
+    ]
     lab.app.st.code.assert_called_once_with(sql, language="sql")
+    lab.app.st.dataframe.assert_called_once_with([{"category": "Books"}], hide_index=True)
+    assert [c.kwargs for c in lab.app.st.json.call_args_list] == [{"expanded": False}] * 2
+    order = [name for name, *_ in lab.app.st.mock_calls if name in ("code", "dataframe", "json")]
+    assert order == ["code", "dataframe", "json", "json"]
 
 
-def test_the_expander_title_says_whether_a_statement_read_live_or_lake_data(lab):
+def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab):
     calls = [
         {
             "name": "run_query",
             "input": {"sql": "SELECT count(*) FROM analytics.orders"},
-            "result": {},
+            "result": {"rows": [{"count": 1}]},
             "outcome": "1 row",
         },
         {
             "name": "run_query",
             "input": {"sql": "SELECT count(*) FROM analytics.order_lines_history"},
-            "result": {},
+            "result": {"rows": [{"count": 1}]},
             "outcome": "1 row",
         },
         {
@@ -208,24 +226,62 @@ def test_the_expander_title_says_whether_a_statement_read_live_or_lake_data(lab)
                 "sql": "SELECT 1 FROM analytics.order_items UNION ALL "
                 "SELECT 1 FROM analytics.order_lines_history"
             },
-            "result": {},
+            "result": {"rows": [1, 1]},
             "outcome": "2 rows",
         },
         {
             "name": "get_table_schema",
             "input": {"table_name": "analytics.order_lines_history"},
-            "result": {},
+            "result": {"rows": [{"column": "x"}] * 7},
             "outcome": "7 rows",
         },
     ]
 
     lab.app.show_tool_calls(calls)
 
-    labels = [call.args[0] for call in lab.app.st.expander.call_args_list]
-    assert labels[0].startswith("[live] run_query: ")
-    assert labels[1].startswith("[lake] run_query: ")
-    assert labels[2].startswith("[live + lake] run_query: ")
-    assert labels[3] == "get_table_schema: analytics.order_lines_history (7 rows)"
+    shown = [label for label, _ in labels(lab)]
+    assert shown[0].endswith(":blue-badge[live] :blue-badge[1 row]")
+    assert shown[1].endswith(":violet-badge[lake] :blue-badge[1 row]")
+    assert shown[2].endswith(":gray-badge[live + lake] :blue-badge[2 rows]")
+    assert shown[3] == (
+        ":gray[4] `get_table_schema` :gray[analytics.order\\_lines\\_history] :blue-badge[7 rows]"
+    )
+
+
+def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab):
+    found = {
+        "name": "run_query",
+        "input": {"sql": "DELETE FROM analytics.orders"},
+        "result": {"error": "permission denied for view orders"},
+        "outcome": "error: permission denied for view orders",
+    }
+
+    lab.app.show_tool_calls([found])
+
+    assert labels(lab)[0][0].endswith(
+        ":blue-badge[live] :red-badge[error\\: permission denied for view orders]"
+    )
+    lab.app.st.error.assert_called_once_with("permission denied for view orders")
+    lab.app.st.dataframe.assert_not_called()
+
+
+def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch):
+    monkeypatch.setattr(lab.app, "start_agent", lambda: {"error": "x", "fix": "y"})
+
+    lab.app.main()
+
+    st = lab.app.st
+    st.set_page_config.assert_called_once_with(
+        page_title="Analytics agent on Aurora PostgreSQL", layout="centered"
+    )
+    st.markdown.assert_any_call(":primary[Lab 4]")
+    st.title.assert_called_once_with("Analytics agent on Aurora PostgreSQL")
+    captions = [c.args[0] for c in st.caption.call_args_list]
+    assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
+    st.markdown.assert_any_call("`run_query`")
+    st.markdown.assert_any_call("`get_table_schema`")
+    assert captions[-1] == f"Model: {CLAUDE_SONNET}."
+    st.error.assert_called_once_with("x\n\ny")
 
 
 class RowsAgent:

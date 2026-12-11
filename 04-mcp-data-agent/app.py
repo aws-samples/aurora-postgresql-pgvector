@@ -5,20 +5,26 @@ Run from the repository root, after `source ~/.workshop/pg-env.sh`, `seed_orders
 
     uv run streamlit run 04-mcp-data-agent/app.py
 
-The chat streams the answer. Each tool call is an expander that shows the SQL statement the
+The chat streams the answer. Each tool call is a numbered step whose label says whether the
+statement read live Aurora tables, the S3 data lake or both. Open it to see the SQL statement the
 agent sent to the PostgreSQL MCP server and the rows that came back.
 """
-
-import re
 
 import streamlit as st
 
 from agent import start_agent
-from workshop_common import streamlit_chat
+from workshop_common import streamlit_chat, streamlit_ui
 from workshop_common.agent_events import describe_rows, parse_rows
 from workshop_common.lake import sql_sources
+from workshop_common.pins import CLAUDE_SONNET
 
-LABEL_CHARS = 70
+TITLE = "Analytics agent on Aurora PostgreSQL"
+CAPTION = (
+    "The agent writes read-only SQL and runs it through the PostgreSQL MCP server, "
+    "on live tables and the S3 data lake."
+)
+MODEL_LINE = f"Model: {CLAUDE_SONNET}."
+SOURCE_COLORS = {"live": "blue", "lake": "violet", "live + lake": "gray"}
 
 
 def current_agent():
@@ -33,29 +39,36 @@ def current_agent():
     return agent
 
 
-def call_label(call: dict) -> str:
-    """Return the expander title: the data source, the tool and a one-line view of its SQL.
+def step_label(number: int, call: dict) -> str:
+    """Return the step's label: number, tool, its SQL or table, data source, rows and duration.
 
-    The source is ``live`` (Aurora tables), ``lake`` (Parquet in Amazon S3) or ``live + lake``,
-    from the views the statement reads.
+    The source is ``live`` (Aurora tables, blue), ``lake`` (Parquet in Amazon S3, violet) or
+    ``live + lake`` (gray), from the views the statement reads.
     """
     arguments = call["input"]
-    subject = arguments.get("sql") or arguments.get("table_name", "")
-    subject = re.sub(r"\s+", " ", subject).strip()
-    if len(subject) > LABEL_CHARS:
-        subject = subject[:LABEL_CHARS].rstrip() + "..."
-    source = sql_sources(arguments["sql"]) if arguments.get("sql") else ""
-    prefix = f"[{source}] " if source else ""
-    return f"{prefix}{call['name']}: {subject} ({call['outcome']})"
+    sql = arguments.get("sql", "")
+    source = sql_sources(sql) if sql else ""
+    badges = [streamlit_ui.badge(SOURCE_COLORS[source], source)] if source else []
+    badges.append(streamlit_ui.outcome_badge(call["outcome"]))
+    subject = sql or arguments.get("table_name", "")
+    return streamlit_ui.step_label(number, call, subject, badges)
+
+
+def show_details(call: dict) -> None:
+    """Show the full SQL, then the rows or the server's error, then the raw input and result."""
+    if call["input"].get("sql"):
+        st.code(call["input"]["sql"], language="sql")
+    result = call["result"]
+    if "error" in result:
+        streamlit_ui.show_error(st, result)
+    elif result.get("rows"):
+        st.dataframe(result["rows"], hide_index=True)
+    streamlit_ui.show_raw(st, call)
 
 
 def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each tool call as an expander with its full SQL, then the rows or the error."""
-    for call in calls:
-        with st.expander(call_label(call)):
-            if call["input"].get("sql"):
-                st.code(call["input"]["sql"], language="sql")
-            st.json(call["result"])
+    """Show each tool call as a numbered step; the live turn's first step opens."""
+    streamlit_ui.show_steps(st, calls, step_label, show_details, first=first, live=live)
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
@@ -67,19 +80,29 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
 def sidebar() -> None:
     """Say what the agent can reach and what it cannot do."""
     with st.sidebar:
-        st.header("What the agent can do")
-        st.write("It runs read-only SQL on the `analytics` views through the PostgreSQL MCP")
-        st.write("server.")
-        st.write("It logs in as `mcp_reader`: no writes, a 10 second timeout, views only.")
-        st.write("Orders from 2026-01-01 are live in Aurora. Earlier orders are Parquet files")
-        st.write("in Amazon S3, read in place by `aurora_analytics`.")
+        streamlit_ui.sidebar_brand(st)
+        streamlit_ui.sidebar_section(st, "What the agent can do")
+        streamlit_ui.tool_card(
+            st,
+            "run_query",
+            "Read-only SQL on the analytics views, through the PostgreSQL MCP server",
+        )
+        streamlit_ui.tool_card(st, "get_table_schema", "The columns of one analytics view")
+        st.caption("It logs in as `mcp_reader`: no writes, a 10 second timeout, views only.")
+        streamlit_ui.sidebar_section(st, "Where the orders are")
+        st.markdown(":blue-badge[live] Orders from 2026-01-01, in Aurora tables")
+        st.markdown(
+            ":violet-badge[lake] Earlier orders, Parquet files in Amazon S3 that "
+            "`aurora_analytics` reads in place"
+        )
         st.caption("The orders are synthetic data.")
+        st.caption(MODEL_LINE)
 
 
 def main() -> None:
     """Draw the page, replay the transcript and answer a new question."""
-    st.set_page_config(page_title="Analytics agent on Aurora PostgreSQL", page_icon=None)
-    st.title("Analytics agent on Aurora PostgreSQL")
+    st.set_page_config(page_title=TITLE, layout="centered")
+    streamlit_ui.page_header(st, 4, TITLE, CAPTION)
     sidebar()
     agent = current_agent()
     if agent is None:

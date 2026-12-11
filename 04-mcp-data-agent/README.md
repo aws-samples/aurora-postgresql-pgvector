@@ -135,9 +135,9 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
    uv run streamlit run 04-mcp-data-agent/app.py
    ```
 
-   Each tool call is an expander. Open it to see the full SQL statement the agent sent and the
-   rows that came back. If `DB_CLUSTER_ARN` or `MCP_READER_SECRET_ARN` is missing, the page shows
-   which one and says to finish Lab 4, task 1.
+   Each tool call is a numbered step. Open it to see the full SQL statement the agent sent and
+   the rows that came back. If `DB_CLUSTER_ARN` or `MCP_READER_SECRET_ARN` is missing, the page
+   shows which one and says to finish Lab 4, task 1.
 
 The agent calls the server with the cluster's identifier and writer endpoint. It gets them from
 the system prompt, which `build_agent` fills in from `DescribeDBClusters`, because the server
@@ -150,8 +150,8 @@ keeps its connection under those values.
 - "How many customers are in each segment and region?"
 - "Compare revenue by product category for January to November 2026 with the same months of
   2025." The agent runs one `UNION ALL` over the live orders and the history, and says which
-  source each number came from. The expander title shows `[live]`, `[lake]` or `[live + lake]`
-  for each statement.
+  source each number came from. Each step's label shows `live`, `lake` or `live + lake` for its
+  statement.
 - "Which customer segment grew the most, January to November 2026 against the same months of
   2025?" The orders end on 2026-11-30, so the agent compares the same eleven months of each
   year and says so. It measures "this year" or "recent" from the latest order, not from today.
