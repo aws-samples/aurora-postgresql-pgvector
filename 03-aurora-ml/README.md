@@ -38,8 +38,10 @@ review summary are computed in the database, and the Python process only runs qu
   ```
 
   See [Setting up Aurora PostgreSQL to use Aurora machine learning](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br).
-- Amazon Bedrock access to both models in the cluster's Region. The cluster calls Bedrock in its
-  own Region.
+- Both models in Amazon Bedrock, in the cluster's Region: the cluster calls Bedrock in its own
+  Region. Serverless models are on by default, but an account that has not used Anthropic models
+  must first submit Anthropic's one-time use case form, as
+  [Set up once](../README.md#set-up-once) in the root README describes.
 - `psql`, `gunzip` and the repository's Python environment (`uv sync --locked`).
 
 ## Before you start

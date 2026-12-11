@@ -24,9 +24,9 @@ table, and so does the `search_products` agent tool.
 ## Prerequisites
 
 - Nothing from an earlier lab. This lab creates the data the later labs read.
-- The database settings, an AWS Region, and Amazon Bedrock access to Titan Text Embeddings V2. In
-  the workshop's Code Editor, setup provides them. On your own machine, follow
-  [Set up once](../README.md#set-up-once) in the root README.
+- The database settings, an AWS Region, and Titan Text Embeddings V2 in Amazon Bedrock, a
+  serverless model that is on by default. In the workshop's Code Editor, setup provides them. On
+  your own machine, follow [Set up once](../README.md#set-up-once) in the root README.
 
 ## Before you start
 

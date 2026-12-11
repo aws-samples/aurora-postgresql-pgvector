@@ -39,9 +39,11 @@ flowchart LR
 
 - Lab 1's `products` table, for the catalog specialist. If you skipped Lab 1, run
   `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root.
-- The database settings, an AWS Region, and Amazon Bedrock access to Claude Sonnet 5.5, Claude
-  Haiku 5.5 and Titan Text Embeddings V2. In the workshop's Code Editor, setup provides them. On
-  your own machine, follow [Set up once](../README.md#set-up-once) in the root README.
+- The database settings, an AWS Region, and Claude Sonnet 5.5, Claude Haiku 5.5 and Titan Text
+  Embeddings V2 in Amazon Bedrock. Serverless models are on by default, but an account that has
+  not used Anthropic models must first submit Anthropic's one-time use case form. In the
+  workshop's Code Editor, setup provides all of this. In your own account, follow
+  [Set up once](../README.md#set-up-once) in the root README, which covers the form.
 
 The other labs are optional. Each specialist works when its lab is done, and says what is missing
 when it is not. The other specialists keep working.

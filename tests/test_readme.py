@@ -136,6 +136,16 @@ def test_set_up_once_clones_the_repository_before_it_installs_the_packages():
     assert section.index("git clone") < section.index("uv sync --locked")
 
 
+def test_set_up_once_has_the_anthropic_form_and_no_readme_asks_for_model_access():
+    """Serverless models are on by default; only Anthropic's one-time form is a step."""
+    section = README.read_text(encoding="utf-8").split("\n## Set up once\n", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    readmes = [README, *(lab_readme(number) for number in LABS)]
+
+    assert "submit Anthropic's one-time use case form" in section
+    assert [path.name for path in readmes if "Bedrock access" in path.read_text("utf-8")] == []
+
+
 def test_resources_link_the_agent_framework_the_labs_use():
     section = README.read_text(encoding="utf-8").split("\n## Resources\n", 1)[1]
     section = section.split("\n## ", 1)[0]

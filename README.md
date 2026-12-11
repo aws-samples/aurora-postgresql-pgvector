@@ -95,9 +95,11 @@ what Labs 2, 4 and 5 create, when you have done them.
 - Basic SQL and a little Python. You do not need machine learning experience.
 - For your own AWS account: permission to create a CloudFormation stack that creates IAM roles,
   in `us-west-2` or `us-east-1`.
-- Amazon Bedrock access, in that Region, to Claude Sonnet 5.5, Claude Haiku 5.5 and Amazon Titan
-  Text Embeddings V2. The labs call Claude through global cross-Region inference profiles. At an
-  AWS event, the account already has this access.
+- Claude Sonnet 5.5, Claude Haiku 5.5 and Amazon Titan Text Embeddings V2 in Amazon Bedrock, in
+  that Region. Serverless models such as these are on by default, and the labs call Claude
+  through global cross-Region inference profiles. An account that has not used Anthropic models
+  must first submit Anthropic's one-time use case form, which [Set up once](#set-up-once)
+  covers. At an AWS event, the account is ready.
 - For your own machine: Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, Git,
   PostgreSQL 18 with pgvector 0.8 or later, and AWS credentials for that Region.
 
@@ -136,10 +138,14 @@ On your own machine:
    uv sync --locked --project 04-mcp-data-agent/mcp-server
    ```
 
-5. Choose the Region where your Bedrock access is, `us-west-2` or `us-east-1`. Set it as `region`
-   in `~/.aws/config`, or run `export AWS_REGION=<region>`. The labs read `AWS_REGION` first,
-   then the Region in your AWS configuration. With neither, they stop and say how to set one.
-6. Give the labs your database settings: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
+5. Choose the Region for the labs, `us-west-2` or `us-east-1`. Set it as `region` in
+   `~/.aws/config`, or run `export AWS_REGION=<region>`. The labs read `AWS_REGION` first, then
+   the Region in your AWS configuration. With neither, they stop and say how to set one.
+6. If the account has not used Anthropic models, submit Anthropic's one-time use case form: in
+   the Amazon Bedrock console, in that Region, open Claude Sonnet 5.5 from the model catalog in
+   the playground and submit the form. Claude can take up to 15 minutes to answer after that.
+   Titan Text Embeddings V2 needs no form.
+7. Give the labs your database settings: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
    `PGDATABASE`. The [Quick start](#quick-start) does this with a `.env` file. Set
    `PGSSLMODE=disable` only for a local database without TLS. The default is `require`.
 

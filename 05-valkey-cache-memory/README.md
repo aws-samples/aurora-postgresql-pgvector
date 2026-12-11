@@ -26,9 +26,11 @@ sentences stored in Amazon Aurora PostgreSQL with pgvector.
 ## Prerequisites
 
 - Nothing from an earlier lab. This lab does not read the `products` table.
-- The database settings, an AWS Region, and Amazon Bedrock access to Titan Text Embeddings V2 and
-  Claude Haiku 5.5. In the workshop's Code Editor, setup provides them. On your own machine,
-  follow [Set up once](../README.md#set-up-once) in the root README.
+- The database settings, an AWS Region, and Titan Text Embeddings V2 and Claude Haiku 5.5 in
+  Amazon Bedrock. Serverless models are on by default, but an account that has not used
+  Anthropic models must first submit Anthropic's one-time use case form. In the workshop's Code
+  Editor, setup provides all of this. In your own account, follow
+  [Set up once](../README.md#set-up-once) in the root README, which covers the form.
 - Permission to create an ElastiCache Serverless cache and a security group in the stack's VPC.
   You create both in task 1.
 - On your own machine, a host inside the cache's VPC. The cache has no public endpoint.
