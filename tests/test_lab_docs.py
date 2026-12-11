@@ -134,7 +134,7 @@ QUOTED_FIXES = {
     "lab 6 documents": (LAB_6, DOCUMENTS_FIX),
     "lab 6 mcp server settings": (LAB_6, SETUP_FIX),
     "lab 6 memory without valkey, start": (
-        LAB_6, f"{NO_HOST}. {HOST_FIX[: HOST_FIX.index(':')]} ..."
+        LAB_6, f"{NO_HOST}. {HOST_FIX[: HOST_FIX.index(':') + 1]} ..."
     ),
     "lab 6 valkey network": (LAB_6, NETWORK_HINT),
     "lab 6 credentials": (LAB_6, CREDENTIALS_FIX),
