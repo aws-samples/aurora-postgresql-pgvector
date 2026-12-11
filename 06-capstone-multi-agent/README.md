@@ -255,7 +255,8 @@ When a specialist cannot run because something it needs is missing, it returns t
 database that does not answer give the settings fix. The Lab 2 ingest fix comes only when the
 database answered and `rag.documents` is missing or empty, and the `KB_ID` fix only from the
 Knowledge Base. When the analytics MCP server does not start, the cause is not known, so the fix
-also names what the server needs from Lab 4. The orchestrator tells you what is missing and
+also names the one cause Lab 4 fixes: the `mcp_reader` role does not exist until Lab 4, task 1
+creates it. The orchestrator tells you what is missing and
 answers the parts the other specialists could answer. A SQL error from the
 analytics specialist's database is not a missing prerequisite, so it stays in that specialist's
 answer.

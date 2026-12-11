@@ -30,7 +30,7 @@ from workshop_common.agent_events import tool_results, tool_uses
 from workshop_common.db import CONNECT_FIX, NO_SETTINGS_ERROR, SETTINGS_FIX
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 from workshop_common.tools import kb, products, rag
-from workshop_common.tools.analytics import SETUP_FIX
+from workshop_common.tools.analytics import SETUP_FIX, server_start_problem
 from workshop_common.tools.products import PRODUCTS_FIX
 from workshop_common.tools.rag import DOCUMENTS_FIX, NO_DOCUMENTS, NO_DOCUMENTS_TABLE
 
@@ -223,6 +223,12 @@ def run_tool(tool_function, question="a question"):
     return tool_function(question)
 
 
+START_NOTE = (
+    "Another cause: the mcp_reader role that the server signs in as does not exist until Lab 4 "
+    "(Query Your Data with MCP), task 1 creates it. Finish Lab 4, task 1: run "
+    "`uv run python 04-mcp-data-agent/seed_orders.py`, then "
+    "`uv run python 04-mcp-data-agent/setup_reader.py`."
+)
 SCRATCH_DATABASE = "capstone_specialists_test"
 ZERO_EMBEDDING = [0.0] * 1024
 NO_SETTINGS = {"error": NO_SETTINGS_ERROR, "fix": SETTINGS_FIX}
@@ -341,7 +347,8 @@ def test_the_analytics_specialist_names_lab_4_when_the_server_does_not_start(lab
     result = lab.specialists.ask_analytics("Revenue in 2026?")
 
     assert set(result) == {"error", "fix"}
-    assert "did not start" in result["error"] and "Lab 4" in result["fix"]
+    assert "did not start" in result["error"]
+    assert result["fix"] == f"{server_start_problem()['fix']} {START_NOTE}"
     assert provider.stops == 1
 
 
@@ -964,8 +971,13 @@ def test_the_page_names_lab_6_once_above_the_title(lab, shown_captions):
     assert captions[-1] == f"Orchestrator: {CLAUDE_SONNET}. Specialists: {CLAUDE_HAIKU}."
 
 
-def test_the_analytics_note_names_its_lab_as_the_cover_does(lab):
-    assert "Lab 4 (Query Your Data with MCP)" in lab.specialists.ANALYTICS_PREREQUISITE
+def test_the_analytics_note_names_only_a_cause_of_a_failed_start_and_its_lab(lab):
+    """Missing orders data does not stop the server from starting; a missing role does."""
+    note = lab.specialists.ANALYTICS_PREREQUISITE
+
+    assert note == START_NOTE
+    assert "Lab 4 (Query Your Data with MCP)" in note
+    assert "orders data" not in note
 
 
 def model_access_refused():

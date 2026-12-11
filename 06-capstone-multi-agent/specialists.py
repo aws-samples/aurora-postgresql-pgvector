@@ -8,7 +8,8 @@ fresh ``Agent`` for one question, let it call its own tools, and return a dict:
 When the specialist's tools could not run because a prerequisite is missing, the dict is the
 tool's own ``{"error", "fix"}`` instead, so the fix is the one for the failure that happened.
 When the analytics MCP server does not start, the cause is not known here, so that fix also
-names what the server needs from Lab 4. The orchestrator relays it to the participant.
+names the one cause Lab 4 fixes: the ``mcp_reader`` role does not exist yet. The orchestrator
+relays it to the participant.
 """
 
 import atexit
@@ -30,6 +31,7 @@ from workshop_common.bedrock import agent_model
 from workshop_common.lake import sql_sources
 from workshop_common.pins import CLAUDE_HAIKU
 from workshop_common.tools.analytics import (
+    SEED_FIX,
     McpServerNotStarted,
     connection_details,
     mcp_client,
@@ -41,9 +43,11 @@ from workshop_common.tools.kb import kb_problem, retrieve_from_knowledge_base
 from workshop_common.tools.products import search_products
 from workshop_common.tools.rag import search_documents
 
+# The one cause of a failed MCP server start that Lab 4 fixes, which server_start_problem's list
+# of causes does not name: the server signs in as mcp_reader, which Lab 4, task 1 creates.
 ANALYTICS_PREREQUISITE = (
-    "ask_analytics needs Lab 4 (Query Your Data with MCP): its orders data, the read-only reader "
-    "secret, and DB_CLUSTER_ARN and MCP_READER_SECRET_ARN in ~/.workshop/pg-env.sh."
+    "Another cause: the mcp_reader role that the server signs in as does not exist until Lab 4 "
+    "(Query Your Data with MCP), task 1 creates it. " + SEED_FIX
 )
 
 CATALOG_PROMPT = """You answer questions about the products in an online store's catalog.
