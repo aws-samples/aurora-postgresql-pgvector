@@ -328,6 +328,20 @@ def test_a_stop_in_a_label_write_propagates_and_every_tool_use_keeps_its_result(
     assert model.steps == [("text", "Done.")], "a stopped turn must not ask the model again"
 
 
+def test_a_stopped_stream_logs_nothing_on_the_opentelemetry_context_logger(caplog):
+    """A stop abandons Strands' spans; closing them later in another task must stay quiet."""
+    model = ScriptedModel(("tool", "lookup", {"query": "q"}), ("text", "Done."))
+    agent = Agent(model=model, tools=[lookup], callback_handler=None)
+    answer = MagicMock()
+    answer.working.side_effect = StopException
+    view = streamlit_chat.ToolCallView(Shown())
+
+    with pytest.raises(StopException):
+        asyncio.run(streamlit_chat.stream_answer(agent, "q", Box(), answer, view))
+
+    assert [record for record in caplog.records if record.name == "opentelemetry.context"] == []
+
+
 def test_a_cancellation_in_a_label_write_is_raised_not_kept_as_a_stop():
     """A cancelled task must end; only Streamlit's stop or rerun waits for the tool results."""
     agent = ChatAgent()

@@ -17,6 +17,7 @@ that CSS (``CHAT_CSS``) on every run, so it is in place before a turn draws its 
 """
 
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
@@ -41,6 +42,13 @@ from workshop_common.streamlit_ui import (
     USER_AVATAR,
     running_label,
 )
+
+# Strands attaches its OpenTelemetry context in the task that asyncio.run copies for a turn. A
+# stop or rerun abandons the agent's stream there, and asyncio.run's shutdown_asyncgens then
+# finalizes the abandoned generators in another task, so their ContextVar.reset fails
+# harmlessly. opentelemetry.context would log each failure as "Failed to detach context" with a
+# traceback, two per stopped turn, in the terminal running the app.
+logging.getLogger("opentelemetry.context").setLevel(logging.CRITICAL)
 
 THINKING = "Thinking"
 WAIT = "Wait for the answer to finish"
