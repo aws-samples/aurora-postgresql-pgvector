@@ -525,6 +525,15 @@ def test_lab_6_says_what_a_waiting_and_an_optional_line_mean_together():
     )
 
 
+CONNECT_FIX = (
+    "On the workshop box, check that the Aurora cluster is available, and reload PGHOST, PGPORT, "
+    "PGUSER and PGPASSWORD: in the terminal that started this command or app, stop it, run "
+    "`workshop-refresh-env`, then start it again. On a laptop, set PGHOST, PGPORT, PGUSER and "
+    "PGPASSWORD for your database, as Set up once in the repository's README.md shows, then "
+    "start it again the same way."
+)
+
+
 def test_an_unreachable_database_keeps_every_line_and_gives_the_connection_fix(
     workshop_env, no_outside_calls, monkeypatch, capsys
 ):
@@ -539,7 +548,7 @@ def test_an_unreachable_database_keeps_every_line_and_gives_the_connection_fix(
     assert [line.split(":")[0].split(" ", 1)[1] for line in lines[:-1]] == labels
     for index in (0, 2, 3, 6):
         assert "could not connect to the database" in lines[index]
-        assert "`workshop-refresh-env`" in lines[index]
+        assert lines[index].endswith(f"Fix: {CONNECT_FIX}")
     assert lines[0].startswith(FAIL) and lines[2].startswith(FAIL) and lines[3].startswith(WARN)
 
 
@@ -558,13 +567,7 @@ def test_a_multi_line_driver_error_still_prints_one_line_per_prerequisite(
     assert "\t" not in lines[0]
     assert "?. Fix:" not in lines[0]
     assert ". Is the server" in lines[0]
-    assert lines[0].endswith(
-        "? Fix: On the workshop box, check that the Aurora cluster is available, and reload "
-        "PGHOST, PGPORT, PGUSER and PGPASSWORD: in the terminal that started this command or "
-        "app, stop it, run `workshop-refresh-env`, then start it again. On a laptop, set PGHOST, "
-        "PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the repository's "
-        "README.md shows, then start it again the same way."
-    )
+    assert lines[0].endswith(f"? Fix: {CONNECT_FIX}")
 
 
 def test_no_pghost_and_no_region_are_crosses_with_commands(
