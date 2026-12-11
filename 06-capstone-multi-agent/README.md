@@ -7,11 +7,11 @@ decides which of three specialists it needs, calls them, and combines their answ
 specialist is a separate agent with its own tools. The orchestrator keeps the conversation in
 Valkey, as in Lab 5.
 
-You ask in one chat, for example "Recommend a keyboard, explain how Aurora fails over, and tell
-me which category earned the most in 2026". The orchestrator asks the catalog specialist for the
-keyboard, the knowledge specialist for failover and the analytics specialist for the revenue,
-then answers with the sources of each part. A trace under every answer shows which specialists
-ran, which tools each of them called, and what the turn cost.
+You ask in one chat, for example "Recommend a jigsaw puzzle for an adult, explain how Aurora fails
+over, and tell me which category earned the most in 2026". The orchestrator asks the catalog
+specialist for the puzzle, the knowledge specialist for failover and the analytics specialist for
+the revenue, then answers with the sources of each part. A trace under every answer shows which
+specialists ran, which tools each of them called, and what the turn cost.
 
 ```mermaid
 flowchart LR
@@ -91,7 +91,7 @@ step 3 also uses the documents from Lab 2, task 1.
 
    ```bash
    uv run python 06-capstone-multi-agent/orchestrator.py --session demo \
-     "Which keyboards do you sell, and which suits someone who types a lot?"
+     "Which robot kits do you sell, and which suits a beginner who wants to learn to code?"
    ```
 
    Read the trace: one `ask_catalog` call, its `search_products` calls, and the products it
@@ -118,10 +118,11 @@ step 3 also uses the documents from Lab 2, task 1.
    see its tool calls, its sources and its answer. The last line is the turn's time and the
    orchestrator's token usage.
 
-3. **Ask a question that needs two specialists (15 minutes).** Ask "Recommend a keyboard and
-   explain how Amazon Aurora handles failover." The orchestrator calls `ask_catalog` and
-   `ask_knowledge` in the same step. Compare the two calls in the trace, then check that the
-   answer names the specialist each fact came from and cites its sources.
+3. **Ask a question that needs two specialists (15 minutes).** Ask "Recommend a jigsaw puzzle
+   for an adult and explain how Amazon Aurora handles failover." The orchestrator calls
+   `ask_catalog` and `ask_knowledge` in the same step, even after the robot kit question in the
+   same session. Compare the two calls in the trace, then check that the answer names the
+   specialist each fact came from and cites its sources.
 
 4. **Break a prerequisite on purpose (10 minutes).** Stop the app with Ctrl-C. In the same
    terminal, remove the database host and start the app again:
@@ -131,7 +132,7 @@ step 3 also uses the documents from Lab 2, task 1.
    uv run streamlit run 06-capstone-multi-agent/app.py
    ```
 
-   Ask the keyboard question again. The `ask_catalog` entry in the trace shows the `error`
+   Ask the robot kit question again. The `ask_catalog` entry in the trace shows the `error`
    `PGHOST is not set, so the database settings are missing` and its `fix`, and the
    orchestrator relays both. A question about a lab you have not done fails the same way, and
    the orchestrator still answers the parts that other specialists could answer. To restore the

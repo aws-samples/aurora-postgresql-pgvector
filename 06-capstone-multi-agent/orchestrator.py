@@ -2,8 +2,8 @@
 
 Run from the repository root, after `source ~/.workshop/pg-env.sh`:
 
-    uv run python 06-capstone-multi-agent/orchestrator.py --session demo "Which keyboards do we
-    sell, and how much did the best-selling category earn in 2026?"
+    uv run python 06-capstone-multi-agent/orchestrator.py --session demo "Which robot kits do you
+    sell, and which suits a beginner who wants to learn to code?"
 
 The orchestrator decides which of ``ask_catalog``, ``ask_knowledge`` and ``ask_analytics`` a
 question needs, calls them, and combines their answers. It keeps the conversation in Valkey

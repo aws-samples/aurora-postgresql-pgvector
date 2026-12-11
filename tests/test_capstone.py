@@ -127,7 +127,7 @@ def get_table_schema(table_name: str) -> list:
 @tool
 def search_products(query: str) -> dict:
     """Find products (a stand-in for lab 1's tool of the same name)."""
-    return {"count": 1, "results": [{"id": 42, "product_name": "Quiet Keyboard"}]}
+    return {"count": 1, "results": [{"id": 42, "product_name": "Sphero SPRK+"}]}
 
 
 @tool
@@ -202,12 +202,12 @@ def test_the_orchestrator_has_exactly_the_three_specialists_as_tools(lab):
 
 
 def test_the_orchestrator_uses_sonnet_and_the_specialists_use_haiku(lab, monkeypatch):
-    ask = ("tool", "ask_catalog", {"question": "keyboards?"})
+    ask = ("tool", "ask_catalog", {"question": "robot kits?"})
     orchestrator = ScriptedModel(ask, ("text", "ok"))
     specialist = ScriptedModel(("text", "none"))
     asked = use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
 
-    lab.orchestrator.build_orchestrator("s1")("keyboards?")
+    lab.orchestrator.build_orchestrator("s1")("robot kits?")
 
     assert asked == [CLAUDE_SONNET, CLAUDE_HAIKU]
 
@@ -221,34 +221,34 @@ def test_the_prompt_tells_the_orchestrator_to_cite_and_to_relay_errors(lab):
 
 
 def test_a_question_calls_the_specialists_it_needs_and_the_trace_lists_them(lab, monkeypatch):
-    question = {"question": "Which keyboards are quiet?"}
-    orchestrator = ScriptedModel(("tool", "ask_catalog", question), ("text", "The Quiet Keyboard."))
-    specialist = ScriptedModel(("tool", "search_products", {"query": "quiet"}), ("text", "id 42"))
+    question = {"question": "Which robot kits suit a beginner?"}
+    orchestrator = ScriptedModel(("tool", "ask_catalog", question), ("text", "The Sphero SPRK+."))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "coding"}), ("text", "id 42"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
     monkeypatch.setattr(lab.specialists, "search_products", search_products)
     agent = lab.orchestrator.build_orchestrator("s1")
 
-    agent("Which keyboards are quiet?")
+    agent("Which robot kits suit a beginner?")
 
     [call] = lab.orchestrator.specialist_calls(agent.messages)
     assert call["name"] == "ask_catalog" and call["input"] == question
     assert call["result"]["answer"] == "id 42"
     assert call["result"]["tool_calls"] == [
-        {"name": "search_products", "input": {"query": "quiet"}, "outcome": "1 results"}
+        {"name": "search_products", "input": {"query": "coding"}, "outcome": "1 results"}
     ]
-    assert call["result"]["sources"] == ["product 42: Quiet Keyboard"]
+    assert call["result"]["sources"] == ["product 42: Sphero SPRK+"]
     assert call["outcome"] == "1 tool call, 1 source"
 
 
 def test_a_specialist_error_reaches_the_orchestrator_model_whole(lab, monkeypatch):
     orchestrator = ScriptedModel(
-        ("tool", "ask_catalog", {"question": "keyboards?"}), ("text", "Set up Lab 1.")
+        ("tool", "ask_catalog", {"question": "robot kits?"}), ("text", "Set up Lab 1.")
     )
-    specialist = ScriptedModel(("tool", "search_products", {"query": "keyboards"}), ("text", "-"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "robot kits"}), ("text", "-"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
 
     agent = lab.orchestrator.build_orchestrator("s1")
-    agent("keyboards?")
+    agent("robot kits?")
 
     second_request = orchestrator.requests[1].messages
     assert "PGHOST is not set" in second_request and "Lab 1" in second_request
@@ -266,10 +266,10 @@ def run_tool(tool_function, question="a question"):
 def test_the_catalog_specialist_returns_the_error_dict_when_the_catalog_is_missing(
     lab, monkeypatch
 ):
-    specialist = ScriptedModel(("tool", "search_products", {"query": "keyboards"}), ("text", "-"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "robot kits"}), ("text", "-"))
     use_models(lab, monkeypatch, specialist=specialist)
 
-    result = lab.specialists.ask_catalog("keyboards?")
+    result = lab.specialists.ask_catalog("robot kits?")
 
     assert set(result) == {"error", "fix"}
     assert "PGHOST is not set" in result["error"]
@@ -532,12 +532,12 @@ def test_the_metrics_are_for_the_last_turn_not_the_conversation(lab, monkeypatch
 
 def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkeypatch, capsys):
     orchestrator = ScriptedModel(
-        ("tool", "ask_catalog", {"question": "quiet keyboards?"}), ("text", "The Quiet Keyboard.")
+        ("tool", "ask_catalog", {"question": "robot kits?"}), ("text", "The Sphero SPRK+.")
     )
-    specialist = ScriptedModel(("tool", "search_products", {"query": "quiet"}), ("text", "id 42"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "coding"}), ("text", "id 42"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
     monkeypatch.setattr(lab.specialists, "search_products", search_products)
-    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "demo", "quiet keyboards?"])
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "demo", "robot kits?"])
 
     lab.orchestrator.main()
 
@@ -545,13 +545,13 @@ def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkey
     assert lines[0] == "Checking Valkey…"
     assert lines[1].startswith("Memory: this process only")
     assert lines[2] == "session demo: 0 earlier messages restored"
-    asked = 'specialist: ask_catalog({"question": "quiet keyboards?"})'
+    asked = 'specialist: ask_catalog({"question": "robot kits?"})'
     assert f"{asked} -> 1 tool call, 1 source" in lines
-    assert '  tool: search_products({"query": "quiet"}) -> 1 results' in lines
-    assert "  source: product 42: Quiet Keyboard" in lines
+    assert '  tool: search_products({"query": "coding"}) -> 1 results' in lines
+    assert "  source: product 42: Sphero SPRK+" in lines
     turn = next(line for line in lines if line.startswith("turn: "))
     assert turn.endswith("orchestrator tokens: 200 input, 40 output")
-    assert lines[-1] == "The Quiet Keyboard."
+    assert lines[-1] == "The Sphero SPRK+."
 
 
 def test_valkey_failing_during_a_question_exits_with_3(
