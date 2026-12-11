@@ -39,9 +39,9 @@ review summary are computed in the database, and the Python process only runs qu
 
   See [Setting up Aurora PostgreSQL to use Aurora machine learning](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br).
 - Both models in Amazon Bedrock, in the cluster's Region: the cluster calls Bedrock in its own
-  Region. Serverless models are on by default, but an account that has not used Anthropic models
-  must first submit Anthropic's one-time use case form, as
-  [Set up once](../README.md#set-up-once) in the root README describes.
+  Region. Serverless models are on by default, and the first call to Claude subscribes the
+  account to it in AWS Marketplace, with the permissions and the payment method that
+  [Set up once](../README.md#set-up-once) in the root README names.
 - `psql`, `gunzip` and the repository's Python environment (`uv sync --locked`).
 
 ## Before you start
@@ -216,9 +216,9 @@ When a prerequisite is missing, a tool returns `{"error": ..., "fix": ...}` and 
 Lab 3. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
 schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no
 embeddings yet, and, for `summarize_reviews`, an id that no movie has. Other errors raise. That
-includes an error from Bedrock through the cluster, such as an Anthropic use case form the
-account has not submitted or a cluster role without `bedrock:InvokeModel`. The agent reports the
-message to the user.
+includes an error from Bedrock through the cluster, such as an AWS Marketplace subscription to
+Claude that is not set up yet or a cluster role without `bedrock:InvokeModel`. The agent reports
+the message to the user.
 
 ### Check it on a cluster
 

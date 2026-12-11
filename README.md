@@ -97,9 +97,9 @@ what Labs 2, 4 and 5 create, when you have done them.
   in `us-west-2` or `us-east-1`.
 - Claude Sonnet 5.5, Claude Haiku 5.5 and Amazon Titan Text Embeddings V2 in Amazon Bedrock, in
   that Region. Serverless models such as these are on by default, and the labs call Claude
-  through global cross-Region inference profiles. An account that has not used Anthropic models
-  must first submit Anthropic's one-time use case form, which [Set up once](#set-up-once)
-  covers. At an AWS event, the account is ready.
+  through global cross-Region inference profiles. The first call to each Claude model subscribes
+  the account to it in AWS Marketplace, which needs the permissions and the payment method that
+  [Set up once](#set-up-once) names. At an AWS event, the account is ready.
 - For your own machine: Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.21, Git,
   PostgreSQL 18 with pgvector 0.8 or later, and AWS credentials for that Region.
 
@@ -141,10 +141,17 @@ On your own machine:
 5. Choose the Region for the labs, `us-west-2` or `us-east-1`. Set it as `region` in
    `~/.aws/config`, or run `export AWS_REGION=<region>`. The labs read `AWS_REGION` first, then
    the Region in your AWS configuration. With neither, they stop and say how to set one.
-6. If the account has not used Anthropic models, submit Anthropic's one-time use case form: in
-   the Amazon Bedrock console, in that Region, open Claude Sonnet 5.5 from the model catalog in
-   the playground and submit the form. Claude can take up to 15 minutes to answer after that.
-   Titan Text Embeddings V2 needs no form.
+6. Check what the first call to Claude needs. The first call to Claude Sonnet 5.5 and the first
+   call to Claude Haiku 5.5 each subscribe the account to that model in AWS Marketplace. These
+   models need no use case form. The subscription needs:
+   - `aws-marketplace:Subscribe`, `aws-marketplace:Unsubscribe` and
+     `aws-marketplace:ViewSubscriptions` for the IAM role or user that makes the first call. The
+     `AmazonBedrockFullAccess` managed policy grants them for calls through Amazon Bedrock.
+   - a valid payment method for AWS Marketplace purchases in the account.
+
+   Amazon Bedrock sets up the subscription in the background, which takes up to 15 minutes, or
+   up to 2 minutes after a missing permission is granted. Titan Text Embeddings V2 is not sold
+   through AWS Marketplace and needs no subscription.
 7. Give the labs your database settings: `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and
    `PGDATABASE`. The [Quick start](#quick-start) does this with a `.env` file. Set
    `PGSSLMODE=disable` only for a local database without TLS. The default is `require`.

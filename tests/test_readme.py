@@ -136,14 +136,30 @@ def test_set_up_once_clones_the_repository_before_it_installs_the_packages():
     assert section.index("git clone") < section.index("uv sync --locked")
 
 
-def test_set_up_once_has_the_anthropic_form_and_no_readme_asks_for_model_access():
-    """Serverless models are on by default; only Anthropic's one-time form is a step."""
+MARKETPLACE_PERMISSIONS = (
+    "`aws-marketplace:Subscribe`",
+    "`aws-marketplace:Unsubscribe`",
+    "`aws-marketplace:ViewSubscriptions`",
+)
+
+
+def test_set_up_once_names_what_the_marketplace_subscription_needs_and_no_form():
+    """Serverless models are on by default, and the first call to Claude subscribes the account.
+
+    AWS's guide asks for Anthropic's use case form only for models earlier than Claude Opus 4.7,
+    so no README asks for it, nor for Bedrock model access.
+    """
     section = README.read_text(encoding="utf-8").split("\n## Set up once\n", 1)[1]
-    section = section.split("\n## ", 1)[0]
+    section = " ".join(section.split("\n## ", 1)[0].split())
     readmes = [README, *(lab_readme(number) for number in LABS)]
 
-    assert "submit Anthropic's one-time use case form" in section
-    assert [path.name for path in readmes if "Bedrock access" in path.read_text("utf-8")] == []
+    assert all(permission in section for permission in MARKETPLACE_PERMISSIONS)
+    assert "`AmazonBedrockFullAccess`" in section
+    assert "a valid payment method for AWS Marketplace purchases" in section
+    assert "up to 15 minutes" in section
+    assert "These models need no use case form." in section
+    asks = ("submit Anthropic's", "submit the form", "Bedrock access")
+    assert [p.name for p in readmes if any(a in p.read_text("utf-8") for a in asks)] == []
 
 
 def test_resources_link_the_agent_framework_the_labs_use():

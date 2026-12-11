@@ -40,10 +40,11 @@ flowchart LR
 - Lab 1's `products` table, for the catalog specialist. If you skipped Lab 1, run
   `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root.
 - The database settings, an AWS Region, and Claude Sonnet 5.5, Claude Haiku 5.5 and Titan Text
-  Embeddings V2 in Amazon Bedrock. Serverless models are on by default, but an account that has
-  not used Anthropic models must first submit Anthropic's one-time use case form. In the
-  workshop's Code Editor, setup provides all of this. In your own account, follow
-  [Set up once](../README.md#set-up-once) in the root README, which covers the form.
+  Embeddings V2 in Amazon Bedrock. Serverless models are on by default, and the first call to
+  each Claude model subscribes the account to it in AWS Marketplace. In the workshop's Code
+  Editor, setup provides all of this. In your own account, follow
+  [Set up once](../README.md#set-up-once) in the root README, which names the permissions and
+  the payment method that subscription needs.
 
 The other labs are optional. Each specialist works when its lab is done, and says what is missing
 when it is not. The other specialists keep working.
@@ -183,8 +184,8 @@ and appear in the trace or the sidebar; the orchestrator relays them.
 | `The PostgreSQL MCP server did not start. The server's error line in the terminal, if there is one, gives the reason.` | The server did not answer within 120 seconds, or refused to start | The `fix` lists the causes: an admin secret instead of the `mcp_reader` secret, an unreadable secret, a wrong `DB_CLUSTER_ARN`, or a first start that was still installing packages. Fix the one it names and ask again |
 | `Memory: this process only ... VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.` | No cache is configured | Nothing, if you do not need the conversation to survive a restart. Otherwise finish Lab 5 and export `VALKEY_HOST` |
 | `Memory: this process only ... Could not reach Valkey at <endpoint>: <reason>.` | The cache did not answer | Check `VALKEY_HOST` and `VALKEY_PORT`, run the lab from a host inside the cache's VPC, and check the security group allows TCP 6379 and 6380. A cache created in the last few minutes can refuse connections for a minute or two after it reports available, so wait and try again. The assistant works meanwhile, on the process memory |
-| `The answer failed: ... Model use case details have not been submitted for this account ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: the account has not submitted Anthropic's use case details ...` with the fix instead, and exits with 1 | The account has not submitted Anthropic's one-time use case form | In the Amazon Bedrock console, open Claude Sonnet 5.5 from the model catalog in the playground and submit the form. If it was already submitted, try again after 15 minutes |
-| `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix instead, and exits with 1 | The IAM role cannot call Claude in your Region, its temporary credentials expired, it may not make the first call that subscribes the account to the model in AWS Marketplace, or that subscription is still in progress | Do what the fix that `orchestrator.py` prints says: allow the IAM role to invoke Claude Sonnet 5.5 and Claude Haiku 5.5, unset exported keys on the workshop box, allow the AWS Marketplace subscription permissions it names (or have someone who has them make the first call), or wait up to 15 minutes for the subscription |
+| `The answer failed: An error occurred (AccessDeniedException) ... AWS Marketplace subscription ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: the account's AWS Marketplace subscription to the model is not complete ...` with the fix instead, and exits with 1 | The first call to Claude started the account's AWS Marketplace subscription, which is still being set up, or it failed because the account has no valid payment method for AWS Marketplace purchases | Wait up to 15 minutes, then ask again. If it still fails, add a valid payment method to the account |
+| `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix instead, and exits with 1 | The IAM role cannot call Claude in your Region, its temporary credentials expired, or it may not make the first call that subscribes the account to the model in AWS Marketplace | Do what the fix that `orchestrator.py` prints says: allow the IAM role to invoke Claude Sonnet 5.5 and Claude Haiku 5.5, unset exported keys on the workshop box, or allow the AWS Marketplace subscription permissions it names (or have someone who has them make the first call) |
 
 When Bedrock refuses a call that came after a tool call, Strands may print
 `exception=<...> | event loop cycle failed` just before the message; the message is the line to

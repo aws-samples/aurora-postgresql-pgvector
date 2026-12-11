@@ -66,14 +66,16 @@ MARKETPLACE = "aws marketplace"
 # An identity that may not subscribe the account to a model: "not authorized to perform the
 # required AWS Marketplace actions", or "not authorized to perform: aws-marketplace:Subscribe".
 MARKETPLACE_PERMISSIONS = ("marketplace actions", "aws-marketplace:")
-# Serverless models need no access request, but an account must submit Anthropic's use case form
-# once before it can call an Anthropic model. The model catalog lists models by name.
+# AWS's guide ("Request access to models") asks for Anthropic's one-time use case form only for
+# Anthropic models earlier than Claude Opus 4.7, so the labs' models need none. Bedrock can still
+# answer FTUFormNotFilled, so the fix says what to do then. The model catalog lists models by name.
 USE_CASE_FORM_FIX = (
-    "Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock console, "
-    "open {model_name} from the model catalog in the playground and submit the form. If it was "
-    "already submitted, try again after 15 minutes."
+    "Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit it from "
+    "the model catalog: in the Amazon Bedrock console, open {model_name} in the playground and "
+    "submit the form. Then run this again."
 )
-# MPAgreementBeingCreated, or an agreement that is pending or failed (HTTP 403).
+# MPAgreementBeingCreated, or an agreement that is pending or failed (HTTP 403). The first call to
+# a model sold through AWS Marketplace starts the subscription, whose setup takes up to 15 minutes.
 SUBSCRIPTION_FIX = (
     "The model's AWS Marketplace subscription may still be in progress: wait up to 15 minutes, "
     "then run this again. If it still fails, fix what the AWS message names, such as the "

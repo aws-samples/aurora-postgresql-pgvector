@@ -27,10 +27,10 @@ sentences stored in Amazon Aurora PostgreSQL with pgvector.
 
 - Nothing from an earlier lab. This lab does not read the `products` table.
 - The database settings, an AWS Region, and Titan Text Embeddings V2 and Claude Haiku 5.5 in
-  Amazon Bedrock. Serverless models are on by default, but an account that has not used
-  Anthropic models must first submit Anthropic's one-time use case form. In the workshop's Code
-  Editor, setup provides all of this. In your own account, follow
-  [Set up once](../README.md#set-up-once) in the root README, which covers the form.
+  Amazon Bedrock. Serverless models are on by default, and the first call to Claude subscribes
+  the account to it in AWS Marketplace. In the workshop's Code Editor, setup provides all of
+  this. In your own account, follow [Set up once](../README.md#set-up-once) in the root README,
+  which names the permissions and the payment method that subscription needs.
 - Permission to create an ElastiCache Serverless cache and a security group in the stack's VPC.
   You create both in task 1.
 - On your own machine, a host inside the cache's VPC. The cache has no public endpoint.
@@ -140,9 +140,9 @@ Run every command from the repository root, in a terminal that has the database 
    - 4: the saved conversation for `--session` cannot be loaded, for example because a message
      expired. Run it with another `--session`.
    - 1: no AWS Region is set, with the one-line fix; or Amazon Bedrock or AWS refused the model
-     call, for example because the account has not submitted Anthropic's use case form, the IAM
-     role may not invoke Claude Haiku 5.5, or the credentials expired. The message names the
-     fix. For expired or unknown credentials on the workshop box, the fix is
+     call, for example because the IAM role may not invoke Claude Haiku 5.5, the account's AWS
+     Marketplace subscription to it is not set up yet, or the credentials expired. The message
+     names the fix. For expired or unknown credentials on the workshop box, the fix is
      `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`, so the
      instance role is used. Any other error also exits with 1, with Python's traceback.
 

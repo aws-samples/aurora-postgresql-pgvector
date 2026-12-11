@@ -30,9 +30,9 @@ FORM_MESSAGE = (
     "again in 15 minutes."
 )
 SONNET_FORM = (
-    "Fix: Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock "
-    "console, open Claude Sonnet 5.5 from the model catalog in the playground and submit the "
-    "form. If it was already submitted, try again after 15 minutes."
+    "Fix: Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit "
+    "it from the model catalog: in the Amazon Bedrock console, open Claude Sonnet 5.5 in the "
+    "playground and submit the form. Then run this again."
 )
 CREDENTIALS = (
     "Fix: On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
@@ -84,7 +84,14 @@ def test_a_missing_use_case_form_gets_the_form_fix_whatever_the_code(code, statu
 def test_the_form_fix_names_the_model_as_the_model_catalog_lists_it():
     problem = bedrock.bedrock_problem(no_form(), CLAUDE_HAIKU)
 
-    assert "open Claude Haiku 5.5 from the model catalog" in problem
+    assert "open Claude Haiku 5.5 in the playground" in problem
+
+
+def test_the_form_fix_leaves_the_15_minutes_to_the_marketplace_subscription():
+    """AWS's guide gives up to 15 minutes for the subscription's setup, not for the form."""
+    problem = bedrock.bedrock_problem(no_form(), CLAUDE_SONNET)
+
+    assert "15 minutes" not in problem.split("Fix: ", 1)[1]
 
 
 def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes():
@@ -311,9 +318,9 @@ def test_without_a_region_or_a_model_the_message_still_reads(monkeypatch, tmp_pa
 
     assert problem.startswith("Amazon Bedrock in your Region refused the call to the model: ")
     assert problem.endswith(
-        "Fix: Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock "
-        "console, open a Claude model from the model catalog in the playground and submit the "
-        "form. If it was already submitted, try again after 15 minutes."
+        "Fix: Amazon Bedrock asks for Anthropic's one-time use case form for this account. "
+        "Submit it from the model catalog: in the Amazon Bedrock console, open a Claude model in "
+        "the playground and submit the form. Then run this again."
     )
 
 
