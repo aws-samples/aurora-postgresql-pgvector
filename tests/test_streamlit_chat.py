@@ -481,10 +481,12 @@ def test_a_refusal_bedrock_recognises_shows_its_fix_for_the_model_not_ask_again(
         "global.anthropic.claude-haiku-5-5: the AWS identity in use is not allowed to call it, or "
         "its credentials have expired (AccessDeniedException: You don't have access to the model "
         "with the specified model ID). Fix: Allow the IAM role or user in use to invoke "
-        "global.anthropic.claude-haiku-5-5 in us-west-2. If it uses temporary credentials, they "
-        "may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
-        "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on "
-        "your own computer, refresh your AWS credentials. Then run this again."
+        "global.anthropic.claude-haiku-5-5 in us-west-2, then try again. If it uses temporary "
+        "credentials, they may have expired. On the workshop box, the instance role supplies the "
+        "credentials: in the terminal that started this command or app, stop it, run `unset "
+        "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`, then start it "
+        "again. On your own computer, refresh your AWS credentials, then start it again the same "
+        "way."
     )
 
 

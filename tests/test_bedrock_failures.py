@@ -30,14 +30,15 @@ FORM_MESSAGE = (
     "again in 15 minutes."
 )
 SONNET_FORM = (
-    "Fix: Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit "
-    "it from the model catalog: in the Amazon Bedrock console, open Claude Sonnet 5.5 in the "
-    "playground and submit the form. Then run this again."
+    "Fix: Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit it "
+    "from the model catalog: in the Amazon Bedrock console, open Claude Sonnet 5.5 in the "
+    "playground and submit the form. Then try again."
 )
 CREDENTIALS = (
-    "Fix: On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
-    "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used. On your own computer, refresh "
-    "your AWS credentials. Then run this again."
+    "Fix: On the workshop box, the instance role supplies the credentials: in the terminal that "
+    "started this command or app, stop it, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+    "AWS_SESSION_TOKEN AWS_PROFILE`, then start it again. On your own computer, refresh your AWS "
+    "credentials, then start it again the same way."
 )
 NO_CREDENTIALS = (
     "No usable AWS credentials were found, so Amazon Bedrock in us-west-2 was not called "
@@ -104,10 +105,10 @@ def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes(
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account's AWS "
-        f"Marketplace subscription to the model is not complete (AccessDeniedException: "
+        "Marketplace subscription to the model is not complete (AccessDeniedException: "
         f"{message.rstrip('.')}). Fix: The model's AWS Marketplace subscription may still be in "
-        "progress: wait up to 15 minutes, then run this again. If it still fails, fix what the "
-        "AWS message names, such as the account's payment method."
+        "progress: wait up to 15 minutes, then try again. If it still fails, fix what the AWS "
+        "message names, such as the account's payment method."
     )
 
 
@@ -128,15 +129,15 @@ def test_missing_marketplace_permissions_name_them_or_a_first_caller_who_has_the
     error = refused("AccessDeniedException", message, status=403)
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity in "
-        "use may not subscribe the account to the model in AWS Marketplace "
-        f"(AccessDeniedException: {message.rstrip('.')}). Fix: The first call to "
-        f"{CLAUDE_SONNET} in an account subscribes the account to it in AWS Marketplace. Allow "
-        "the IAM role or user in use aws-marketplace:Subscribe, aws-marketplace:ViewSubscriptions "
-        "and aws-marketplace:Unsubscribe when called through Amazon Bedrock (the "
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity in use "
+        "may not subscribe the account to the model in AWS Marketplace (AccessDeniedException: "
+        f"{message.rstrip('.')}). Fix: The first call to {CLAUDE_SONNET} in an account subscribes "
+        "the account to it in AWS Marketplace. Allow the IAM role or user in use "
+        "aws-marketplace:Subscribe, aws-marketplace:ViewSubscriptions and "
+        "aws-marketplace:Unsubscribe when called through Amazon Bedrock (the "
         "AmazonBedrockFullAccess managed policy grants them), or have someone with those "
-        f"permissions make the first call to {CLAUDE_SONNET} in this account. Then run this "
-        "again; the subscription can take up to 2 minutes."
+        f"permissions make the first call to {CLAUDE_SONNET} in this account. Then try again; the "
+        "subscription can take up to 2 minutes."
     )
 
 
@@ -172,10 +173,11 @@ def test_any_other_access_denied_gets_the_iam_and_credentials_fix(model, message
         f"Amazon Bedrock in us-west-2 refused the call to {model}: the AWS identity in use is not "
         "allowed to call it, or its credentials have expired (AccessDeniedException: "
         f"{message.rstrip('.')}). Fix: Allow the IAM role or user in use to invoke {model} in "
-        "us-west-2. If it uses temporary credentials, they may have expired: on the workshop "
-        "box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` "
-        "so the instance role is used; on your own computer, refresh your AWS credentials. Then "
-        "run this again."
+        "us-west-2, then try again. If it uses temporary credentials, they may have expired. On "
+        "the workshop box, the instance role supplies the credentials: in the terminal that "
+        "started this command or app, stop it, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE`, then start it again. On your own computer, refresh your "
+        "AWS credentials, then start it again the same way."
     )
 
 
@@ -185,7 +187,9 @@ def test_a_model_id_the_region_does_not_know_says_check_the_region_and_the_id():
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the model is not "
         "available in us-west-2 (ValidationException: The provided model identifier is invalid). "
-        "Fix: Check AWS_REGION and the model ID, then run this again."
+        "Fix: Check the model ID and AWS_REGION. To use another Region, in the terminal that "
+        "started this command or app, stop it, run `export AWS_REGION=<Region>`, then start it "
+        "again."
     )
 
 
@@ -201,7 +205,7 @@ def test_a_model_without_on_demand_throughput_needs_its_inference_profile_id(apo
         "Amazon Bedrock in us-west-2 refused the call to anthropic.x: the model can be called "
         f"only through an inference profile (ValidationException: {message.rstrip('.')}). Fix: "
         "Call it with its inference profile ID, which starts with `global.` or a Regional prefix "
-        "such as `us.`, not anthropic.x. Then run this again."
+        "such as `us.`, not anthropic.x. Then try again."
     )
 
 
@@ -211,7 +215,7 @@ def test_any_other_validation_error_names_the_code_and_the_aws_message():
     assert bedrock.bedrock_problem(error, CLAUDE_HAIKU) == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_HAIKU} (ValidationException: "
         "messages: text content blocks must be non-empty). Fix: Correct what the AWS message "
-        "names, then run this again."
+        "names, then try again."
     )
 
 
@@ -226,9 +230,9 @@ def test_throttling_and_quota_say_wait_then_ask_for_quota(code, retries, reason)
     problem = bedrock.bedrock_problem(error, EMBEDDING_MODEL)
 
     assert problem == (
-        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: {reason} ({code}: "
-        "Too many requests). Fix: Wait a minute, then run this again. If it keeps failing, ask "
-        f"for a higher Amazon Bedrock quota for {EMBEDDING_MODEL} in the Service Quotas console."
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: {reason} ({code}: Too "
+        "many requests). Fix: Wait a minute, then try again. If it keeps failing, ask for a "
+        f"higher Amazon Bedrock quota for {EMBEDDING_MODEL} in the Service Quotas console."
     )
 
 
@@ -253,8 +257,8 @@ def test_a_busy_model_that_botocore_retried_says_even_after_retries():
 
     assert bedrock.bedrock_problem(error, EMBEDDING_MODEL) == (
         f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the model was busy, "
-        "even after retries (ServiceUnavailableException: refused). Fix: Wait a minute, then run "
-        "this again."
+        "even after retries (ServiceUnavailableException: refused). Fix: Wait a minute, then try "
+        "again."
     )
 
 
@@ -264,7 +268,7 @@ def test_a_busy_model_on_a_call_nothing_retried_claims_no_retries():
 
     assert bedrock.aws_failure(error, EMBEDDING_MODEL) == (
         f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the model was busy "
-        "(ModelStreamErrorException: refused). Fix: Wait a minute, then run this again."
+        "(ModelStreamErrorException: refused). Fix: Wait a minute, then try again."
     )
 
 
@@ -273,8 +277,8 @@ def test_a_code_with_no_entry_still_names_the_code():
 
     assert problem == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET} "
-        "(ResourceNotFoundException: gone). Fix: Correct what the AWS message names, then run "
-        "this again."
+        "(ResourceNotFoundException: gone). Fix: Correct what the AWS message names, then try "
+        "again."
     )
 
 
@@ -294,8 +298,8 @@ def test_no_connection_to_bedrock_says_check_the_network():
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
         "Could not reach Amazon Bedrock in us-west-2 (EndpointConnectionError: Could not connect "
-        'to the endpoint URL: "https://bedrock-runtime.us-west-2.amazonaws.com/"). Fix: Check '
-        "this machine's network connection, then run this again."
+        "to the endpoint URL: \"https://bedrock-runtime.us-west-2.amazonaws.com/\"). Fix: Check "
+        "this machine's network connection, then try again."
     )
 
 
@@ -304,8 +308,8 @@ def test_another_sdk_error_names_its_type():
 
     assert problem == (
         "The AWS SDK could not call Amazon Bedrock in us-west-2 (ProfileNotFound: The config "
-        "profile (lab) could not be found). Fix: Correct what the AWS message names, then run "
-        "this again."
+        "profile (lab) could not be found). Fix: Correct what the AWS message names, then try "
+        "again."
     )
 
 
@@ -318,9 +322,9 @@ def test_without_a_region_or_a_model_the_message_still_reads(monkeypatch, tmp_pa
 
     assert problem.startswith("Amazon Bedrock in your Region refused the call to the model: ")
     assert problem.endswith(
-        "Fix: Amazon Bedrock asks for Anthropic's one-time use case form for this account. "
-        "Submit it from the model catalog: in the Amazon Bedrock console, open a Claude model in "
-        "the playground and submit the form. Then run this again."
+        "Fix: Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit "
+        "it from the model catalog: in the Amazon Bedrock console, open a Claude model in the "
+        "playground and submit the form. Then try again."
     )
 
 

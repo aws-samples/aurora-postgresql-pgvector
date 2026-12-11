@@ -902,11 +902,12 @@ def test_a_refused_model_stops_the_command_line_with_the_bedrock_fix_and_code_1(
 
     assert stopped.value.code == 1
     assert capsys.readouterr().err == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity "
-        "in use is not allowed to call it, or its credentials have expired "
-        "(AccessDeniedException: No access to the model). Fix: Allow the IAM role or user in use "
-        f"to invoke {CLAUDE_SONNET} in us-west-2. If it uses temporary credentials, they may have "
-        "expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
-        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
-        "refresh your AWS credentials. Then run this again.\n"
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity in use "
+        "is not allowed to call it, or its credentials have expired (AccessDeniedException: No "
+        f"access to the model). Fix: Allow the IAM role or user in use to invoke {CLAUDE_SONNET} "
+        "in us-west-2, then try again. If it uses temporary credentials, they may have expired. "
+        "On the workshop box, the instance role supplies the credentials: in the terminal that "
+        "started this command or app, stop it, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE`, then start it again. On your own computer, refresh your "
+        "AWS credentials, then start it again the same way.\n"
     )

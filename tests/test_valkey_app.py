@@ -438,11 +438,12 @@ def denied_line(model: str) -> str:
     return (
         f"The answer failed: Amazon Bedrock in us-west-2 refused the call to {model}: the AWS "
         "identity in use is not allowed to call it, or its credentials have expired "
-        f"(AccessDeniedException: {DENIED.rstrip('.')}). Fix: Allow the IAM role or user in use "
-        f"to invoke {model} in us-west-2. If it uses temporary credentials, they may have "
-        "expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
-        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
-        "refresh your AWS credentials. Then run this again."
+        f"(AccessDeniedException: {DENIED.rstrip('.')}). Fix: Allow the IAM role or user in use to "
+        f"invoke {model} in us-west-2, then try again. If it uses temporary credentials, they may "
+        "have expired. On the workshop box, the instance role supplies the credentials: in the "
+        "terminal that started this command or app, stop it, run `unset AWS_ACCESS_KEY_ID "
+        "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`, then start it again. On your own "
+        "computer, refresh your AWS credentials, then start it again the same way."
     )
 
 

@@ -71,6 +71,21 @@ def run_app(lab: str) -> AppTest:
     return AppTest.from_file(str(ROOT / lab / "app.py"), default_timeout=TIMEOUT).run()
 
 
+@pytest.mark.parametrize("lab_on_path", ("02-agentic-rag", "03-aurora-ml"), indirect=True)
+def test_a_region_configured_while_the_app_runs_is_used_at_the_next_page_load(
+    lab_on_path, no_region, tmp_path
+):
+    """NO_REGION_FIX says `aws configure set region` works after a reload, with no restart."""
+    assert [error.value for error in run_app(lab_on_path).error] == [NO_REGION]
+    (tmp_path / "no-config").write_text("[default]\nregion = us-west-2\n", encoding="utf-8")
+
+    app = run_app(lab_on_path)
+
+    assert not app.exception, [error.value for error in app.exception]
+    assert NO_REGION not in [error.value for error in app.error]
+    assert app.chat_input
+
+
 @pytest.mark.parametrize("lab_on_path", APPS, indirect=True)
 def test_without_a_region_each_app_shows_the_one_line_fix_and_no_traceback(
     lab_on_path, no_region
@@ -127,13 +142,14 @@ def test_an_ingest_that_bedrock_refuses_shows_the_fix_and_no_traceback(
     assert [error.value for error in app.error] == [
         "Amazon Bedrock in us-west-2 refused the call to amazon.titan-embed-text-v2:0: the AWS "
         "identity in use is not allowed to call it, or its credentials have expired "
-        f"(AccessDeniedException: {DENIED.rstrip('.')}). Fix: Allow the IAM role or user in use "
-        "to invoke amazon.titan-embed-text-v2:0 in us-west-2. If it uses temporary credentials, "
-        "they may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
-        "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on "
-        "your own computer, refresh your AWS credentials. Then run this again. Files shown as "
-        "stored are kept. Ingest stores every file again and replaces its chunks, so none are "
-        "stored twice."
+        f"(AccessDeniedException: {DENIED.rstrip('.')}). Fix: Allow the IAM role or user in use to "
+        "invoke amazon.titan-embed-text-v2:0 in us-west-2, then try again. If it uses temporary "
+        "credentials, they may have expired. On the workshop box, the instance role supplies the "
+        "credentials: in the terminal that started this command or app, stop it, run `unset "
+        "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`, then start it "
+        "again. On your own computer, refresh your AWS credentials, then start it again the same "
+        "way. Files shown as stored are kept. Ingest stores every file again and replaces its "
+        "chunks, so none are stored twice."
     ]
     assert not app.success
 
@@ -165,6 +181,6 @@ def test_a_turn_bedrock_refuses_shows_the_refusal_and_its_fix_and_no_traceback(
         f"details (ResourceNotFoundException: {FORM_MESSAGE.rstrip('.')}). Fix: Amazon Bedrock "
         "asks for Anthropic's one-time use case form for this account. Submit it from the model "
         "catalog: in the Amazon Bedrock console, open Claude Sonnet 5.5 in the playground and "
-        "submit the form. Then run this again."
+        "submit the form. Then try again."
     ]
     assert app.chat_input[0].disabled is False

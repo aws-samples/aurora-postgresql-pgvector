@@ -27,10 +27,19 @@ from strands.types.exceptions import ModelThrottledException
 
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
+# A running command or app keeps the environment it started with, so a changed variable takes
+# effect only after a restart from the terminal that started it. Each fix says so in these words.
+RESTART_WITH = (
+    "in the terminal that started this command or app, stop it, run {command}, then start it again"
+)
 NO_REGION_ERROR = "No AWS Region is set, so the labs do not know where to call Amazon Bedrock"
+# region() reads the AWS configuration on every call, so an app sees a new configured Region at
+# its next page load, without a restart.
 NO_REGION_FIX = (
-    "Run `aws configure set region us-west-2` (or us-east-1), or `export AWS_REGION=us-west-2` "
-    "in this terminal, with the Region your workshop resources are in. Then run this again."
+    "Run `aws configure set region us-west-2` (or us-east-1), with the Region your workshop "
+    "resources are in, then try again; an app picks it up when you reload the page. Or, "
+    + RESTART_WITH.format(command="`export AWS_REGION=us-west-2`")
+    + "."
 )
 NO_REGION = f"{NO_REGION_ERROR}. {NO_REGION_FIX}"
 MAX_ATTEMPTS = 5
@@ -52,11 +61,13 @@ _TRANSIENT_STREAM_ERRORS = frozenset(
 )
 
 # The workshop box takes its credentials from the instance role, so expired or unknown ones
-# there come from keys or a profile exported in that terminal.
+# there come from keys or a profile exported in the terminal that started the command or app.
 CREDENTIALS_FIX = (
-    "On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN "
-    "AWS_PROFILE` so the instance role is used. On your own computer, refresh your AWS "
-    "credentials. Then run this again."
+    "On the workshop box, the instance role supplies the credentials: "
+    + RESTART_WITH.format(
+        command="`unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE`"
+    )
+    + ". On your own computer, refresh your AWS credentials, then start it again the same way."
 )
 # The refusals AWS's "Troubleshooting Amazon Bedrock API Error Codes" page describes. They are
 # told apart by message, because the code varies: a missing use case form is FTUFormNotFilled
@@ -72,13 +83,13 @@ MARKETPLACE_PERMISSIONS = ("marketplace actions", "aws-marketplace:")
 USE_CASE_FORM_FIX = (
     "Amazon Bedrock asks for Anthropic's one-time use case form for this account. Submit it from "
     "the model catalog: in the Amazon Bedrock console, open {model_name} in the playground and "
-    "submit the form. Then run this again."
+    "submit the form. Then try again."
 )
 # MPAgreementBeingCreated, or an agreement that is pending or failed (HTTP 403). The first call to
 # a model sold through AWS Marketplace starts the subscription, whose setup takes up to 15 minutes.
 SUBSCRIPTION_FIX = (
     "The model's AWS Marketplace subscription may still be in progress: wait up to 15 minutes, "
-    "then run this again. If it still fails, fix what the AWS message names, such as the "
+    "then try again. If it still fails, fix what the AWS message names, such as the "
     "account's payment method."
 )
 # The first call to a model sold through AWS Marketplace subscribes the account, so that caller
@@ -88,28 +99,31 @@ MARKETPLACE_PERMISSION_FIX = (
     "Allow the IAM role or user in use aws-marketplace:Subscribe, "
     "aws-marketplace:ViewSubscriptions and aws-marketplace:Unsubscribe when called through "
     "Amazon Bedrock (the AmazonBedrockFullAccess managed policy grants them), or have someone "
-    "with those permissions make the first call to {model} in this account. Then run this "
-    "again; the subscription can take up to 2 minutes."
+    "with those permissions make the first call to {model} in this account. Then try again; "
+    "the subscription can take up to 2 minutes."
 )
 # Any other AccessDeniedException: IAM permissions, or expired temporary credentials.
 PERMISSION_FIX = (
-    "Allow the IAM role or user in use to invoke {model} in {region}. If it uses temporary "
-    "credentials, they may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
-    "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your "
-    "own computer, refresh your AWS credentials. Then run this again."
+    "Allow the IAM role or user in use to invoke {model} in {region}, then try again. If it "
+    "uses temporary credentials, they may have expired. "
+    + CREDENTIALS_FIX
 )
-REGION_FIX = "Check AWS_REGION and the model ID, then run this again."
+REGION_FIX = (
+    "Check the model ID and AWS_REGION. To use another Region, "
+    + RESTART_WITH.format(command="`export AWS_REGION=<Region>`")
+    + "."
+)
 INFERENCE_PROFILE_FIX = (
     "Call it with its inference profile ID, which starts with `global.` or a Regional prefix "
-    "such as `us.`, not {model}. Then run this again."
+    "such as `us.`, not {model}. Then try again."
 )
 WAIT_FIX = (
-    "Wait a minute, then run this again. If it keeps failing, ask for a higher Amazon Bedrock "
+    "Wait a minute, then try again. If it keeps failing, ask for a higher Amazon Bedrock "
     "quota for {model} in the Service Quotas console."
 )
-BUSY_FIX = "Wait a minute, then run this again."
-OTHER_FIX = "Correct what the AWS message names, then run this again."
-NETWORK_FIX = "Check this machine's network connection, then run this again."
+BUSY_FIX = "Wait a minute, then try again."
+OTHER_FIX = "Correct what the AWS message names, then try again."
+NETWORK_FIX = "Check this machine's network connection, then try again."
 UNKNOWN_REGION = "your Region"
 UNKNOWN_MODEL = "the model"
 UNKNOWN_CLAUDE = "a Claude model"
