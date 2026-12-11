@@ -151,6 +151,7 @@ _AFTER_RETRIES = {
 _REFUSAL_BY_CODE = {
     "ExpiredToken": "credentials",
     "ExpiredTokenException": "credentials",
+    "InvalidClientTokenId": "credentials",
     "UnrecognizedClientException": "credentials",
     "ThrottlingException": "throttled",
     "throttlingException": "throttled",

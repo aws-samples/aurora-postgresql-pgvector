@@ -225,17 +225,19 @@ def test_throttling_and_quota_say_wait_then_ask_for_quota(code, retries, reason)
     )
 
 
-@pytest.mark.parametrize(
-    "code", ["ExpiredToken", "ExpiredTokenException", "UnrecognizedClientException"]
-)
-def test_expired_or_unknown_credentials_say_how_to_refresh_them(code):
-    """AWS's Common Errors give ExpiredTokenException and UnrecognizedClientException HTTP 403."""
-    error = refused(code, "The security token included in the request is expired", status=403)
+@pytest.mark.parametrize(("code", "message"), [
+    ("ExpiredToken", "The security token included in the request is expired"),
+    ("ExpiredTokenException", "The security token included in the request is expired"),
+    ("UnrecognizedClientException", "The security token included in the request is invalid"),
+    ("InvalidClientTokenId", "The security token included in the request is invalid"),
+])
+def test_expired_or_unknown_credentials_say_how_to_refresh_them(code, message):
+    """AWS documents each of these codes as HTTP 403."""
+    error = refused(code, message, status=403)
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS credentials in "
-        f"use have expired or are not valid ({code}: The security token included in the request "
-        f"is expired). {CREDENTIALS}"
+        f"use have expired or are not valid ({code}: {message}). {CREDENTIALS}"
     )
 
 
