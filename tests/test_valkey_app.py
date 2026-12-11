@@ -370,8 +370,8 @@ def test_a_memory_failure_during_a_turn_names_the_lost_connection_and_what_to_ch
         f"not save this turn to its memory. {LOST_HINT}. Ask the question again in a moment."
     )
     [logged] = caplog.records
-    assert logged.levelname == "WARNING" and logged.exc_info[1] is error
-    assert "Connection refused" in logged.getMessage()
+    assert logged.levelname == "WARNING" and logged.exc_info is None
+    assert shown == f"{logged.getMessage()}. Ask the question again in a moment."
 
 
 @pytest.mark.parametrize(("error", "reason"), [

@@ -584,13 +584,16 @@ def lose_valkey_in_a_turn(lab, monkeypatch, client) -> str:
     return shown
 
 
-def test_valkey_lost_during_a_turn_in_the_app_is_one_sentence_then_ask_again(
-    lab, monkeypatch, flaky_cluster_client
+def test_valkey_lost_during_a_turn_in_the_app_is_one_line_on_the_page_and_in_the_log(
+    lab, monkeypatch, flaky_cluster_client, caplog
 ):
     shown = lose_valkey_in_a_turn(lab, monkeypatch, flaky_cluster_client)
 
     assert shown.startswith("The answer failed: Could not reach Valkey at cache.example:6379")
     assert shown.endswith(" The turn was not saved. Ask the question again in a moment.")
+    [logged] = [record for record in caplog.records if record.name == "app"]
+    assert logged.levelname == "WARNING" and logged.exc_info is None
+    assert shown == f"{logged.getMessage()} Ask the question again in a moment."
 
 
 def test_a_new_conversation_forgets_the_turn_that_failed(lab, monkeypatch, flaky_cluster_client):

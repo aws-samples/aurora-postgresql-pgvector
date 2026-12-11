@@ -161,6 +161,8 @@ def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> No
 def memory_errors() -> Iterator[None]:
     """Report a Valkey failure while the turn is saved as such, with the endpoint.
 
+    The terminal logs the line the page shows, without a traceback.
+
     Raises:
         RuntimeError: Saying that Valkey failed and what to check; the Valkey error is its cause.
     """
@@ -170,8 +172,9 @@ def memory_errors() -> Iterator[None]:
         cause = valkey_cause(error)
         if cause is None:
             raise
-        logger.warning("The answer failed: %s", cause, exc_info=error)
-        raise RuntimeError(f"{valkey_problem(cause)} The turn was not saved.") from error
+        problem = f"{valkey_problem(cause)} The turn was not saved."
+        logger.warning("The answer failed: %s", problem)
+        raise RuntimeError(problem) from error
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:

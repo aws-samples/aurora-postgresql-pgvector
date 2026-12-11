@@ -298,8 +298,8 @@ def memory_errors() -> Iterator[None]:
     """Report a Valkey failure of the agent's memory as such, with the endpoint.
 
     The agent saves every message to Valkey as it is added, so a lost connection fails the turn.
-    The Valkey error is logged with its traceback and chained to the error raised here. Other
-    errors pass through unchanged.
+    The terminal logs the line the page shows, without a traceback, and the Valkey error is
+    chained to the error raised here. Other errors pass through unchanged.
 
     Raises:
         RuntimeError: Saying why the turn was not saved and what to check.
@@ -311,7 +311,7 @@ def memory_errors() -> Iterator[None]:
         if cause is None:
             raise
         problem = memory_problem(cause)
-        logger.warning("The answer failed: %s", problem, exc_info=error)
+        logger.warning("The answer failed: %s", problem)
         raise RuntimeError(problem) from error
 
 
