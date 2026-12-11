@@ -26,8 +26,9 @@ SONNET_ACCESS = (
     f"{CLAUDE_SONNET}. Then run this again."
 )
 CREDENTIALS = (
-    "Fix: On the workshop box, run `workshop-refresh-env`. On a laptop, refresh your AWS "
-    "credentials. Then run this again."
+    "Fix: On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+    "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used. On your own computer, refresh "
+    "your AWS credentials. Then run this again."
 )
 NO_CREDENTIALS = (
     "No usable AWS credentials were found, so Amazon Bedrock in us-west-2 was not called "

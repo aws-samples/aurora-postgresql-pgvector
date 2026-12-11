@@ -132,8 +132,10 @@ Run every command from the repository root, in a terminal that has the database 
    - 4: the saved conversation for `--session` cannot be loaded, for example because a message
      expired. Run it with another `--session`.
    - 1: Amazon Bedrock or AWS refused the model call, for example because the account has no
-     access to Claude Haiku 5.5 or the credentials expired. Any other error also exits with 1,
-     with Python's traceback.
+     access to Claude Haiku 5.5 or the credentials expired. For expired or unknown credentials
+     on the workshop box, the fix is `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+     AWS_SESSION_TOKEN AWS_PROFILE`, so the instance role is used. Any other error also exits
+     with 1, with Python's traceback.
 
 3. Start the chat app:
 

@@ -50,8 +50,11 @@ _TRANSIENT_STREAM_ERRORS = frozenset(
     }
 )
 
+# The workshop box takes its credentials from the instance role, so expired or unknown ones
+# there come from keys or a profile exported in that terminal.
 CREDENTIALS_FIX = (
-    "On the workshop box, run `workshop-refresh-env`. On a laptop, refresh your AWS "
+    "On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN "
+    "AWS_PROFILE` so the instance role is used. On your own computer, refresh your AWS "
     "credentials. Then run this again."
 )
 MODEL_ACCESS_FIX = (
