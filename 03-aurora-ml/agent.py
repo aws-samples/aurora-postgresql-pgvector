@@ -15,7 +15,13 @@ import json
 from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 
-from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
+from workshop_common.agent_events import (
+    describe_result,
+    parse_result,
+    print_answer,
+    tool_results,
+    tool_uses,
+)
 from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.auroraml import recommend_movies, search_movies, summarize_reviews
@@ -51,22 +57,21 @@ def build_agent() -> Agent:
 
 
 def main() -> None:
-    """Ask one question and print the tool calls and the answer."""
+    """Ask one question, print the answer as it streams, then the tool calls."""
     parser = argparse.ArgumentParser(description="Ask the lab 3 agent one question.")
     parser.add_argument("question")
     arguments = parser.parse_args()
     agent = build_agent()
     with stopping_on_bedrock_failure(CLAUDE_SONNET):
-        result = agent(arguments.question)
+        print_answer(agent, arguments.question)
     results_by_id = {
         found["toolUseId"]: found for message in agent.messages for found in tool_results(message)
     }
+    print()
     for message in agent.messages:
         for use in tool_uses(message):
             outcome = describe_result(parse_result(results_by_id[use["toolUseId"]]))
             print(f"tool: {use['name']}({json.dumps(use['input'])}) -> {outcome}")
-    print()
-    print(result)
 
 
 if __name__ == "__main__":

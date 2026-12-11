@@ -175,8 +175,8 @@ uv run python 03-aurora-ml/agent.py "Suggest a heist movie with a twist and summ
 uv run streamlit run 03-aurora-ml/app.py
 ```
 
-The script prints each tool call and its outcome, then the answer. The app streams the answer and
-shows each tool call in an expander with its input and result.
+The script prints the answer as the model writes it, then each tool call and its outcome. The
+app streams the answer and shows each tool call in an expander with its input and result.
 
 ## How it works
 

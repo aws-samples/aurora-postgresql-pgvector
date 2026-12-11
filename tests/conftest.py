@@ -194,6 +194,47 @@ def tool_agent():
     return make
 
 
+class CommandLineAgent:
+    """A fake agent for a command line: it adds ``added`` to its history and streams ``answer``.
+
+    The answer reaches the callback handler in two chunks, then as a finished message, as
+    Strands sends it.
+    """
+
+    def __init__(self, added: list[dict], answer: str) -> None:
+        self.messages: list[dict] = []
+        self.added = added
+        self.answer = answer
+        self.callback_handler = None
+
+    def __call__(self, question: str) -> str:
+        self.messages.extend(self.added)
+        middle = len(self.answer) // 2
+        for chunk in (self.answer[:middle], self.answer[middle:]):
+            self.callback_handler(data=chunk)
+        self.callback_handler(message={"role": "assistant", "content": [{"text": self.answer}]})
+        return self.answer
+
+
+@pytest.fixture
+def command_line_agent():
+    """Return the maker of fake agents for the command lines (``CommandLineAgent``)."""
+    return CommandLineAgent
+
+
+def tool_turn(name: str, arguments: dict, result_text: str) -> list[dict]:
+    """Return the two messages of one tool call: the use and its result."""
+    use = {"toolUse": {"toolUseId": "t1", "name": name, "input": arguments}}
+    found = {"toolResult": {"toolUseId": "t1", "content": [{"text": result_text}]}}
+    return [{"role": "assistant", "content": [use]}, {"role": "user", "content": [found]}]
+
+
+@pytest.fixture
+def one_tool_call():
+    """Return the maker of a tool call's two messages, ``tool_turn(name, arguments, result)``."""
+    return tool_turn
+
+
 @pytest.fixture
 def live_labels():
     """Return a reader of the live labels a lab's stream wrote to a recording answer area."""

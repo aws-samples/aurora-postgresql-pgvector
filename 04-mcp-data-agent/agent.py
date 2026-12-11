@@ -15,7 +15,13 @@ import json
 from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 
-from workshop_common.agent_events import describe_rows, parse_rows, tool_results, tool_uses
+from workshop_common.agent_events import (
+    describe_rows,
+    parse_rows,
+    print_answer,
+    tool_results,
+    tool_uses,
+)
 from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.analytics import (
@@ -73,7 +79,7 @@ def start_agent() -> Agent | dict[str, str]:
 
 
 def main() -> None:
-    """Ask one question and print the SQL the agent ran and the answer.
+    """Ask one question, print the answer as it streams, then the SQL the agent ran.
 
     Ctrl-C stops the MCP server and exits with status 130 (see ``stopping_on_ctrl_c``).
     """
@@ -85,20 +91,19 @@ def main() -> None:
         if isinstance(agent, dict):
             raise SystemExit(f"{agent['error']}\n{agent['fix']}")
         with stopping_on_bedrock_failure(CLAUDE_SONNET):
-            result = agent(arguments.question)
+            print_answer(agent, arguments.question)
         results_by_id = {
             found["toolUseId"]: found
             for message in agent.messages
             for found in tool_results(message)
         }
+        print()
         for message in agent.messages:
             for use in tool_uses(message):
                 found = results_by_id.get(use["toolUseId"])
                 outcome = describe_rows(parse_rows(found)) if found else "no result"
                 shown = use["input"].get("sql") or use["input"].get("table_name", "")
                 print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
-        print()
-        print(result)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ from strands.session import RepositorySessionManager
 from strands.telemetry.metrics import EventLoopMetrics
 from strands.types.exceptions import EventLoopException, SessionException
 
+from workshop_common.agent_events import print_answer
 from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.analytics import stopping_on_ctrl_c
@@ -227,8 +228,9 @@ def turn_metrics(metrics: EventLoopMetrics) -> TurnMetrics:
     )
 
 
-def print_turn(agent: Agent, first_new: int, answer: Any) -> None:
-    """Print the specialist calls with their tool calls, the turn's cost and the answer."""
+def print_turn(agent: Agent, first_new: int) -> None:
+    """Print the turn's specialist calls with their tool calls and sources, then its cost."""
+    print()
     for call in specialist_calls(agent.messages[first_new:]):
         print(f"specialist: {call['name']}({json.dumps(call['input'])}) -> {call['outcome']}")
         for inner in call["result"].get("tool_calls", []):
@@ -236,20 +238,18 @@ def print_turn(agent: Agent, first_new: int, answer: Any) -> None:
         for source in call["result"].get("sources", []):
             print(f"  source: {source}")
     print(f"turn: {turn_metrics(agent.event_loop_metrics).describe()}")
-    print()
-    print(str(answer).strip())
 
 
 def ask_once(session_id: str, question: str) -> None:
-    """Ask one question in a session and print the memory, the trace and the answer."""
+    """Ask one question in a session; print the memory, the answer as it streams, the trace."""
     print(CHECKING_VALKEY)
     memory = open_memory(session_id)
     print(memory.description)
     agent = build_orchestrator(session_id, memory=memory)
     print(f"session {session_id}: {len(agent.messages)} earlier messages restored")
     first_new = len(agent.messages)
-    result = agent(question)
-    print_turn(agent, first_new, result)
+    print_answer(agent, question)
+    print_turn(agent, first_new)
 
 
 def main() -> None:

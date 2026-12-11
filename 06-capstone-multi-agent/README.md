@@ -86,8 +86,9 @@ Run every command from the repository root. In the workshop's Code Editor, termi
 `~/.workshop/pg-env.sh` for you. The core path takes about 40 minutes. It needs Lab 1, and
 step 3 also uses the documents from Lab 2, task 1.
 
-1. **Ask one catalog question (10 minutes).** The command prints the memory in use, each
-   specialist call with its tool calls and sources, the turn's cost and the answer:
+1. **Ask one catalog question (10 minutes).** The command prints the memory in use and the
+   answer as the model writes it, then each specialist call with its tool calls and sources,
+   and the turn's cost:
 
    ```bash
    uv run python 06-capstone-multi-agent/orchestrator.py --session demo \

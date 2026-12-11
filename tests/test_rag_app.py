@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -382,3 +383,24 @@ def test_the_knowledge_base_toggle_is_on_offer_once_kb_id_names_a_knowledge_base
 
     toggle = app.st.toggle.call_args.kwargs
     assert toggle["disabled"] is False and toggle["help"] is None
+
+
+def test_the_command_line_streams_the_answer_then_lists_the_tool_calls(
+    load_lab_module, monkeypatch, capsys, command_line_agent, one_tool_call
+):
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    lab_agent = load_lab_module(LAB, "agent")
+    found = '{"results": [{"source": "Aurora.pdf", "chunk_no": 3}]}'
+    agent = command_line_agent(
+        one_tool_call("search_documents", {"query": "copies"}, found), "Six copies."
+    )
+    monkeypatch.setattr(lab_agent, "build_agent", lambda with_kb: agent)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "How many copies?"])
+
+    lab_agent.main()
+
+    assert capsys.readouterr().out.splitlines() == [
+        "Six copies.",
+        "",
+        'tool: search_documents({"query": "copies"}) -> 1 result',
+    ]

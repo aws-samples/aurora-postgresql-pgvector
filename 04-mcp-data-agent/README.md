@@ -127,7 +127,8 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
    uv run python 04-mcp-data-agent/agent.py "Which three product categories had the highest revenue in 2026?"
    ```
 
-   It prints each tool call, the SQL for a `run_query` call, then the answer.
+   It prints the answer as the model writes it, then each tool call, with the SQL for a
+   `run_query` call.
 
 4. Or open the chat:
 

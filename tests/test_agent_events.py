@@ -1,5 +1,8 @@
 """Tests for the pure message helpers the labs share."""
 
+import pytest
+
+from workshop_common import agent_events
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
 
 
@@ -69,3 +72,65 @@ def test_a_result_with_no_rows_is_an_empty_list():
     from workshop_common.agent_events import parse_rows
 
     assert parse_rows({"status": "success", "content": []}) == {"rows": []}
+
+
+class CallbackAgent:
+    """Sends its callback handler the events Strands sends, noting what was printed after each.
+
+    It then returns ``"result"``, or raises ``error`` as a failed model call does.
+    """
+
+    def __init__(self, capsys, *events, error=None):
+        self.callback_handler = None
+        self.capsys = capsys
+        self.events = events
+        self.error = error
+        self.printed = []
+
+    def __call__(self, question):
+        for event in self.events:
+            self.callback_handler(**event)
+            self.printed.append(self.capsys.readouterr().out)
+        if self.error is not None:
+            raise self.error
+        return "result"
+
+
+ASSISTANT = {"message": {"role": "assistant", "content": []}}
+TOOL_RESULTS = {"message": {"role": "user", "content": []}}
+
+
+def test_the_answer_prints_as_it_streams_and_each_message_ends_its_line(capsys):
+    agent = CallbackAgent(
+        capsys,
+        {"data": "I'll "},
+        {"data": "look."},
+        ASSISTANT,
+        TOOL_RESULTS,
+        {"data": "Six copies."},
+        ASSISTANT,
+        {"result": "Six copies."},
+    )
+
+    assert agent_events.print_answer(agent, "q") == "result"
+
+    assert agent.printed == ["I'll ", "look.", "\n", "", "Six copies.", "\n", ""]
+    assert capsys.readouterr().out == ""
+
+
+def test_an_answer_with_no_text_prints_nothing(capsys):
+    agent = CallbackAgent(capsys, ASSISTANT, TOOL_RESULTS, ASSISTANT)
+
+    agent_events.print_answer(agent, "q")
+
+    assert "".join(agent.printed) + capsys.readouterr().out == ""
+
+
+def test_a_failure_mid_answer_ends_the_line_before_the_error_is_reported(capsys):
+    agent = CallbackAgent(capsys, {"data": "Half an"}, error=RuntimeError("throttled"))
+
+    with pytest.raises(RuntimeError, match="throttled"):
+        agent_events.print_answer(agent, "q")
+
+    assert agent.printed == ["Half an"]
+    assert capsys.readouterr().out == "\n"

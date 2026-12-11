@@ -84,7 +84,8 @@ the database settings and the Region.
    uv run python 02-agentic-rag/agent.py "How many copies of my data does Aurora keep?"
    ```
 
-   The script prints each tool call with its result count, then the cited answer.
+   The script prints the cited answer as the model writes it, then each tool call with its
+   result count.
 
 3. Start the chat app:
 

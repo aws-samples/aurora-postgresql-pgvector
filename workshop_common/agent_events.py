@@ -1,7 +1,8 @@
-"""Pure helpers that read the messages a Strands agent produces: tool uses and tool results.
+"""Helpers that read what a Strands agent produces: its tool uses, tool results and text.
 
 The lab apps and the command-line entry points use them to list each tool call with its input
-and a one-line outcome. They need no Streamlit, so they test without it.
+and a one-line outcome, and the command lines to print the answer as it streams. They need no
+Streamlit, so they test without it.
 """
 
 import json
@@ -65,3 +66,42 @@ def describe_rows(payload: dict[str, Any]) -> str:
         return f"error: {payload['error']}"
     count = len(payload["rows"])
     return f"{count} row" if count == 1 else f"{count} rows"
+
+
+class AnswerPrinter:
+    """A Strands callback handler that prints the answer text to standard output as it streams.
+
+    Each model message's text ends its own line, so the words written before a tool call and
+    the answer after it do not run together.
+    """
+
+    def __init__(self) -> None:
+        self.line_open = False
+
+    def __call__(self, **event: Any) -> None:
+        """Print a text chunk at once, or end the line when a message is complete."""
+        if "data" in event:
+            print(event["data"], end="", flush=True)
+            self.line_open = True
+        elif "message" in event:
+            self.end_line()
+
+    def end_line(self) -> None:
+        """End the line the answer is on, if any text is waiting for its end."""
+        if self.line_open:
+            print(flush=True)
+            self.line_open = False
+
+
+def print_answer(agent, question: str) -> Any:
+    """Ask ``agent`` the question, printing its answer token by token, and return its result.
+
+    The line is ended even when the call fails, so an error reported on standard error starts
+    on a line of its own.
+    """
+    printer = AnswerPrinter()
+    agent.callback_handler = printer
+    try:
+        return agent(question)
+    finally:
+        printer.end_line()

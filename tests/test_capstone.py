@@ -530,7 +530,9 @@ def test_the_metrics_are_for_the_last_turn_not_the_conversation(lab, monkeypatch
 # --- the command line -------------------------------------------------------------------------
 
 
-def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkeypatch, capsys):
+def test_the_command_line_prints_the_memory_streams_the_answer_then_the_trace(
+    lab, monkeypatch, capsys
+):
     orchestrator = ScriptedModel(
         ("tool", "ask_catalog", {"question": "quiet keyboards?"}), ("text", "The Quiet Keyboard.")
     )
@@ -541,17 +543,19 @@ def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkey
 
     lab.orchestrator.main()
 
-    lines = capsys.readouterr().out.splitlines()
+    printed = capsys.readouterr().out
+    lines = printed.splitlines()
     assert lines[0] == "Checking Valkey…"
     assert lines[1].startswith("Memory: this process only")
     assert lines[2] == "session demo: 0 earlier messages restored"
+    assert lines[3:5] == ["The Quiet Keyboard.", ""]
+    assert "id 42" not in printed
     asked = 'specialist: ask_catalog({"question": "quiet keyboards?"})'
     assert f"{asked} -> 1 tool call, 1 source" in lines
     assert '  tool: search_products({"query": "quiet"}) -> 1 result' in lines
     assert "  source: product 42: Quiet Keyboard" in lines
-    turn = next(line for line in lines if line.startswith("turn: "))
-    assert turn.endswith("orchestrator tokens: 200 input, 40 output")
-    assert lines[-1] == "The Quiet Keyboard."
+    assert lines[-1].startswith("turn: ")
+    assert lines[-1].endswith("orchestrator tokens: 200 input, 40 output")
 
 
 def test_valkey_failing_during_a_question_exits_with_3(

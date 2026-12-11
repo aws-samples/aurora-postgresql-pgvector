@@ -27,7 +27,13 @@ from strands.session import RepositorySessionManager
 from strands.types.exceptions import EventLoopException, SessionException
 from valkey.cluster import ValkeyCluster
 
-from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
+from workshop_common.agent_events import (
+    describe_result,
+    parse_result,
+    print_answer,
+    tool_results,
+    tool_uses,
+)
 from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_HAIKU
 from workshop_common.tools.travel import search_travel_knowledge
@@ -78,23 +84,22 @@ def build_agent(session_id: str, *, client: ValkeyCluster | None = None) -> Agen
 
 
 def ask_once(session_id: str, question: str) -> None:
-    """Ask one question in a session and print the remembered turns, tool calls and answer."""
+    """Ask one question in a session and print the answer as it streams, then its tool calls."""
     agent = build_agent(session_id)
     print(f"session {session_id}: {len(agent.messages)} earlier messages restored")
     first_new = len(agent.messages)
-    result = agent(question)
+    print_answer(agent, question)
     results_by_id = {
         found["toolUseId"]: found
         for message in agent.messages[first_new:]
         for found in tool_results(message)
     }
+    print()
     for message in agent.messages[first_new:]:
         for use in tool_uses(message):
             answered = results_by_id.get(use["toolUseId"])
             outcome = describe_result(parse_result(answered)) if answered else "no result"
             print(f"tool: {use['name']}({json.dumps(use['input'])}) -> {outcome}")
-    print()
-    print(result)
 
 
 def main() -> None:

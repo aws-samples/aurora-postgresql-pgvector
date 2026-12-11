@@ -473,6 +473,25 @@ def test_a_turn_that_ends_on_an_unanswered_tool_use_prints_no_result(
     assert 'tool: search_travel_knowledge({"query": "Sydney"}) -> no result' in printed
 
 
+def test_the_command_line_streams_the_answer_then_lists_the_tool_calls(
+    lab_agent, monkeypatch, capsys, command_line_agent, one_tool_call
+):
+    found = '{"results": [{"title": "Airport Link"}]}'
+    added = one_tool_call("search_travel_knowledge", {"query": "airport"}, found)
+    agent = command_line_agent(added, "Take the train.")
+    monkeypatch.setattr(lab_agent, "build_agent", lambda session: agent)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "--session", "trip", "Airport to city?"])
+
+    lab_agent.main()
+
+    assert capsys.readouterr().out.splitlines() == [
+        "session trip: 0 earlier messages restored",
+        "Take the train.",
+        "",
+        'tool: search_travel_knowledge({"query": "airport"}) -> 1 result',
+    ]
+
+
 # --- the command line while Valkey does not answer --------------------------------------------
 
 def run_command_line(lab_agent, monkeypatch, question):

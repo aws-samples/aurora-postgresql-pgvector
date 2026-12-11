@@ -233,3 +233,20 @@ def test_a_running_tool_is_named_with_its_main_argument_while_it_runs(
         "Searching movies\\: heist",
         "Summarizing movie reviews\\: 42",
     ]
+
+
+def test_the_command_line_streams_the_answer_then_lists_the_tool_calls(
+    lab_modules, monkeypatch, capsys, command_line_agent, one_tool_call
+):
+    found = '{"results": [{"title": "Heat"}]}'
+    agent = command_line_agent(one_tool_call("search_movies", {"query": "heist"}, found), "Heat.")
+    monkeypatch.setattr(lab_modules.agent, "build_agent", lambda: agent)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "A heist film?"])
+
+    lab_modules.agent.main()
+
+    assert capsys.readouterr().out.splitlines() == [
+        "Heat.",
+        "",
+        'tool: search_movies({"query": "heist"}) -> 1 result',
+    ]
