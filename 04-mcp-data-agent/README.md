@@ -306,9 +306,10 @@ into a table. Your role needs `s3:PutObject` on the bucket for the upload, and t
 `AuroraAnalytics` role needs `s3:GetObject`, `s3:ListBucket` and `s3:GetBucketLocation`. The
 workshop stack sets both and turns on `aurora_analytics.enabled` in the cluster parameter group.
 
-Before it changes anything, `seed_orders.py` checks that `products` exists, that `LAKE_BUCKET` is
-set and valid, and that `aurora_analytics` is available and enabled. It prints every problem
-with its fix and exits 1.
+Before it changes anything, `seed_orders.py` checks that `products` exists, that `DB_CLUSTER_ARN`
+names an Aurora cluster (the foreign table reads the bucket in that cluster's Region), that
+`LAKE_BUCKET` is set and valid, and that `aurora_analytics` is available and enabled. It prints
+every problem with its fix and exits 1.
 
 ### Why the agent cannot change your data
 

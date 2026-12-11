@@ -72,6 +72,7 @@ from setup_reader import ROLE, grant_view_access, reader_views
 from workshop_common import lake
 from workshop_common.bedrock import region
 from workshop_common.db import connect, table_exists
+from workshop_common.tools.analytics import cluster_region
 
 SEED = 20261416
 CUSTOMERS = 2000
@@ -137,6 +138,11 @@ ANALYTICS_FIX = (
     "The lake needs Aurora PostgreSQL 18.6 or later with `aurora_analytics.enabled = true` in "
     "the cluster parameter group and the `AuroraAnalytics` role on the cluster. The workshop "
     "stack sets both: point PGHOST at the workshop cluster and run this script again."
+)
+CLUSTER_ARN_FIX = (
+    "DB_CLUSTER_ARN is not set to an Aurora cluster ARN, so the lake's Region is unknown. "
+    "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh: run `workshop-refresh-env`, then "
+    "`source ~/.workshop/pg-env.sh` in this terminal, and run this script again."
 )
 MISSING_PRODUCTS_FIX = (
     "The products table does not exist. Lab 1 creates it: run "
@@ -708,11 +714,22 @@ def lake_count_problem(expected: int, found: int) -> str | None:
     )
 
 
+def lake_region() -> str | None:
+    """Return the Region of the cluster in ``DB_CLUSTER_ARN``, or None when it is not one.
+
+    The workshop stack creates the lake bucket in the cluster's Region, and the foreign table
+    must name the bucket's Region, which ``AWS_REGION`` on another machine need not be.
+    """
+    return cluster_region(os.environ.get("DB_CLUSTER_ARN", ""))
+
+
 def check_prerequisites(conn: psycopg.Connection, bucket: str) -> list[str]:
     """Return what is missing, each with its fix, without writing anything."""
     problems = []
     if not table_exists(conn, "public.products"):
         problems.append(MISSING_PRODUCTS_FIX)
+    if lake_region() is None:
+        problems.append(CLUSTER_ARN_FIX)
     if not bucket:
         problems.append(MISSING_BUCKET_FIX)
     else:
@@ -796,7 +813,7 @@ def main(s3_client=None) -> None:
         if failure:
             print(f"{failure}\nThe shop tables are seeded; run this script again after the fix.")
             sys.exit(1)
-        attach_lake(conn, bucket, aws_region)
+        attach_lake(conn, bucket, lake_region())
         grants = regrant_reader(conn)
         total = lake_row_count(conn)
     mismatch = lake_count_problem(len(lake_lines), total)

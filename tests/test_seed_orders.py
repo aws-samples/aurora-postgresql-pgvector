@@ -15,6 +15,12 @@ from workshop_common.db import connect
 LAB = "04-mcp-data-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 BUCKET = "pgvector-lake-123456789012"
+CLUSTER_ARN = "arn:aws:rds:us-east-2:123456789012:cluster:apg-pgvector"
+CLUSTER_ARN_FIX = (
+    "- DB_CLUSTER_ARN is not set to an Aurora cluster ARN, so the lake's Region is unknown. "
+    "`workshop-refresh-env` writes it to ~/.workshop/pg-env.sh: run `workshop-refresh-env`, then "
+    "`source ~/.workshop/pg-env.sh` in this terminal, and run this script again."
+)
 
 CHECKSUM_SQL = """
     SELECT md5(string_agg(row_text, '|' ORDER BY row_text)) FROM (
@@ -36,7 +42,9 @@ def seed(load_lab_module, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def lake_bucket(monkeypatch):
+    """Set what ``pg-env.sh`` sets: the bucket, and a cluster in a Region other than AWS_REGION."""
     monkeypatch.setenv("LAKE_BUCKET", BUCKET)
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
 
 
 def run_seed(seed):
@@ -260,6 +268,42 @@ def test_no_region_exits_1_with_the_fix_before_connecting(seed, monkeypatch, tmp
 
     assert stop.value.code == 1
     assert capsys.readouterr().out.startswith("No AWS Region is set")
+
+
+@pytest.mark.parametrize("value", [None, "", "us-east-2", "arn:aws:rds:us-east-2:1:db:x"])
+def test_a_missing_or_malformed_cluster_arn_exits_1_before_any_write(
+    seed, catalog_db, monkeypatch, capsys, value
+):
+    run_seed(seed)
+    before = snapshot()
+    if value is None:
+        monkeypatch.delenv("DB_CLUSTER_ARN")
+    else:
+        monkeypatch.setenv("DB_CLUSTER_ARN", value)
+
+    with pytest.raises(SystemExit) as stop:
+        seed.main()
+
+    assert stop.value.code == 1
+    assert CLUSTER_ARN_FIX in capsys.readouterr().out.splitlines()
+    assert snapshot() == before
+
+
+def test_the_lake_reads_the_bucket_in_the_cluster_region_not_aws_region(
+    seed, pipeline, monkeypatch
+):
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    attached = []
+    monkeypatch.setattr(
+        seed, "attach_lake", lambda conn, bucket, lake_region: attached.append(lake_region)
+    )
+    client = s3_client()
+    with Stubber(client) as stubber:
+        stub_uploads(stubber)
+
+        seed.main(s3_client=client)
+
+    assert attached == ["us-east-2"]
 
 
 def test_a_bad_bucket_name_exits_1_before_any_write(seed, catalog_db, monkeypatch, capsys):
