@@ -1,6 +1,7 @@
 """Tests for the retrieve_from_knowledge_base tool and the lab 2 agent's tool list."""
 
 import json
+from pathlib import Path
 
 import boto3
 import pytest
@@ -11,6 +12,10 @@ from workshop_common.tools import kb
 from workshop_common.tools.kb import retrieve_from_knowledge_base
 
 KB_ID = "ABCDEFGHIJ"
+EXPORT_KB_ID = (
+    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
+    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")"
+)
 LAB = "02-agentic-rag"
 
 
@@ -119,9 +124,18 @@ def test_missing_kb_id_returns_the_error_dict_without_calling_bedrock(monkeypatc
     monkeypatch.setattr(kb, "agent_runtime_client", fail)
     result = retrieve_from_knowledge_base("anything")
 
-    assert "KB_ID" in result["error"]
-    assert "Lab 2" in result["fix"]
-    assert "Knowledge Base" in result["fix"]
+    assert result == {
+        "error": "KB_ID is not set, so no Knowledge Base is selected",
+        "fix": "Create the Knowledge Base in Lab 2, task 3, then run "
+        f"`{EXPORT_KB_ID}` in the terminal that starts this agent.",
+    }
+
+
+def test_the_lab_2_readme_exports_kb_id_with_the_same_command():
+    readme = (Path(__file__).resolve().parent.parent / LAB / "README.md").read_text("utf-8")
+
+    assert f"\n{EXPORT_KB_ID}\n" in readme
+    assert "<your knowledge base id>" not in readme
 
 
 def test_blank_query_returns_the_error_dict(agent_runtime):

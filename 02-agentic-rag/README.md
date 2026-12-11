@@ -100,10 +100,11 @@ the database settings and the Region.
 In tasks 2 and 3 of the workshop guide you prepare Aurora and the bucket, create the Knowledge
 Base `aurora-pg-demo-kb`, and upload the PostgreSQL 16 release notes
 (`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket. Then set its ID in the terminal that
-starts the agent or the app, and ask a question that only the release notes answer:
+starts the agent or the app, looked up by the Knowledge Base's name, and ask a question that only
+the release notes answer:
 
 ```bash
-export KB_ID=<your knowledge base id>
+export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]")
 uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
 ```
 

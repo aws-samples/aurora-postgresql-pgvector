@@ -19,9 +19,13 @@ from workshop_common.db import AGENT_TERMINAL
 MIN_RESULTS = 1
 MAX_RESULTS = 10
 NO_KB_ID = "KB_ID is not set, so no Knowledge Base is selected"
+KB_NAME = "aurora-pg-demo-kb"
+EXPORT_KB_ID = (
+    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
+    f"\"knowledgeBaseSummaries[?name=='{KB_NAME}'].knowledgeBaseId | [0]\")"
+)
 UNSET_KB_FIX = (
-    "Create the Knowledge Base in Lab 2, task 3, then run `export KB_ID=<knowledge base id>` in "
-    f"{AGENT_TERMINAL}."
+    f"Create the Knowledge Base in Lab 2, task 3, then run `{EXPORT_KB_ID}` in {AGENT_TERMINAL}."
 )
 
 
