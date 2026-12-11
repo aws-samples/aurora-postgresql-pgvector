@@ -43,8 +43,13 @@ def oregon(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-west-2")
 
 
-def refused(code, message="refused"):
-    return ClientError({"Error": {"Code": code, "Message": message}}, "ConverseStream")
+def refused(code, message="refused", *, retries=0, status=400):
+    """Return a ClientError as botocore raises it, after ``retries`` retries of its own."""
+    response = {
+        "Error": {"Code": code, "Message": message},
+        "ResponseMetadata": {"HTTPStatusCode": status, "RetryAttempts": retries},
+    }
+    return ClientError(response, "ConverseStream")
 
 
 # --- the message for each failure ---------------------------------------------------------------
@@ -137,12 +142,15 @@ def test_any_other_validation_error_names_the_code_and_the_aws_message():
     )
 
 
-@pytest.mark.parametrize(("code", "reason"), [
-    ("ThrottlingException", "requests were still throttled after retries"),
-    ("ServiceQuotaExceededException", "a service quota is used up"),
+@pytest.mark.parametrize(("code", "retries", "reason"), [
+    ("ThrottlingException", 4, "requests were still throttled after retries"),
+    ("ThrottlingException", 0, "requests were throttled"),
+    ("ServiceQuotaExceededException", 0, "a service quota is used up"),
 ])
-def test_throttling_and_quota_say_wait_then_ask_for_quota(code, reason):
-    problem = bedrock.bedrock_problem(refused(code, "Too many requests."), EMBEDDING_MODEL)
+def test_throttling_and_quota_say_wait_then_ask_for_quota(code, retries, reason):
+    error = refused(code, "Too many requests.", retries=retries, status=429)
+
+    problem = bedrock.bedrock_problem(error, EMBEDDING_MODEL)
 
     assert problem == (
         f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: {reason} ({code}: "
@@ -164,13 +172,24 @@ def test_expired_or_unknown_credentials_say_how_to_refresh_them(code):
     )
 
 
-def test_a_busy_model_after_retries_says_wait():
-    problem = bedrock.bedrock_problem(refused("ServiceUnavailableException"), CLAUDE_SONNET)
+def test_a_busy_model_that_botocore_retried_says_even_after_retries():
+    error = refused("ServiceUnavailableException", retries=4, status=503)
 
-    assert problem == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the model was busy, "
+    assert bedrock.bedrock_problem(error, EMBEDDING_MODEL) == (
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the model was busy, "
         "even after retries (ServiceUnavailableException: refused). Fix: Wait a minute, then run "
         "this again."
+    )
+
+
+@pytest.mark.parametrize("code", ["ModelStreamErrorException", "InternalServerException"])
+def test_a_busy_model_on_a_call_nothing_retried_claims_no_retries(code):
+    """A direct botocore call whose error botocore did not retry, such as a 424 stream error."""
+    error = refused(code, retries=0, status=424)
+
+    assert bedrock.aws_failure(error, EMBEDDING_MODEL) == (
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the model was busy "
+        f"({code}: refused). Fix: Wait a minute, then run this again."
     )
 
 
@@ -277,12 +296,12 @@ TOOL_TURN = [
 ]
 
 
-def ask(model):
+def ask(model, attempts=1):
     agent = Agent(
         model=model,
         tools=[lookup],
         callback_handler=None,
-        retry_strategy=ModelRetryStrategy(max_attempts=1),
+        retry_strategy=ModelRetryStrategy(max_attempts=attempts, initial_delay=0),
     )
     with pytest.raises(Exception) as raised:
         agent("a question")
@@ -326,12 +345,23 @@ def test_the_readme_quotes_the_line_strands_logs_just_before_the_message(
 def test_throttling_after_the_retries_arrives_as_model_throttled_from_the_client_error(
     bedrock_playing, before
 ):
-    error = ask(bedrock_playing(*before, refused("ThrottlingException", "slow down")))
+    throttling = [refused("ThrottlingException", "slow down", status=429)] * 2
+    error = ask(bedrock_playing(*before, *throttling), attempts=2)
 
     throttled = error.__cause__ if before else error
     assert type(throttled) is ModelThrottledException
     assert type(throttled.__cause__) is ClientError
     assert "requests were still throttled after retries (ThrottlingException: slow down)" in (
+        bedrock.bedrock_problem(error, CLAUDE_SONNET)
+    )
+
+
+@pytest.mark.parametrize("before", [[], [TOOL_TURN]])
+def test_a_busy_model_that_strands_retried_says_even_after_retries(bedrock_playing, before):
+    busy = [refused("serviceUnavailableException", "busy", status=503)] * 2
+    error = ask(bedrock_playing(*before, *busy), attempts=2)
+
+    assert "the model was busy, even after retries (serviceUnavailableException: busy)" in (
         bedrock.bedrock_problem(error, CLAUDE_SONNET)
     )
 

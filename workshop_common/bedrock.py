@@ -98,10 +98,17 @@ _REFUSALS = {
     "permission": ("the AWS identity in use is not allowed to call it", PERMISSION_FIX),
     "unavailable": ("the model is not available in {region}", REGION_FIX),
     "profile": ("the model can be called only through an inference profile", INFERENCE_PROFILE_FIX),
-    "throttled": ("requests were still throttled after retries", WAIT_FIX),
+    "throttled": ("requests were throttled", WAIT_FIX),
     "quota": ("a service quota is used up", WAIT_FIX),
-    "busy": ("the model was busy, even after retries", BUSY_FIX),
+    "busy": ("the model was busy", BUSY_FIX),
     "other": ("", OTHER_FIX),
+}
+# The reason when the call was retried before it failed: by botocore (``RetryAttempts`` in the
+# error's response metadata) or by Strands, whose retry strategy retries a
+# ModelThrottledException. Every lab agent keeps Strands' default strategy, six attempts.
+_AFTER_RETRIES = {
+    "throttled": "requests were still throttled after retries",
+    "busy": "the model was busy, even after retries",
 }
 _REFUSAL_BY_CODE = {
     "ExpiredToken": "credentials",
@@ -234,22 +241,34 @@ def bedrock_problem(error: BaseException, model_id: str | None = None) -> str | 
     Returns:
         The message, or None when no Amazon Bedrock or AWS error is behind ``error``.
     """
+    strands_retried = False
     for current in _causes(error):
+        strands_retried = strands_retried or isinstance(current, ModelThrottledException)
         if isinstance(current, (ClientError, BotoCoreError)):
-            return aws_failure(current, model_id)
+            return aws_failure(current, model_id, strands_retried=strands_retried)
     return None
 
 
-def aws_failure(error: ClientError | BotoCoreError, model_id: str | None = None) -> str:
+def aws_failure(
+    error: ClientError | BotoCoreError,
+    model_id: str | None = None,
+    *,
+    strands_retried: bool = False,
+) -> str:
     """Return the message for a botocore error a command caught itself (see ``bedrock_problem``).
+
+    The message says the call was retried only when it was: by botocore, as the error's response
+    metadata records, or by Strands.
 
     Args:
         error: The ``ClientError`` or ``BotoCoreError``.
         model_id: The model the command called, when it is known.
+        strands_retried: Strands' retry strategy retried the call before ``error``.
     """
     where = _region_or_unknown()
     if isinstance(error, ClientError):
-        return _refusal(error, where, model_id or UNKNOWN_MODEL)
+        retried = strands_retried or _botocore_retries(error) > 0
+        return _refusal(error, where, model_id or UNKNOWN_MODEL, retried)
     return _sdk_failure(error, where)
 
 
@@ -291,12 +310,19 @@ def _causes(error: BaseException) -> Iterator[BaseException]:
         current = current.__cause__
 
 
-def _refusal(error: ClientError, where: str, model: str) -> str:
+def _botocore_retries(error: ClientError) -> int:
+    response = error.response if isinstance(error.response, dict) else {}
+    return int(response.get("ResponseMetadata", {}).get("RetryAttempts") or 0)
+
+
+def _refusal(error: ClientError, where: str, model: str, retried: bool) -> str:
     details = error.response.get("Error", {}) if isinstance(error.response, dict) else {}
     code = str(details.get("Code") or "no error code")
     text = str(details.get("Message") or "").strip().rstrip(".")
     detail = f"{code}: {text}" if text else code
-    return _message(where, model, _refusal_kind(code, text, model), detail)
+    kind = _refusal_kind(code, text, model)
+    reason = _AFTER_RETRIES.get(kind) if retried else None
+    return _message(where, model, kind, detail, reason)
 
 
 def _refusal_kind(code: str, text: str, model: str) -> str:
@@ -322,9 +348,9 @@ def _access_kind(model: str) -> str:
     return "access" if ANTHROPIC in model or model == UNKNOWN_MODEL else "permission"
 
 
-def _message(where: str, model: str, kind: str, detail: str) -> str:
-    reason, fix = _REFUSALS[kind]
-    reason = reason.format(region=where)
+def _message(where: str, model: str, kind: str, detail: str, reason: str | None = None) -> str:
+    usual, fix = _REFUSALS[kind]
+    reason = (reason or usual).format(region=where)
     because = f": {reason}" if reason else ""
     return (
         f"Amazon Bedrock in {where} refused the call to {model}{because} ({detail}). "
