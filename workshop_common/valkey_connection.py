@@ -36,8 +36,9 @@ EXIT_SESSION = 4
 NETWORK_HINT = (
     "Check VALKEY_HOST and VALKEY_PORT, run the lab from a host inside the cache's VPC (the cache "
     "has no public endpoint and requires TLS), and check that the cache's security group allows "
-    "TCP 6379 and 6380 from that host. A cache created in the last few minutes can refuse "
-    "connections for a minute or two after it reports available, so wait and try again."
+    "TCP 6379 and 6380 from that host. A new cache can refuse connections for up to four "
+    "minutes after it reports available. If the check or the app reports a timeout, wait a "
+    "minute and try again."
 )
 NO_HOST = "VALKEY_HOST is not set"
 HOST_FIX = (

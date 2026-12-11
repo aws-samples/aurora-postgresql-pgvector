@@ -64,9 +64,9 @@ Ready for Lab 5.
 
 The check sends the cache one PING over TLS. Connecting to each address the endpoint resolves to,
 the TLS handshake and the reply are each limited to 5 seconds. When the cache does not answer in
-that time or refuses the connection, the line is a ❌ with the reason and what to check. A cache
-created in the last few minutes can refuse connections for a minute or two after it reports
-available, so wait and run the check again.
+that time or refuses the connection, the line is a ❌ with the reason and what to check. A new
+cache can refuse connections for up to four minutes after it reports available. If the check or
+the app reports a timeout, wait a minute and try again.
 
 ## Run it
 

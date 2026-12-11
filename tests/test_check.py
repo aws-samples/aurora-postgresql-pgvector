@@ -517,8 +517,8 @@ def test_a_cache_with_a_port_that_is_not_a_port_is_a_cross_with_the_port_fix(
 
 
 WAIT_FOR_A_NEW_CACHE = (
-    "A cache created in the last few minutes can refuse connections for a minute or two after "
-    "it reports available, so wait and try again."
+    "A new cache can refuse connections for up to four minutes after it reports available. If "
+    "the check or the app reports a timeout, wait a minute and try again."
 )
 
 

@@ -280,8 +280,9 @@ def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
 SETTINGS_HINT = (
     "Check VALKEY_HOST and VALKEY_PORT, run the lab from a host inside the cache's VPC (the "
     "cache has no public endpoint and requires TLS), and check that the cache's security group "
-    "allows TCP 6379 and 6380 from that host. A cache created in the last few minutes can refuse "
-    "connections for a minute or two after it reports available, so wait and try again"
+    "allows TCP 6379 and 6380 from that host. A new cache can refuse connections for up to four "
+    "minutes after it reports available. If the check or the app reports a timeout, wait a "
+    "minute and try again"
 )
 LOST_HINT = (
     "Check that the cache is available and that its security group allows TCP 6379 and 6380 "
