@@ -159,9 +159,10 @@ Run every command from the repository root, in a terminal that has the database 
    Ask "How do I get from Sydney Airport to the city?", then "What are my options for getting
    from Sydney Airport to the city?". Every turn lists the cache check:
 
+   - `miss, the cache holds no question yet, <t> ms`: the cache is empty, as it is for your
+     first question. The agent answers (a few seconds) and its final text is stored for one hour.
    - `miss, nearest stored question at similarity <n> (needs 0.90), <t> ms`: no stored question
-     was similar enough. The agent answers (a few seconds) and its final text is stored for one
-     hour. The first question is a miss.
+     was similar enough. The agent answers and its final text is stored the same way.
    - `hit, similarity <n>, <t> ms`: a stored question matched. The stored answer appears at once
      and the model is not called. The second question is a hit, at about 0.95.
 

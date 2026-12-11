@@ -7,6 +7,7 @@ one-node cluster with the search module) and skip when it is unset.
 import asyncio
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -609,6 +610,16 @@ def test_a_new_conversation_forgets_the_turn_that_failed(lab):
     lab.app.new_conversation()
 
     assert streamlit_chat.FAILED_KEY not in lab.app.st.session_state
+
+
+@pytest.mark.parametrize("found", ["empty_miss", "far_miss", "hit"])
+def test_step_3_of_the_readme_quotes_each_cache_outcome_the_app_shows(lab, found):
+    _, cache_call = lab.app.check_cache(FakeCache(getattr(lab, found)), QUESTION)
+    quoted = re.sub(r"\d+ ms$", "<t> ms", cache_call["outcome"])
+    quoted = re.sub(r"similarity 0\.\d\d\b", "similarity <n>", quoted)
+    step_3 = (LAB_DIR / "README.md").read_text(encoding="utf-8").split("3. Start the chat app:")[1]
+
+    assert f"`{quoted}`" in step_3
 
 
 def cache_label(badge: str) -> str:
