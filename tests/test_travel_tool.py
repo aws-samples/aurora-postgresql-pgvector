@@ -1,5 +1,7 @@
-"""Tests for the search_travel_knowledge tool and lab 5's knowledge base loader."""
+"""Tests for the search_travel_knowledge tool, lab 5's knowledge base loader and its CSV."""
 
+import collections
+import re
 import zlib
 from pathlib import Path
 
@@ -14,6 +16,73 @@ DIMENSIONS = 1024
 SCRATCH_DATABASE = "travel_tools_test"
 LAB = "05-valkey-cache-memory"
 CSV_PATH = Path(__file__).resolve().parent.parent / LAB / "travel_knowledge_base.csv"
+CITIES = (
+    "Sydney", "Tokyo", "London", "Paris", "New York", "Singapore", "Hong Kong", "Amsterdam",
+    "Barcelona", "Rome", "Munich", "Zurich", "Copenhagen", "Oslo", "Seoul", "Bangkok",
+    "Kuala Lumpur", "Vancouver", "Lisbon", "Madrid",
+)
+CATEGORIES = {
+    "Destination", "Culture", "History", "Cuisine", "Activities", "Accommodation",
+    "Transportation", "Travel Tips",
+}
+LINE_NAMES_WITH_DIGITS = ("Line 14", "Line 8", "M2", "L9", "T8")
+MAX_WORDS = 30
+CARDINALS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
+    "ninety hundred thousand million billion dozen"
+).split()
+ORDINALS = (
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth "
+    "thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth "
+    "thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth thousandth"
+).split()
+NUMBER_WORD = re.compile(
+    rf"\b(?:(?:{'|'.join(CARDINALS)})s?|{'|'.join(ORDINALS)})\b", re.IGNORECASE
+)
+CENTURY_ORDINAL = rf"(?:twenty-)?(?:{'|'.join(ORDINALS[:20])})"
+CENTURIES = re.compile(
+    rf"\b{CENTURY_ORDINAL}(?: and {CENTURY_ORDINAL})*[- ]centur(?:y|ies)\b", re.IGNORECASE
+)
+# Proper names that hold an ordinal and have no other name: Sydney's founding fleet, wars,
+# Canada's peoples and Manhattan avenues.
+NAMES_WITH_ORDINALS = (
+    "First Fleet", "First Opium War", "First World War", "Second World War", "First Nations",
+    "Fifth Avenue", "Seventh Avenue",
+)
+# Each city's main airport as its rows name it.
+MAIN_AIRPORTS = {
+    "Sydney": ("Sydney Airport",), "Tokyo": ("Haneda Airport",),
+    "London": ("Heathrow Airport",), "Paris": ("Charles de Gaulle Airport",),
+    "New York": ("JFK Airport", "John F. Kennedy International Airport"),
+    "Singapore": ("Changi Airport",),
+    "Hong Kong": ("Hong Kong International Airport",), "Amsterdam": ("Schiphol Airport",),
+    "Barcelona": ("Barcelona-El Prat Airport",), "Rome": ("Fiumicino Airport",),
+    "Munich": ("Munich Airport",), "Zurich": ("Zurich Airport",),
+    "Copenhagen": ("Copenhagen Airport",), "Oslo": ("Oslo Airport",),
+    "Seoul": ("Incheon International Airport",), "Bangkok": ("Suvarnabhumi Airport",),
+    "Kuala Lumpur": ("Kuala Lumpur International Airport",),
+    "Vancouver": ("Vancouver International Airport",), "Lisbon": ("Lisbon Airport",),
+    "Madrid": ("Madrid-Barajas Airport",),
+}
+# The central stations and districts where a city's airport rows end.
+CENTRAL_STOPS = {
+    "Sydney": ("Central Station",), "London": ("Paddington",),
+    "Paris": ("Gare du Nord", "Châtelet-Les Halles"), "New York": ("Manhattan",),
+    "Hong Kong": ("Hong Kong Station",), "Amsterdam": ("Amsterdam Centraal",),
+    "Rome": ("Termini",), "Munich": ("Hauptbahnhof",), "Zurich": ("Hauptbahnhof",),
+    "Copenhagen": ("Copenhagen Central Station",), "Oslo": ("Oslo Central Station",),
+    "Seoul": ("Seoul Station",), "Kuala Lumpur": ("KL Sentral",), "Vancouver": ("Waterfront",),
+    "Lisbon": ("Saldanha",), "Madrid": ("Atocha", "Nuevos Ministerios"),
+}
+RAIL = (
+    r"trains?|rail|railway|railroad|metro|métro|subway|underground|mrt|rer|monorail|s-bahn"
+    r"|airtrain|skytrain|trams?"
+)
+RAIL_SERVICE = re.compile(rf"\b(?:{RAIL})\b", re.IGNORECASE)
+SERVICE = re.compile(
+    rf"\b(?:{RAIL}|lines?|express|bus(?:es)?|coach(?:es)?|shuttle|taxis?)\b", re.IGNORECASE
+)
 
 
 def _axis(index: int) -> list[float]:
@@ -106,16 +175,127 @@ def test_an_unreachable_database_is_an_error_not_an_exception(monkeypatch):
     assert "PGHOST" in found["fix"]
 
 
-def test_the_loader_reads_the_csv_content_and_category_and_embeds_each_row(loader):
+def test_the_loader_reads_the_csv_id_content_and_category(loader):
     rows = loader.read_rows(CSV_PATH)
 
     assert len(rows) == 500
     assert rows[0] == (
         1,
-        "The history of Sydney is rich with thermal spas, making it a perfect destination "
-        "for friendly locals.",
-        "Travel Tips",
+        "Sydney is known for the Sydney Opera House, the Sydney Harbour Bridge and ocean beaches "
+        "such as Bondi and Manly.",
+        "Destination",
     )
+
+
+def cities_named(sentence):
+    return [city for city in CITIES if re.search(rf"\b{city}\b", sentence)]
+
+
+@pytest.fixture
+def facts(loader):
+    return loader.read_rows(CSV_PATH)
+
+
+def test_the_facts_have_ids_one_to_500_and_no_sentence_twice(facts):
+    assert [row_id for row_id, _, _ in facts] == list(range(1, 501))
+    assert len({content for _, content, _ in facts}) == 500
+
+
+def test_every_fact_names_one_city_and_each_city_has_25(facts):
+    named = [cities_named(content) for _, content, _ in facts]
+
+    assert [content for (_, content, _), cities in zip(facts, named) if len(cities) != 1] == []
+    assert collections.Counter(cities[0] for cities in named) == dict.fromkeys(CITIES, 25)
+
+
+def test_the_facts_use_the_eight_categories(facts):
+    assert {category for _, _, category in facts} == CATEGORIES
+
+
+def without_line_names(sentence):
+    for name in LINE_NAMES_WITH_DIGITS:
+        sentence = re.sub(rf"\b{name}\b", "", sentence)
+    return sentence
+
+
+def test_the_facts_are_short_and_hold_no_numbers_dashes_or_symbols(facts):
+    sentences = [content for _, content, _ in facts]
+
+    assert [s for s in sentences if len(s.split()) > MAX_WORDS] == []
+    assert [s for s in sentences if re.search(r"\d", without_line_names(s))] == []
+    assert [s for s in sentences if max(map(ord, s)) >= 0x2000] == []
+
+
+def without_centuries_and_named_ordinals(sentence):
+    sentence = CENTURIES.sub("", sentence)
+    for name in NAMES_WITH_ORDINALS:
+        sentence = sentence.replace(name, "")
+    return sentence
+
+
+def test_the_facts_hold_no_number_words_except_centuries_and_names(facts):
+    remainders = {content: without_centuries_and_named_ordinals(content) for _, content, _ in facts}
+
+    assert [s for s, rest in remainders.items() if NUMBER_WORD.search(rest)] == []
+
+
+def arrives_in_the_centre(city, sentence):
+    """Say whether the sentence ends a trip at a named central stop or in the city's centre."""
+    centre = rf"\b(?:to|into|in) (?:central {city}|downtown|the city centre|the city\b(?!'s))"
+    named_stop = any(stop in sentence for stop in CENTRAL_STOPS.get(city, ()))
+    return named_stop or re.search(centre, sentence) is not None
+
+
+def takes_riders_from_the_airport_to_the_centre(city, sentence):
+    """Say whether the sentence names the main airport, a way to travel and a central arrival."""
+    names_airport = any(airport in sentence for airport in MAIN_AIRPORTS[city])
+    return bool(
+        names_airport and SERVICE.search(sentence) and arrives_in_the_centre(city, sentence)
+    )
+
+
+@pytest.mark.parametrize(
+    "city, sentence",
+    [
+        ("Rome", "Rome Fiumicino Airport lies beside a railway line west of the city."),
+        (
+            "Hong Kong",
+            "Hong Kong Station, the Airport Express terminus in Central, is linked by walkway "
+            "to Central station on the MTR.",
+        ),
+        (
+            "Singapore",
+            "Changi Airport MRT station links Singapore Changi Airport to the city's rail "
+            "network.",
+        ),
+        ("Rome", "The Leonardo Express train runs non-stop between Rome and Roma Termini station."),
+    ],
+    ids=["trivia", "airport-express", "the-citys", "no-airport-name"],
+)
+def test_a_row_that_stops_short_of_the_airport_or_the_centre_does_not_count(city, sentence):
+    assert not takes_riders_from_the_airport_to_the_centre(city, sentence)
+
+
+def test_every_city_has_two_facts_on_getting_from_its_airport_to_the_centre(facts):
+    airport_links = collections.defaultdict(list)
+    for _, content, category in facts:
+        for city in cities_named(content):
+            if category == "Transportation" and takes_riders_from_the_airport_to_the_centre(
+                city, content
+            ):
+                airport_links[city].append(content)
+    by_rail = {city for city, rows in airport_links.items() if any(map(RAIL_SERVICE.search, rows))}
+
+    assert [city for city in CITIES if len(airport_links[city]) < 2] == []
+    assert [city for city in CITIES if city not in by_rail] == []
+
+
+def test_the_sydney_facts_answer_the_questions_on_the_lab_pages(facts):
+    sydney = [(content, category) for _, content, category in facts if "Sydney" in content]
+
+    assert any(c.startswith("Sydney is known for") for c, _ in sydney)
+    assert any("Sydney Airport" in c and "Central Station" in c for c, _ in sydney)
+    assert any(category == "Cuisine" for _, category in sydney)
 
 
 def test_the_loader_embeds_the_content_with_the_embedder_and_upserts(travel_db, loader):
@@ -154,6 +334,33 @@ def test_a_malformed_csv_row_names_the_file_and_line(loader, tmp_path):
     bad.write_text('1,"content only"\n')
 
     with pytest.raises(ValueError, match=r"bad\.csv line 1"):
+        loader.read_rows(bad)
+
+
+def test_a_csv_saved_with_a_byte_order_mark_loads(loader, tmp_path):
+    saved_by_excel = tmp_path / "travel.csv"
+    saved_by_excel.write_text("7,Sydney has ferries.,Transportation\n", encoding="utf-8-sig")
+
+    assert loader.read_rows(saved_by_excel) == [(7, "Sydney has ferries.", "Transportation")]
+
+
+@pytest.mark.parametrize(
+    "text, problem",
+    [
+        ("\ufeffid,content,category\n", "line 1: the id 'id' is not a whole number"),
+        ("1,Fine.,Destination\nseven,Fine.,Destination\n", "line 2: the id 'seven' is not"),
+        ("1,Fine.,Destination\n-2,Fine.,Destination\n", "line 2: the id '-2' is not"),
+        ('1,"",Destination\n', "line 1: the content is empty"),
+        ("1,Fine.,Destination\n2,Fine.,  \n", "line 2: the category is empty"),
+        ("1,Fine.,Destination\n2,Fine.\n", "line 2: expected 3 columns, found 2"),
+    ],
+    ids=["header-row", "word-id", "negative-id", "empty-content", "blank-category", "two-columns"],
+)
+def test_a_bad_row_names_the_file_the_line_and_the_problem(loader, tmp_path, text, problem):
+    bad = tmp_path / "travel.csv"
+    bad.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=re.escape(f"travel.csv {problem}")):
         loader.read_rows(bad)
 
 

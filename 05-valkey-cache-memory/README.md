@@ -290,7 +290,7 @@ raising when the query is blank, `PGHOST` is not set, the database is unreachabl
 | `cache.py` | `SemanticCache`: the `semantic_cache` vector index, `lookup` and `store` |
 | `agent.py` | `build_agent(session_id)` and a command-line entry point |
 | `app.py` | Streamlit chat with the cache in front of the agent |
-| `travel_knowledge_base.csv` | The 500 sentences and their categories |
+| `travel_knowledge_base.csv` | 500 facts, 25 for each of 20 cities: `id`, `content` and `category`, no header |
 | `env.example` | The environment variables the lab reads, for use outside the workshop |
 | `../workshop_common/tools/travel.py` | The `search_travel_knowledge` tool |
 | `../workshop_common/valkey_memory.py` | `ValkeySessionRepository`: stores a Strands session in Valkey |
