@@ -98,7 +98,10 @@ uv run python 03-aurora-ml/fill_embeddings.py --workers 4
 It prints `embedded N/9985` every few seconds and the elapsed time at the end. `--workers` takes
 1 to 8 and defaults to 4. It exits with a non-zero status and a message if a worker fails, and you
 can run it again: it embeds only the movies that still have no embedding, and on a finished table
-it makes no Bedrock call.
+it makes no Bedrock call. Ctrl-C stops it at once with status 130 and `Stopped. Finished movies
+are kept; run the script again to continue.` Each database session it started notices only when
+it reports progress at the end of a batch, so it still embeds and commits up to two more batches
+of 25 movies, calling Bedrock for each, and then stops.
 
 How the procedure behaves, whichever way you call it:
 

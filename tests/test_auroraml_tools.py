@@ -9,8 +9,11 @@ log every call and check the request they receive. The stand-in lives only in th
 import gzip
 import json
 import re
+import signal
 import subprocess
+import sys
 import threading
+import time
 from pathlib import Path
 
 import psycopg
@@ -484,6 +487,45 @@ def test_the_runner_exits_non_zero_and_names_the_movie_when_a_worker_fails(
     assert "worker failed: embedding movie" in err
     assert "stand-in outage" in err
     assert "Run this script again" in err
+
+
+def _wait_for_calls(db: psycopg.Connection, count: int, seconds: float) -> None:
+    """Wait until ``count`` sessions run the fill procedure, or fail after ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        running = db.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = %s AND state = 'active' "
+            "AND query LIKE 'CALL movie.generate_movie_embeddings%%'",
+            (SCRATCH_DATABASE,),
+        ).fetchone()[0]
+        if running == count:
+            return
+        time.sleep(0.1)
+    pytest.fail(f"{running} fill sessions after {seconds} s, expected {count}")
+
+
+def test_ctrl_c_stops_the_runner_at_once_with_130_and_the_sessions_keep_their_batch(movies):
+    movies.execute("ALTER DATABASE %s SET aws_bedrock_standin.sleep = 0.3" % SCRATCH_DATABASE)
+    runner = subprocess.Popen(
+        [sys.executable, "03-aurora-ml/fill_embeddings.py", "--workers", "2"],
+        cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        _wait_for_calls(movies, 2, seconds=10)
+        runner.send_signal(signal.SIGINT)
+        _, err = runner.communicate(timeout=4)
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+            runner.communicate()
+
+    assert runner.returncode == 130
+    assert err.splitlines()[-1] == (
+        "Stopped. Finished movies are kept; run the script again to continue."
+    )
+    assert "Traceback" not in err
+    _wait_for_calls(movies, 0, seconds=30)
+    assert movies.execute("SELECT count(movie_embedding) FROM movie.movies").fetchone()[0] == 40
 
 
 @pytest.mark.parametrize("bad", ["0", "9", "-1", "many"])

@@ -11,6 +11,10 @@ and it only embeds movies whose `movie_embedding` is still NULL. Run the script 
 interruption or a failure and it continues where it stopped; on a finished table it makes no
 Bedrock call. Aurora calls Amazon Bedrock for every movie, so more workers finish sooner until
 Bedrock throttles; the procedure retries a throttled call with a growing wait.
+
+Ctrl-C stops the script at once with status 130. Each database session it started does not
+see that until it reports progress at the end of a batch, so it still finishes and commits up to
+two more batches of 25 movies (two over a network connection, one over a local socket).
 """
 
 import argparse
@@ -34,6 +38,7 @@ PROCEDURE_SQL = (
 )
 PROGRESS_SQL = "SELECT count(movie_embedding), count(*) FROM movie.movies"
 FILL_SQL = "CALL movie.generate_movie_embeddings(%s, %s, %s)"
+STOPPED = "Stopped. Finished movies are kept; run the script again to continue."
 
 
 def _worker_count(text: str) -> int:
@@ -78,7 +83,9 @@ def _run_workers(workers: int, started: float) -> list[str]:
     failures: list[str] = []
     done = threading.Event()
     reporter = threading.Thread(target=_report_progress, args=(done, started), daemon=True)
-    threads = [threading.Thread(target=_fill, args=(failures,)) for _ in range(workers)]
+    threads = [
+        threading.Thread(target=_fill, args=(failures,), daemon=True) for _ in range(workers)
+    ]
     reporter.start()
     for thread in threads:
         thread.start()
@@ -93,9 +100,22 @@ def main(argv: list[str] | None = None) -> int:
     """Fill the embeddings with the requested number of workers.
 
     Returns:
-        0 when every movie has an embedding, 1 when a worker failed or movies are left.
+        0 when every movie has an embedding, 1 when a worker failed or movies are left, 130
+        after Ctrl-C.
     """
     workers = _parse(argv).workers
+    try:
+        return _fill_all(workers)
+    except KeyboardInterrupt:
+        print(STOPPED, file=sys.stderr)
+        return 130
+
+
+def _fill_all(workers: int) -> int:
+    """Run the workers, report the result and return the exit status ``main`` describes.
+
+    The workers are daemon threads, so a Ctrl-C in ``main`` does not wait for their calls.
+    """
     try:
         with connect() as conn:
             if not conn.execute(PROCEDURE_SQL).fetchone()[0]:
