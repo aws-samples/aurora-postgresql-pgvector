@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -441,6 +442,43 @@ def test_a_cache_that_never_answers_is_a_cross_within_the_ping_timeout(
         f"{FAIL} Lab 5 Valkey cache: Could not reach Valkey at 127.0.0.1:{silent_port}: Timeout "
     )
     assert elapsed < 7, elapsed
+
+
+@pytest.mark.usefixtures("workshop_env")
+def test_each_connect_and_the_handshake_wait_at_most_the_ping_timeout(
+    cache_at, silent_port, monkeypatch, capsys
+):
+    """PING_TIMEOUT_SECONDS is the one limit: the connect to each address and every read."""
+    monkeypatch.setattr(valkey_connection, "PING_TIMEOUT_SECONDS", 1.5)
+    connect_timeouts = []
+    real_connect = socket.socket.connect
+
+    def connect(sock, address):
+        connect_timeouts.append(sock.gettimeout())
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    cache_at("127.0.0.1", silent_port)
+
+    started = time.monotonic()
+    code, lines = run("5", capsys)
+    elapsed = time.monotonic() - started
+
+    assert code == 1
+    assert ": Timeout " in lines[2]
+    assert connect_timeouts
+    assert set(connect_timeouts) == {1.5}
+    assert elapsed < 2.5, elapsed
+
+
+def test_the_lab_5_readme_states_the_ping_timeout():
+    readme = (Path(__file__).resolve().parent.parent / "05-valkey-cache-memory" / "README.md")
+    text = " ".join(readme.read_text(encoding="utf-8").split())
+
+    assert (
+        "Connecting to each address the endpoint resolves to, the TLS handshake and the reply are "
+        f"each limited to {valkey_connection.PING_TIMEOUT_SECONDS} seconds."
+    ) in text
 
 
 @pytest.mark.usefixtures("every_lab_done")

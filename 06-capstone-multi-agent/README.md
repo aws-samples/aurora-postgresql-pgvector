@@ -154,7 +154,7 @@ The sidebar and the first lines of the command-line output say where the convers
   app and is lost when it restarts. The line gives the reason: `VALKEY_HOST` not set,
   `VALKEY_PORT` not a port number, or Valkey not answering.
 
-Both print "Checking Valkey…" first, because an unreachable cache can take up to five seconds to
+Both print "Checking Valkey…" first, because an unreachable cache can take several seconds to
 give up.
 
 Lab 5 stops when Valkey is down, because the memory is what that lab teaches. Lab 6 keeps

@@ -19,7 +19,8 @@ from valkey.exceptions import ResponseError, ValkeyClusterException, ValkeyError
 DEFAULT_PORT = 6379
 CONNECT_TIMEOUT_SECONDS = 5
 READ_TIMEOUT_SECONDS = 10
-# The check's PING: the TLS handshake is a read, so both timeouts bound how long it waits.
+# The check's PING: the one limit for the connect to each address, the TLS handshake and the
+# reply. The Lab 5 README states it, and a test holds the two together.
 PING_TIMEOUT_SECONDS = 5
 # ValkeyCluster raises ValkeyClusterException, which is not a ValkeyError, when a lost connection
 # leaves it no startup node to rediscover the cluster from.
@@ -71,7 +72,7 @@ def settings_problem() -> dict[str, str] | None:
     return None
 
 
-def valkey_client(*, tls: bool = True, read_timeout: float | None = None) -> ValkeyCluster:
+def valkey_client(*, tls: bool = True, timeout: float | None = None) -> ValkeyCluster:
     """Connect to Valkey with ``VALKEY_HOST`` and ``VALKEY_PORT`` through the cluster client.
 
     ElastiCache Serverless always runs in cluster mode and always requires TLS, so this uses
@@ -80,8 +81,10 @@ def valkey_client(*, tls: bool = True, read_timeout: float | None = None) -> Val
 
     Args:
         tls: Connect over TLS.
-        read_timeout: Seconds to wait for each read, the TLS handshake included. None means
-            ``READ_TIMEOUT_SECONDS``.
+        timeout: Seconds to wait for each step: the connect to each address the endpoint
+            resolves to, the TLS handshake and each reply. None means
+            ``CONNECT_TIMEOUT_SECONDS`` for each connect and ``READ_TIMEOUT_SECONDS`` for the
+            rest.
 
     Raises:
         ValkeySettingError: If ``VALKEY_HOST`` is not set or ``VALKEY_PORT`` is not a port number.
@@ -93,8 +96,8 @@ def valkey_client(*, tls: bool = True, read_timeout: float | None = None) -> Val
         host=os.environ["VALKEY_HOST"],
         port=port_number(os.environ.get("VALKEY_PORT", str(DEFAULT_PORT))),
         ssl=tls,
-        socket_connect_timeout=CONNECT_TIMEOUT_SECONDS,
-        socket_timeout=READ_TIMEOUT_SECONDS if read_timeout is None else read_timeout,
+        socket_connect_timeout=CONNECT_TIMEOUT_SECONDS if timeout is None else timeout,
+        socket_timeout=READ_TIMEOUT_SECONDS if timeout is None else timeout,
     )
 
 
@@ -102,14 +105,14 @@ def cache_problem() -> dict[str, str] | None:
     """Return the ``{"error", "fix"}`` when the settings are wrong or the cache does not answer.
 
     The settings come first, so a missing ``VALKEY_HOST`` stays the error of a cache that does
-    not exist yet. Then the cache gets one PING over TLS, which waits at most
-    ``CONNECT_TIMEOUT_SECONDS`` to connect and ``PING_TIMEOUT_SECONDS`` for each read.
+    not exist yet. Then the cache gets one PING over TLS. ``PING_TIMEOUT_SECONDS`` limits each
+    step: the connect to each address, the TLS handshake and each reply.
     """
     problem = settings_problem()
     if problem:
         return problem
     try:
-        with closing(valkey_client(read_timeout=PING_TIMEOUT_SECONDS)) as client:
+        with closing(valkey_client(timeout=PING_TIMEOUT_SECONDS)) as client:
             client.ping()
     except VALKEY_ERRORS as error:
         return valkey_failure(error)

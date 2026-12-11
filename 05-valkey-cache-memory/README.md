@@ -62,8 +62,9 @@ After you create the cache and export `VALKEY_HOST`, it prints:
 Ready for Lab 5.
 ```
 
-The check sends the cache one PING over TLS. When the cache does not answer within 5 seconds or
-refuses the connection, the line is a ❌ with the reason and what to check. A cache created in the
+The check sends the cache one PING over TLS. Connecting to each address the endpoint resolves
+to, the TLS handshake and the reply are each limited to 5 seconds. When the cache does not answer
+in that time or refuses the connection, the line is a ❌ with the reason and what to check. A cache created in the
 last few minutes can refuse connections for a minute or two after it reports available, so wait
 and run the check again.
 
