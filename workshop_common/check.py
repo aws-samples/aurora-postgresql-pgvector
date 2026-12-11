@@ -6,9 +6,8 @@ hourglass marks what one of the lab's own tasks creates while it does not exist 
 that task. Anything else wrong with such an item is a cross, except a Knowledge Base that exists
 while this terminal has no ``KB_ID``: that line is a warning, the same line Lab 6 shows. The
 prerequisites are what earlier labs and their console steps create, plus the lab's own
-environment values.
-The lines come from the same ``{"error", "fix"}`` checks the agents' tools run, so the check and
-the tools say the same thing.
+environment values. The lines come from the same ``{"error", "fix"}`` checks the agents' tools
+run, so the check and the tools say the same thing.
 
 The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
 an hourglass does not fail it. It reads the environment and opens one database connection, and
@@ -251,6 +250,14 @@ def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role
     What the lab's own task creates waits only while it is absent, or while the database line
     keeps it from being checked. An item that exists while this terminal lacks its setting
     warns. Any other problem with it is a real error, so it blocks.
+
+    Args:
+        prerequisite: The line's prerequisite.
+        role: The role ``NEEDS`` gives it in this lab.
+        outcome: What its check returned.
+
+    Returns:
+        ``role``, ``NOT_SET_HERE`` or ``REQUIRED``.
     """
     if isinstance(outcome, NotSetHere) and role.task:
         return NOT_SET_HERE
@@ -292,7 +299,16 @@ def sentence(error: str) -> str:
 
 
 def summary(lab: int, missing: list[Role]) -> str:
-    """Return the last line: not ready, or ready and what each kind of waiting or warning means."""
+    """Return the last line: not ready, or ready and what each kind of waiting or warning means.
+
+    Args:
+        lab: The lab the check is for.
+        missing: The shown role of each line that is not ✅.
+
+    Returns:
+        "Not ready ..." when a role blocks; otherwise "Ready for Lab <n>." and one note for each
+        kind of line shown: waiting, optional, or a setting this terminal does not have.
+    """
     if any(role.blocks for role in missing):
         return f"Not ready for Lab {lab}. Fix each {FAIL} line, then run this check again."
     notes = [f"Ready for Lab {lab}."]

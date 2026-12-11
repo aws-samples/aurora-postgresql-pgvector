@@ -120,6 +120,9 @@ def knowledge_base_exists() -> bool:
 
     It lists every page of the Region's Knowledge Bases, as the lookup in ``EXPORT_KB_ID`` does.
 
+    Returns:
+        Whether one of them is named ``KB_NAME``.
+
     Raises:
         RuntimeError: If no AWS Region is set.
         botocore.exceptions.BotoCoreError: If the call cannot be made, such as without

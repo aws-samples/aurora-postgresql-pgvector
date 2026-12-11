@@ -203,7 +203,16 @@ def answer_with(agent: Agent, question: str) -> dict[str, Any]:
 
 
 def run_specialist(question: str, *, tools: list, system_prompt: str) -> dict[str, Any]:
-    """Answer ``question`` with a fresh Haiku agent that has ``tools`` (see ``answer_with``)."""
+    """Answer ``question`` with a fresh Haiku agent that has ``tools`` (see ``answer_with``).
+
+    Args:
+        question: What the orchestrator asks.
+        tools: The specialist's tools.
+        system_prompt: The specialist's system prompt.
+
+    Returns:
+        ``answer_with``'s result dict.
+    """
     agent = Agent(
         model=agent_model(CLAUDE_HAIKU),
         tools=tools,
@@ -293,9 +302,12 @@ def analytics_agent() -> Agent | dict[str, str]:
 
     A missing or wrong setting returns its own fix. A server that does not start can have one of
     several causes, so its fix also names ``ANALYTICS_PREREQUISITE``. The first successful build
-    starts the server. A ``KEEPALIVE`` consumer keeps it running
-    when an agent is cleaned up, so the next question reuses it. Questions that arrive together
-    wait here, so the server starts once.
+    starts the server. A ``KEEPALIVE`` consumer keeps it running when an agent is cleaned up, so
+    the next question reuses it. Questions that arrive together wait here, so the server starts
+    once.
+
+    Returns:
+        The agent, or the ``{"error", "fix"}`` of the setting or the start that failed.
     """
     with _analytics_lock:
         prepared = analytics_tools()

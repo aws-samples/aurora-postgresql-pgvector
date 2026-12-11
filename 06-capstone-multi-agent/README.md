@@ -256,14 +256,13 @@ When a specialist cannot run because something it needs is missing, it returns t
 `{"error", "fix"}`, whose fix is for the failure that happened. Missing database settings give
 the settings fix, which runs `source ~/.workshop/pg-env.sh`. A database that does not answer
 gives the connection fix, which says to check that the Aurora cluster is available and to reload
-the settings with `workshop-refresh-env`. The Lab 2 ingest fix comes only when the
-database answered and `rag.documents` is missing or empty, and the `KB_ID` fix only from the
-Knowledge Base. When the analytics MCP server does not start, the cause is not known, so the fix
-also names the one cause Lab 4 fixes: the `mcp_reader` role does not exist until Lab 4, task 1
-creates it. The orchestrator tells you what is missing and
-answers the parts the other specialists could answer. A SQL error from the
-analytics specialist's database is not a missing prerequisite, so it stays in that specialist's
-answer.
+the settings with `workshop-refresh-env`. The Lab 2 ingest fix comes only when the database
+answered and `rag.documents` is missing or empty, and the `KB_ID` fix only from the Knowledge
+Base. When the analytics MCP server does not start, the cause is not known, so the fix also names
+the one cause Lab 4 fixes: the `mcp_reader` role does not exist until Lab 4, task 1 creates it.
+The orchestrator tells you what is missing and answers the parts the other specialists could
+answer. A SQL error from the analytics specialist's database is not a missing prerequisite, so it
+stays in that specialist's answer.
 
 The analytics specialist starts the PostgreSQL MCP server on its first question and keeps it for
 the next ones, because starting it takes seconds. The command-line entry point stops it when the

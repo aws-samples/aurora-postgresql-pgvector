@@ -309,6 +309,14 @@ def add_text(text: str, chunk: str, new_message: bool) -> str:
     The model can write a few words, such as what it will check first, in the message that calls
     a tool, and the answer in a later message. The later message's text starts a new paragraph,
     so those words stay on a line of their own instead of running into the answer.
+
+    Args:
+        text: The answer so far.
+        chunk: The next streamed piece of text.
+        new_message: Whether ``chunk`` is the first text of a later model message.
+
+    Returns:
+        The answer with ``chunk`` added, after a blank line when it starts a later message.
     """
     if new_message and text:
         text = f"{text.rstrip()}{PARAGRAPH_BREAK}"
