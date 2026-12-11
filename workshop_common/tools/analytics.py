@@ -311,13 +311,16 @@ def server_start_problem() -> dict[str, str]:
 
 @contextmanager
 def reporting_a_failed_start() -> Iterator[None]:
-    """Turn a failed MCP server start into ``McpServerNotStarted`` and keep the traceback out.
+    """Raise ``McpServerNotStarted`` for a failed MCP server start, and drop Strands' logs of it.
 
     Wrap the code that starts the client (building the ``Agent`` starts it). When the server
     exits at startup, the MCP SDK raises an exception group from its background thread and
     Strands logs it twice with ``logger.exception``, then raises ``ToolProviderException``.
-    Only those start-failure log records are dropped, and only inside this block; the server's
-    own stderr line and every other log record still reach the terminal.
+    This block raises ``McpServerNotStarted`` from that exception, which keeps the original as
+    its cause; the callers catch it and show ``server_start_problem`` instead of a traceback.
+    Only the start-failure log records, which would print the traceback, are dropped, and only
+    inside this block; the server's own stderr line and every other log record still reach the
+    terminal. Any other exception leaves the block unchanged.
     """
     loggers = [logging.getLogger(name) for name in STRANDS_START_LOGGERS]
     for logger in loggers:

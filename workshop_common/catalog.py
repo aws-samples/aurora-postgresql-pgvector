@@ -157,7 +157,11 @@ def load_products(
     The table is kept, not dropped, because Lab 4's views and foreign key depend on it. The
     notebook's later sections add two HNSW indexes and the full-text column, so they are dropped
     first and every load starts the same way. The rows go through binary ``COPY`` into a staging
-    table and are upserted in one transaction, so a failure leaves the table as it was.
+    table and are upserted in one transaction, so a failure leaves the rows as they were. The
+    drops run before that transaction and stay: after a failed load the table has no HNSW
+    indexes and no full-text column. Loading again restores the column (``load_products.py``
+    adds it even when the rows are already loaded); the indexes come back when Lab 1, tasks 2
+    and 3 run again.
 
     Args:
         conn: An autocommit connection to the workshop database.
