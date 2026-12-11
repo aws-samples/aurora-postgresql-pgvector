@@ -213,8 +213,13 @@ hold both, so the server runs from `04-mcp-data-agent/mcp-server/` with its own 
 and `uv.lock`. The agent starts it with:
 
 ```text
-uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server ...
+uv run --project 04-mcp-data-agent/mcp-server --locked --quiet \
+  python 04-mcp-data-agent/mcp-server/start_server.py ...
 ```
+
+`start_server.py` runs the server's own `main` after it sets Python's log level to WARNING. mcp 2
+sets that level to INFO and reads no setting for it, so without the script botocore's INFO lines,
+such as `Found credentials from IAM Role`, would print before the agent's `tool:` lines.
 
 `--locked` makes `uv` use the lock file as it is: no new version is looked up or installed. The
 server's Python 3.14.11 packages include `pglast`, which the server uses to parse SQL. The locked
@@ -339,7 +344,7 @@ Several layers each stop a write. Removing one still leaves the others.
 | `setup_reader.py` | Creates the `mcp_reader` role from the Secrets Manager secret and grants it the views |
 | `agent.py` | `build_agent(mcp_tools, connection)`, `start_agent()` and a command-line entry point |
 | `app.py` | Streamlit chat that shows each SQL statement |
-| `mcp-server/` | `pyproject.toml` and `uv.lock` for the PostgreSQL MCP server |
+| `mcp-server/` | `pyproject.toml` and `uv.lock` for the PostgreSQL MCP server, and `start_server.py`, which starts it with Python logging at WARNING |
 | `env.example` | The environment variables the lab reads |
 | `../workshop_common/lake.py` | The split, the Parquet files, the upload and the foreign table SQL |
 | `../workshop_common/tools/analytics.py` | Starts the server and builds the `MCPClient` |

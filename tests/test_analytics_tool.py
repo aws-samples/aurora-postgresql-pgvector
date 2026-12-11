@@ -102,7 +102,9 @@ def test_the_launch_command_runs_the_locked_project_and_never_fetches_latest():
     assert command[:2] == ["uv", "run"]
     assert "--locked" in command and "--project" in command
     assert str(analytics.SERVER_DIR) in command
-    assert command[command.index("awslabs.postgres-mcp-server") + 1 :] == [
+    assert command[command.index("--quiet") + 1 :] == [
+        "python",
+        str(analytics.SERVER_DIR / "start_server.py"),
         "--privilege_check",
         "enforce",
     ]
@@ -168,7 +170,8 @@ def test_the_server_logs_at_warning_so_the_terminal_shows_only_problems(monkeypa
     forwarded = analytics.server_environment()
 
     assert forwarded["LOGURU_LEVEL"] == "WARNING"
-    assert set(forwarded) == {"AWS_PROFILE", "AWS_REGION", "LOGURU_LEVEL"}
+    assert forwarded["MCP_SERVER_LOG_LEVEL"] == "WARNING"
+    assert set(forwarded) == {"AWS_PROFILE", "AWS_REGION", "LOGURU_LEVEL", "MCP_SERVER_LOG_LEVEL"}
 
 
 def stubbed_rds(response=None, error=None):
