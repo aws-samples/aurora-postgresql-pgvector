@@ -22,7 +22,11 @@ from workshop_common.agent_events import (
     tool_results,
     tool_uses,
 )
-from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.bedrock import (
+    agent_model,
+    region_or_exit,
+    stopping_on_bedrock_failure,
+)
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.auroraml import recommend_movies, search_movies, summarize_reviews
 
@@ -57,10 +61,15 @@ def build_agent() -> Agent:
 
 
 def main() -> None:
-    """Ask one question, print the answer as it streams, then the tool calls."""
+    """Ask one question, print the answer as it streams, then the tool calls.
+
+    With no AWS Region set it exits with status 1 and the one-line fix, before building
+    anything.
+    """
     parser = argparse.ArgumentParser(description="Ask the lab 3 agent one question.")
     parser.add_argument("question")
     arguments = parser.parse_args()
+    region_or_exit()
     agent = build_agent()
     with stopping_on_bedrock_failure(CLAUDE_SONNET):
         print_answer(agent, arguments.question)

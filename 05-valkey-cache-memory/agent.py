@@ -12,9 +12,9 @@ conversation stays in Valkey, so a later run with the same session ID continues 
 
 Exit codes: 0 when the agent answered; 2 when the command or its settings are wrong (argparse's
 usage error, VALKEY_HOST not set, or VALKEY_PORT not a port number); 3 when Valkey cannot be
-reached or returns an error; 4 when the saved conversation cannot be loaded; 1 when Amazon
-Bedrock or AWS refuses the model call, with a message that names the fix, or for any other error,
-with Python's traceback.
+reached or returns an error; 4 when the saved conversation cannot be loaded; 1 when no AWS Region
+is set, with the one-line Region fix; 1 when Amazon Bedrock or AWS refuses the model call, with a
+message that names the fix, or for any other error, with Python's traceback.
 """
 
 import argparse
@@ -34,7 +34,7 @@ from workshop_common.agent_events import (
     tool_results,
     tool_uses,
 )
-from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.bedrock import agent_model, region_or_exit, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_HAIKU
 from workshop_common.tools.travel import search_travel_knowledge
 from workshop_common.valkey_connection import (
@@ -113,6 +113,7 @@ def main() -> None:
     parser.add_argument("question")
     parser.add_argument("--session", default="travel-demo", help="the conversation to continue")
     arguments = parser.parse_args()
+    region_or_exit()
     with stopping_on_bedrock_failure(CLAUDE_HAIKU):
         try:
             ask_once(arguments.session, arguments.question)

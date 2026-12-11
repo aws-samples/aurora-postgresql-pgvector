@@ -36,7 +36,7 @@ from strands.tools.mcp import MCPClient
 from strands.types.exceptions import MCPClientInitializationError, ToolProviderException
 
 SERVER_DIR = Path(__file__).resolve().parents[2] / "04-mcp-data-agent" / "mcp-server"
-SERVER_PROGRAM = "awslabs.postgres-mcp-server"
+SERVER_LAUNCHER = SERVER_DIR / "start_server.py"
 ALLOWED_TOOLS = ("run_query", "get_table_schema")
 DATABASE = "postgres"
 STARTUP_TIMEOUT_SECONDS = 120
@@ -98,12 +98,16 @@ def server_arguments(cluster_arn: str, secret_arn: str, region: str) -> list[str
 
 
 def server_command(arguments: list[str]) -> list[str]:
-    """Return the launch command: the server from its locked project, never a fetched ``latest``."""
+    """Return the launch command: the server from its locked project, never a fetched ``latest``.
+
+    ``SERVER_LAUNCHER`` runs the server's own ``main`` after it sets the Python log level (see
+    ``server_environment``).
+    """
     return [
         "uv", "run",
         "--project", str(SERVER_DIR),
         "--locked", "--quiet",
-        SERVER_PROGRAM, *arguments,
+        "python", str(SERVER_LAUNCHER), *arguments,
     ]  # fmt: skip
 
 
@@ -113,10 +117,13 @@ def server_environment() -> dict[str, str]:
     The MCP SDK passes almost nothing to the child process, so the ``AWS_*`` variables are
     copied. The server logs with loguru, which defaults to DEBUG and prints the server
     configuration, the cluster description and every SQL statement; ``LOGURU_LEVEL`` keeps
-    warnings and errors, such as the line that says why the server refused to start.
+    warnings and errors, such as the line that says why the server refused to start. Botocore
+    and the MCP SDK log through Python's logging, which mcp 2 sets to INFO; ``SERVER_LAUNCHER``
+    sets it to ``MCP_SERVER_LOG_LEVEL``, so "Found credentials" and the like stay out.
     """
     environment = {name: value for name, value in os.environ.items() if name.startswith("AWS_")}
     environment["LOGURU_LEVEL"] = SERVER_LOG_LEVEL
+    environment["MCP_SERVER_LOG_LEVEL"] = SERVER_LOG_LEVEL
     return environment
 
 

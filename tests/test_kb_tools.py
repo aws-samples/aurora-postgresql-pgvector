@@ -1,8 +1,10 @@
 """Tests for the retrieve_from_knowledge_base tool and the lab 2 agent's tool list."""
 
 import json
+from pathlib import Path
 
 import boto3
+import botocore.session
 import pytest
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
@@ -11,7 +13,16 @@ from workshop_common.tools import kb
 from workshop_common.tools.kb import retrieve_from_knowledge_base
 
 KB_ID = "ABCDEFGHIJ"
+EXPORT_KB_ID = (
+    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
+    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")"
+)
 LAB = "02-agentic-rag"
+LOOKUP_FIX = (
+    "In Lab 2, task 3, create the Knowledge Base aurora-pg-demo-kb in us-west-2, then run "
+    f"`{EXPORT_KB_ID}` in the terminal that starts this agent. The command sets KB_ID to None "
+    "when us-west-2 has no Knowledge Base of that name."
+)
 
 
 def _request(query: str, number: int) -> dict:
@@ -110,18 +121,80 @@ def test_agent_runtime_client_uses_the_workshop_region(monkeypatch):
     assert client.meta.region_name == "eu-west-1"
 
 
-def test_missing_kb_id_returns_the_error_dict_without_calling_bedrock(monkeypatch):
-    monkeypatch.delenv("KB_ID", raising=False)
+@pytest.fixture
+def no_client(monkeypatch):
+    """Fail the test if the tool builds a bedrock-agent-runtime client."""
 
     def fail():
-        raise AssertionError("no client may be built when KB_ID is unset")
+        raise AssertionError("no client may be built for this KB_ID")
 
     monkeypatch.setattr(kb, "agent_runtime_client", fail)
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "None"])
+@pytest.mark.usefixtures("no_client")
+def test_an_unset_empty_or_none_kb_id_is_not_set_and_names_the_kb_and_the_region(
+    monkeypatch, value
+):
+    """The lookup command prints None when no Knowledge Base of that name exists."""
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    if value is None:
+        monkeypatch.delenv("KB_ID", raising=False)
+    else:
+        monkeypatch.setenv("KB_ID", value)
+
     result = retrieve_from_knowledge_base("anything")
 
-    assert "KB_ID" in result["error"]
-    assert "Lab 2" in result["fix"]
-    assert "Knowledge Base" in result["fix"]
+    assert result == {
+        "error": "KB_ID is not set, so no Knowledge Base is selected",
+        "fix": LOOKUP_FIX,
+    }
+
+
+@pytest.mark.parametrize("value", ["kb-123", "ABCDEFGHI", "<your knowledge base id>"])
+@pytest.mark.usefixtures("no_client")
+def test_a_kb_id_that_is_not_an_id_returns_the_error_dict_before_botocore(monkeypatch, value):
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    monkeypatch.setenv("KB_ID", value)
+
+    result = retrieve_from_knowledge_base("anything")
+
+    assert result == {
+        "error": f"KB_ID is '{value}', which is not a Knowledge Base ID",
+        "fix": LOOKUP_FIX,
+    }
+
+
+@pytest.mark.parametrize("value", [
+    "ABCDEFGHIJ",
+    "arn:aws:bedrock:us-west-2:123456789012:knowledge-base/ABCDEFGHIJ",
+])
+def test_a_kb_id_or_arn_the_retrieve_api_accepts_is_set(monkeypatch, value):
+    monkeypatch.setenv("KB_ID", value)
+
+    assert kb.kb_problem() is None
+
+
+def test_the_kb_id_pattern_is_the_retrieve_apis_own():
+    model = botocore.session.get_session().get_service_model("bedrock-agent-runtime")
+    shape = model.operation_model("Retrieve").input_shape.members["knowledgeBaseId"]
+
+    assert kb.KB_ID_PATTERN.pattern == shape.metadata["pattern"]
+
+
+def test_without_a_region_the_fix_says_your_region(monkeypatch, tmp_path):
+    for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "KB_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
+
+    assert "aurora-pg-demo-kb in your Region" in kb.kb_problem()["fix"]
+
+
+def test_the_lab_2_readme_exports_kb_id_with_the_same_command():
+    readme = (Path(__file__).resolve().parent.parent / LAB / "README.md").read_text("utf-8")
+
+    assert f"\n{EXPORT_KB_ID}\n" in readme
+    assert "<your knowledge base id>" not in readme
 
 
 def test_blank_query_returns_the_error_dict(agent_runtime):
@@ -137,7 +210,7 @@ def test_unknown_knowledge_base_returns_the_error_dict(agent_runtime):
     result = retrieve_from_knowledge_base("anything")
 
     assert KB_ID in result["error"]
-    assert "KB_ID" in result["fix"]
+    assert result["fix"] == LOOKUP_FIX
 
 
 def test_other_service_errors_are_raised(agent_runtime):

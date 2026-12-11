@@ -128,7 +128,7 @@ def get_table_schema(table_name: str) -> list:
 @tool
 def search_products(query: str) -> dict:
     """Find products (a stand-in for lab 1's tool of the same name)."""
-    return {"count": 1, "results": [{"id": 42, "product_name": "Quiet Keyboard"}]}
+    return {"count": 1, "results": [{"id": 42, "product_name": "Sphero SPRK+"}]}
 
 
 @tool
@@ -203,12 +203,12 @@ def test_the_orchestrator_has_exactly_the_three_specialists_as_tools(lab):
 
 
 def test_the_orchestrator_uses_sonnet_and_the_specialists_use_haiku(lab, monkeypatch):
-    ask = ("tool", "ask_catalog", {"question": "keyboards?"})
+    ask = ("tool", "ask_catalog", {"question": "robot kits?"})
     orchestrator = ScriptedModel(ask, ("text", "ok"))
     specialist = ScriptedModel(("text", "none"))
     asked = use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
 
-    lab.orchestrator.build_orchestrator("s1")("keyboards?")
+    lab.orchestrator.build_orchestrator("s1")("robot kits?")
 
     assert asked == [CLAUDE_SONNET, CLAUDE_HAIKU]
 
@@ -222,34 +222,34 @@ def test_the_prompt_tells_the_orchestrator_to_cite_and_to_relay_errors(lab):
 
 
 def test_a_question_calls_the_specialists_it_needs_and_the_trace_lists_them(lab, monkeypatch):
-    question = {"question": "Which keyboards are quiet?"}
-    orchestrator = ScriptedModel(("tool", "ask_catalog", question), ("text", "The Quiet Keyboard."))
-    specialist = ScriptedModel(("tool", "search_products", {"query": "quiet"}), ("text", "id 42"))
+    question = {"question": "Which robot kits suit a beginner?"}
+    orchestrator = ScriptedModel(("tool", "ask_catalog", question), ("text", "The Sphero SPRK+."))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "coding"}), ("text", "id 42"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
     monkeypatch.setattr(lab.specialists, "search_products", search_products)
     agent = lab.orchestrator.build_orchestrator("s1")
 
-    agent("Which keyboards are quiet?")
+    agent("Which robot kits suit a beginner?")
 
     [call] = lab.orchestrator.specialist_calls(agent.messages)
     assert call["name"] == "ask_catalog" and call["input"] == question
     assert call["result"]["answer"] == "id 42"
     assert call["result"]["tool_calls"] == [
-        {"name": "search_products", "input": {"query": "quiet"}, "outcome": "1 result"}
+        {"name": "search_products", "input": {"query": "coding"}, "outcome": "1 result"}
     ]
-    assert call["result"]["sources"] == ["product 42: Quiet Keyboard"]
+    assert call["result"]["sources"] == ["product 42: Sphero SPRK+"]
     assert call["outcome"] == "1 tool call, 1 source"
 
 
 def test_a_specialist_error_reaches_the_orchestrator_model_whole(lab, monkeypatch):
     orchestrator = ScriptedModel(
-        ("tool", "ask_catalog", {"question": "keyboards?"}), ("text", "Set up Lab 1.")
+        ("tool", "ask_catalog", {"question": "robot kits?"}), ("text", "Set up Lab 1.")
     )
-    specialist = ScriptedModel(("tool", "search_products", {"query": "keyboards"}), ("text", "-"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "robot kits"}), ("text", "-"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
 
     agent = lab.orchestrator.build_orchestrator("s1")
-    agent("keyboards?")
+    agent("robot kits?")
 
     second_request = orchestrator.requests[1].messages
     assert "PGHOST is not set" in second_request and "Lab 1" in second_request
@@ -267,10 +267,10 @@ def run_tool(tool_function, question="a question"):
 def test_the_catalog_specialist_returns_the_error_dict_when_the_catalog_is_missing(
     lab, monkeypatch
 ):
-    specialist = ScriptedModel(("tool", "search_products", {"query": "keyboards"}), ("text", "-"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "robot kits"}), ("text", "-"))
     use_models(lab, monkeypatch, specialist=specialist)
 
-    result = lab.specialists.ask_catalog("keyboards?")
+    result = lab.specialists.ask_catalog("robot kits?")
 
     assert set(result) == {"error", "fix"}
     assert "PGHOST is not set" in result["error"]
@@ -311,12 +311,17 @@ def test_the_analytics_specialist_names_lab_4_when_the_server_does_not_start(lab
     assert provider.stops == 1
 
 
-def test_a_missing_knowledge_base_id_leaves_the_knowledge_base_tool_out(lab, monkeypatch):
+@pytest.mark.parametrize("missing", [None, "None"])
+def test_a_missing_knowledge_base_id_leaves_the_knowledge_base_tool_out(
+    lab, monkeypatch, missing
+):
     specialist = ScriptedModel(("text", "-"), ("text", "-"))
     use_models(lab, monkeypatch, specialist=specialist)
+    if missing is not None:
+        monkeypatch.setenv("KB_ID", missing)
 
     lab.specialists.ask_knowledge("What is Aurora?")
-    monkeypatch.setenv("KB_ID", "KB123")
+    monkeypatch.setenv("KB_ID", "KB12345678")
     lab.specialists.ask_knowledge("What is Aurora?")
 
     assert specialist.requests[0].tools == ["search_documents"]
@@ -535,12 +540,12 @@ def test_the_command_line_prints_the_memory_streams_the_answer_then_the_trace(
     lab, monkeypatch, capsys
 ):
     orchestrator = ScriptedModel(
-        ("tool", "ask_catalog", {"question": "quiet keyboards?"}), ("text", "The Quiet Keyboard.")
+        ("tool", "ask_catalog", {"question": "robot kits?"}), ("text", "The Sphero SPRK+.")
     )
-    specialist = ScriptedModel(("tool", "search_products", {"query": "quiet"}), ("text", "id 42"))
+    specialist = ScriptedModel(("tool", "search_products", {"query": "coding"}), ("text", "id 42"))
     use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
     monkeypatch.setattr(lab.specialists, "search_products", search_products)
-    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "demo", "quiet keyboards?"])
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "demo", "robot kits?"])
 
     lab.orchestrator.main()
 
@@ -549,12 +554,12 @@ def test_the_command_line_prints_the_memory_streams_the_answer_then_the_trace(
     assert lines[0] == "Checking Valkey…"
     assert lines[1].startswith("Memory: this process only")
     assert lines[2] == "session demo: 0 earlier messages restored"
-    assert lines[3:5] == ["The Quiet Keyboard.", ""]
+    assert lines[3:5] == ["The Sphero SPRK+.", ""]
     assert "id 42" not in printed
-    asked = 'specialist: ask_catalog({"question": "quiet keyboards?"})'
+    asked = 'specialist: ask_catalog({"question": "robot kits?"})'
     assert f"{asked} -> 1 tool call, 1 source" in lines
-    assert '  tool: search_products({"query": "quiet"}) -> 1 result' in lines
-    assert "  source: product 42: Quiet Keyboard" in lines
+    assert '  tool: search_products({"query": "coding"}) -> 1 result' in lines
+    assert "  source: product 42: Sphero SPRK+" in lines
     assert lines[-1].startswith("turn: ")
     assert lines[-1].endswith("orchestrator tokens: 200 input, 40 output")
 
@@ -844,7 +849,11 @@ def test_a_refused_model_stops_the_command_line_with_the_bedrock_fix_and_code_1(
 
     assert stopped.value.code == 1
     assert capsys.readouterr().err == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has no "
-        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
-        f"Bedrock console for us-west-2, enable access to {CLAUDE_SONNET}. Then run this again.\n"
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity "
+        "in use is not allowed to call it, or its credentials have expired "
+        "(AccessDeniedException: No access to the model). Fix: Allow the IAM role or user in use "
+        f"to invoke {CLAUDE_SONNET} in us-west-2. If it uses temporary credentials, they may have "
+        "expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
+        "refresh your AWS credentials. Then run this again.\n"
     )

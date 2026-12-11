@@ -361,6 +361,7 @@ def test_the_cli_streams_the_answer_then_the_sql_with_no_result_for_an_unanswere
         'tool: run_query("SELECT 1") -> 1 row',
         'tool: get_table_schema("") -> no result',
     ]
+    assert agent.cleanups == 1, "the MCP server must be stopped once the question ends"
 
 
 def model_access_refused():
@@ -374,6 +375,8 @@ def test_the_cli_stops_with_the_bedrock_fix_when_the_model_is_refused(
     lab, monkeypatch, bedrock_playing, capsys
 ):
     agent = Agent(model=bedrock_playing(model_access_refused()), callback_handler=None)
+    cleanups = []
+    monkeypatch.setattr(agent, "cleanup", lambda: cleanups.append(True))
     monkeypatch.setattr(lab.agent, "start_agent", lambda: agent)
     monkeypatch.setattr(sys, "argv", ["agent.py", "a question"])
 
@@ -381,10 +384,15 @@ def test_the_cli_stops_with_the_bedrock_fix_when_the_model_is_refused(
         lab.agent.main()
 
     assert stopped.value.code == 1
+    assert cleanups == [True], "a refused model call must still stop the MCP server"
     assert capsys.readouterr().err == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has no "
-        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
-        f"Bedrock console for us-west-2, enable access to {CLAUDE_SONNET}. Then run this again.\n"
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity "
+        "in use is not allowed to call it, or its credentials have expired "
+        "(AccessDeniedException: No access to the model). Fix: Allow the IAM role or user in use "
+        f"to invoke {CLAUDE_SONNET} in us-west-2. If it uses temporary credentials, they may have "
+        "expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
+        "refresh your AWS credentials. Then run this again.\n"
     )
 
 

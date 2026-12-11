@@ -38,8 +38,10 @@ review summary are computed in the database, and the Python process only runs qu
   ```
 
   See [Setting up Aurora PostgreSQL to use Aurora machine learning](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/postgresql-ml.html#postgresql-ml-setting-up-apg-br).
-- Amazon Bedrock access to both models in the cluster's Region. The cluster calls Bedrock in its
-  own Region.
+- Both models in Amazon Bedrock, in the cluster's Region: the cluster calls Bedrock in its own
+  Region. Serverless models are on by default, but an account that has not used Anthropic models
+  must first submit Anthropic's one-time use case form, as
+  [Set up once](../README.md#set-up-once) in the root README describes.
 - `psql`, `gunzip` and the repository's Python environment (`uv sync --locked`).
 
 ## Before you start
@@ -178,6 +180,12 @@ uv run streamlit run 03-aurora-ml/app.py
 The script prints the answer as the model writes it, then each tool call and its outcome. The
 app streams the answer and shows each tool call in an expander with its input and result.
 
+When Amazon Bedrock refuses the model call, the script prints `Amazon Bedrock in <Region>
+refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix and exits with 1.
+When Bedrock refuses a call that came after a tool call, Strands may print
+`exception=<...> | event loop cycle failed` just before the message; the message is the line
+to act on.
+
 ## How it works
 
 ### What runs where
@@ -208,8 +216,9 @@ When a prerequisite is missing, a tool returns `{"error": ..., "fix": ...}` and 
 Lab 3. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
 schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no
 embeddings yet, and, for `summarize_reviews`, an id that no movie has. Other errors raise. That
-includes an error from Bedrock through the cluster, such as missing model access or a cluster
-role without `bedrock:InvokeModel`. The agent reports the message to the user.
+includes an error from Bedrock through the cluster, such as an Anthropic use case form the
+account has not submitted or a cluster role without `bedrock:InvokeModel`. The agent reports the
+message to the user.
 
 ### Check it on a cluster
 

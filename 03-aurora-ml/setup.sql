@@ -15,6 +15,10 @@
 -- The README shows how to call the fill procedure from psql instead.
 
 \set ON_ERROR_STOP on
+-- The IF EXISTS and IF NOT EXISTS statements answer with a NOTICE ("... does not exist,
+-- skipping") that is not an error. This session, the included files with it, shows only
+-- warnings and errors.
+SET client_min_messages = warning;
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS aws_ml CASCADE;

@@ -198,7 +198,8 @@ class CommandLineAgent:
     """A fake agent for a command line: it adds ``added`` to its history and streams ``answer``.
 
     The answer reaches the callback handler in two chunks, then as a finished message, as
-    Strands sends it.
+    Strands sends it. ``cleanups`` counts the calls to ``cleanup``, which stops Lab 4's MCP
+    server.
     """
 
     def __init__(self, added: list[dict], answer: str) -> None:
@@ -206,6 +207,7 @@ class CommandLineAgent:
         self.added = added
         self.answer = answer
         self.callback_handler = None
+        self.cleanups = 0
 
     def __call__(self, question: str) -> str:
         self.messages.extend(self.added)
@@ -214,6 +216,9 @@ class CommandLineAgent:
             self.callback_handler(data=chunk)
         self.callback_handler(message={"role": "assistant", "content": [{"text": self.answer}]})
         return self.answer
+
+    def cleanup(self) -> None:
+        self.cleanups += 1
 
 
 @pytest.fixture

@@ -27,9 +27,11 @@ is found.
 ## Prerequisites
 
 - Nothing from an earlier lab. This lab does not read the `products` table.
-- The database settings, an AWS Region, and Amazon Bedrock access to Titan Text Embeddings V2 and
-  Claude Sonnet 5.5. In the workshop's Code Editor, setup provides them. On your own machine,
-  follow [Set up once](../README.md#set-up-once) in the root README.
+- The database settings, an AWS Region, and Titan Text Embeddings V2 and Claude Sonnet 5.5 in
+  Amazon Bedrock. Serverless models are on by default, but an account that has not used
+  Anthropic models must first submit Anthropic's one-time use case form. In the workshop's Code
+  Editor, setup provides all of this. In your own account, follow
+  [Set up once](../README.md#set-up-once) in the root README, which covers the form.
 - For tasks 2 to 4, the bucket and the service role that the workshop stack creates for the
   Knowledge Base.
 
@@ -87,6 +89,12 @@ the database settings and the Region.
    The script prints the cited answer as the model writes it, then each tool call with its
    result count.
 
+   When Amazon Bedrock refuses the model call, the script prints `Amazon Bedrock in <Region>
+   refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix and exits with 1.
+   When Bedrock refuses a call that came after a tool call, Strands may print
+   `exception=<...> | event loop cycle failed` just before the message; the message is the line
+   to act on.
+
 3. Start the chat app:
 
    ```bash
@@ -101,12 +109,17 @@ the database settings and the Region.
 In tasks 2 and 3 of the workshop guide you prepare Aurora and the bucket, create the Knowledge
 Base `aurora-pg-demo-kb`, and upload the PostgreSQL 16 release notes
 (`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket. Then set its ID in the terminal that
-starts the agent or the app, and ask a question that only the release notes answer:
+starts the agent or the app, looked up by the Knowledge Base's name, and ask a question that only
+the release notes answer:
 
 ```bash
-export KB_ID=<your knowledge base id>
+export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]")
 uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
 ```
+
+When the Region has no Knowledge Base named `aurora-pg-demo-kb`, the lookup sets `KB_ID` to
+`None`. The tool and `python -m workshop_common.check` treat that as not set and name the
+Knowledge Base and the Region to check.
 
 In the app, `KB_ID` turns on the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
 conversation when you switch the toggle. The tool calls the Knowledge Base in the same Region as

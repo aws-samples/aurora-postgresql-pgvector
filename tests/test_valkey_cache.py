@@ -6,6 +6,7 @@ against ``VALKEY_HOST`` through the lab's ``ValkeyCluster`` client (CI starts a
 tests that use a recording client run anywhere.
 """
 
+import re
 from pathlib import Path
 
 import fakeredis
@@ -337,6 +338,25 @@ def test_the_threshold_decides_between_hit_and_miss(cache_module, valkey_server)
     assert not strict.lookup(FAINTLY_RELATED).hit
     assert loose.lookup(FAINTLY_RELATED).hit
     assert loose.lookup(FAINTLY_RELATED).similarity == pytest.approx(0.85, abs=0.01)
+
+
+MEASURED_ROW = re.compile(
+    r"^\| (?P<question>[^|]+?) \| (?P<score>0\.\d{3}) \| (?P<verdict>[^|]+?) \|$"
+)
+
+
+def test_the_readme_labels_each_measured_similarity_by_the_labs_threshold(cache_module):
+    """The README's table of Titan V2 similarities says hit exactly where the threshold does."""
+    readme = (LAB_DIR / "README.md").read_text()
+    rows = [match.groupdict() for match in map(MEASURED_ROW.match, readme.splitlines()) if match]
+
+    assert len(rows) >= 5
+    assert {row["verdict"].split(",")[0] for row in rows} == {"hit", "miss"}
+    for row in rows:
+        hit = float(row["score"]) >= cache_module.DEFAULT_THRESHOLD
+        assert row["verdict"].startswith("hit" if hit else "miss"), row
+    assert f"(needs {cache_module.DEFAULT_THRESHOLD:.2f})" in readme
+    assert "into town" not in readme
 
 
 def test_a_stored_answer_has_a_time_to_live(cache_module, valkey_server):

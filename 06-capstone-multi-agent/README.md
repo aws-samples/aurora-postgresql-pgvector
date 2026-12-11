@@ -7,11 +7,11 @@ decides which of three specialists it needs, calls them, and combines their answ
 specialist is a separate agent with its own tools. The orchestrator keeps the conversation in
 Valkey, as in Lab 5.
 
-You ask in one chat, for example "Recommend a keyboard, explain how Aurora fails over, and tell
-me which category earned the most in 2026". The orchestrator asks the catalog specialist for the
-keyboard, the knowledge specialist for failover and the analytics specialist for the revenue,
-then answers with the sources of each part. A trace under every answer shows which specialists
-ran, which tools each of them called, and what the turn cost.
+You ask in one chat, for example "Recommend a jigsaw puzzle for an adult, explain how Aurora fails
+over, and tell me which category earned the most in 2026". The orchestrator asks the catalog
+specialist for the puzzle, the knowledge specialist for failover and the analytics specialist for
+the revenue, then answers with the sources of each part. A trace under every answer shows which
+specialists ran, which tools each of them called, and what the turn cost.
 
 ```mermaid
 flowchart LR
@@ -39,9 +39,11 @@ flowchart LR
 
 - Lab 1's `products` table, for the catalog specialist. If you skipped Lab 1, run
   `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root.
-- The database settings, an AWS Region, and Amazon Bedrock access to Claude Sonnet 5.5, Claude
-  Haiku 5.5 and Titan Text Embeddings V2. In the workshop's Code Editor, setup provides them. On
-  your own machine, follow [Set up once](../README.md#set-up-once) in the root README.
+- The database settings, an AWS Region, and Claude Sonnet 5.5, Claude Haiku 5.5 and Titan Text
+  Embeddings V2 in Amazon Bedrock. Serverless models are on by default, but an account that has
+  not used Anthropic models must first submit Anthropic's one-time use case form. In the
+  workshop's Code Editor, setup provides all of this. In your own account, follow
+  [Set up once](../README.md#set-up-once) in the root README, which covers the form.
 
 The other labs are optional. Each specialist works when its lab is done, and says what is missing
 when it is not. The other specialists keep working.
@@ -92,7 +94,7 @@ step 3 also uses the documents from Lab 2, task 1.
 
    ```bash
    uv run python 06-capstone-multi-agent/orchestrator.py --session demo \
-     "Which keyboards do you sell, and which suits someone who types a lot?"
+     "Which robot kits do you sell, and which suits a beginner who wants to learn to code?"
    ```
 
    Read the trace: one `ask_catalog` call, its `search_products` calls, and the products it
@@ -119,10 +121,11 @@ step 3 also uses the documents from Lab 2, task 1.
    see its tool calls, its sources and its answer. The last line is the turn's time and the
    orchestrator's token usage.
 
-3. **Ask a question that needs two specialists (15 minutes).** Ask "Recommend a keyboard and
-   explain how Amazon Aurora handles failover." The orchestrator calls `ask_catalog` and
-   `ask_knowledge` in the same step. Compare the two calls in the trace, then check that the
-   answer names the specialist each fact came from and cites its sources.
+3. **Ask a question that needs two specialists (15 minutes).** Ask "Recommend a jigsaw puzzle
+   for an adult and explain how Amazon Aurora handles failover." The orchestrator calls
+   `ask_catalog` and `ask_knowledge` in the same step, even after the robot kit question in the
+   same session. Compare the two calls in the trace, then check that the answer names the
+   specialist each fact came from and cites its sources.
 
 4. **Break a prerequisite on purpose (10 minutes).** Stop the app with Ctrl-C. In the same
    terminal, remove the database host and start the app again:
@@ -132,7 +135,7 @@ step 3 also uses the documents from Lab 2, task 1.
    uv run streamlit run 06-capstone-multi-agent/app.py
    ```
 
-   Ask the keyboard question again. The `ask_catalog` entry in the trace shows the `error`
+   Ask the robot kit question again. The `ask_catalog` entry in the trace shows the `error`
    `PGHOST is not set, so the database settings are missing` and its `fix`, and the
    orchestrator relays both. A question about a lab you have not done fails the same way, and
    the orchestrator still answers the parts that other specialists could answer. To restore the
@@ -140,7 +143,9 @@ step 3 also uses the documents from Lab 2, task 1.
 
 The exit codes of `orchestrator.py` are those of Lab 5's `agent.py`: 2 for a wrong command, 3
 when Valkey fails during the question, 4 when the saved conversation cannot be loaded, 130 for
-Ctrl-C, and 1, with the fix, when Amazon Bedrock refuses the orchestrator's model call.
+Ctrl-C, and 1, with the fix, when Amazon Bedrock refuses the orchestrator's model call. With no
+AWS Region set, it exits with 1 before it starts and prints the one-line fix, like the agents of
+Labs 2 to 5.
 
 ### Which memory is in use
 
@@ -152,7 +157,7 @@ The sidebar and the first lines of the command-line output say where the convers
   app and is lost when it restarts. The line gives the reason: `VALKEY_HOST` not set,
   `VALKEY_PORT` not a port number, or Valkey not answering.
 
-Both print "Checking Valkey…" first, because an unreachable cache can take up to five seconds to
+Both print "Checking Valkey…" first, because an unreachable cache can take several seconds to
 give up.
 
 Lab 5 stops when Valkey is down, because the memory is what that lab teaches. Lab 6 keeps
@@ -176,8 +181,13 @@ and appear in the trace or the sidebar; the orchestrator relays them.
 | `DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are not set, so the MCP server has no cluster to use.` (or one of them is not set) | The analytics specialist has no cluster or reader secret | The workshop stack creates the cluster and the reader secret. Run `workshop-refresh-env`, then `source ~/.workshop/pg-env.sh` |
 | `The PostgreSQL MCP server did not start. The server's error line in the terminal, if there is one, gives the reason.` | The server did not answer within 120 seconds, or refused to start | The `fix` lists the causes: an admin secret instead of the `mcp_reader` secret, an unreadable secret, a wrong `DB_CLUSTER_ARN`, or a first start that was still installing packages. Fix the one it names and ask again |
 | `Memory: this process only ... VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.` | No cache is configured | Nothing, if you do not need the conversation to survive a restart. Otherwise finish Lab 5 and export `VALKEY_HOST` |
-| `Memory: this process only ... Could not reach Valkey at <endpoint>: <reason>.` | The cache did not answer | Check `VALKEY_HOST` and `VALKEY_PORT`, run the lab from a host inside the cache's VPC, and check the security group allows TCP 6379 and 6380. The assistant works meanwhile, on the process memory |
-| `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix instead, and exits with 1 | Your credentials cannot call Claude in your Region | Enable access to Claude Sonnet 5.5 and Claude Haiku 5.5 in that Region, check your credentials, and ask again |
+| `Memory: this process only ... Could not reach Valkey at <endpoint>: <reason>.` | The cache did not answer | Check `VALKEY_HOST` and `VALKEY_PORT`, run the lab from a host inside the cache's VPC, and check the security group allows TCP 6379 and 6380. A cache created in the last few minutes can refuse connections for a minute or two after it reports available, so wait and try again. The assistant works meanwhile, on the process memory |
+| `The answer failed: ... Model use case details have not been submitted for this account ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: the account has not submitted Anthropic's use case details ...` with the fix instead, and exits with 1 | The account has not submitted Anthropic's one-time use case form | In the Amazon Bedrock console, open Claude Sonnet 5.5 from the model catalog in the playground and submit the form. If it was already submitted, try again after 15 minutes |
+| `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix instead, and exits with 1 | The IAM role cannot call Claude in your Region, its temporary credentials expired, it may not make the first call that subscribes the account to the model in AWS Marketplace, or that subscription is still in progress | Do what the fix that `orchestrator.py` prints says: allow the IAM role to invoke Claude Sonnet 5.5 and Claude Haiku 5.5, unset exported keys on the workshop box, allow the AWS Marketplace subscription permissions it names (or have someone who has them make the first call), or wait up to 15 minutes for the subscription |
+
+When Bedrock refuses a call that came after a tool call, Strands may print
+`exception=<...> | event loop cycle failed` just before the message; the message is the line to
+act on.
 
 A specialist that returns an error does not stop the others: the orchestrator answers the parts
 that worked. A SQL error from the analytics database is not a missing prerequisite, so it stays

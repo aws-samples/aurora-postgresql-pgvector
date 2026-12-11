@@ -602,6 +602,7 @@ def test_setup_runs_twice_without_error_reload_or_a_bedrock_call(scratch, tmp_pa
 
     assert first.returncode == 0, first.stderr
     assert second.returncode == 0, second.stderr
+    assert (first.stderr, second.stderr) == ("", "")
     with connect() as db:
         assert db.execute(
             "SELECT (SELECT count(*) FROM movie.movies), (SELECT count(*) FROM movie.reviews)"

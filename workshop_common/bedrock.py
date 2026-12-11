@@ -3,6 +3,7 @@
 import functools
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -50,12 +51,55 @@ _TRANSIENT_STREAM_ERRORS = frozenset(
     }
 )
 
+# The workshop box takes its credentials from the instance role, so expired or unknown ones
+# there come from keys or a profile exported in that terminal.
 CREDENTIALS_FIX = (
-    "On the workshop box, run `workshop-refresh-env`. On a laptop, refresh your AWS "
+    "On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN "
+    "AWS_PROFILE` so the instance role is used. On your own computer, refresh your AWS "
     "credentials. Then run this again."
 )
-MODEL_ACCESS_FIX = (
-    "In the Amazon Bedrock console for {region}, enable access to {model}. Then run this again."
+# The refusals AWS's "Troubleshooting Amazon Bedrock API Error Codes" page describes. They are
+# told apart by message, because the code varies: a missing use case form is FTUFormNotFilled
+# (HTTP 404), which botocore can raise as ResourceNotFoundException.
+USE_CASE_DETAILS = "use case details"
+MARKETPLACE = "aws marketplace"
+# An identity that may not subscribe the account to a model: "not authorized to perform the
+# required AWS Marketplace actions", or "not authorized to perform: aws-marketplace:Subscribe".
+MARKETPLACE_PERMISSIONS = ("marketplace actions", "aws-marketplace:")
+# Serverless models need no access request, but an account must submit Anthropic's use case form
+# once before it can call an Anthropic model. The model catalog lists models by name.
+USE_CASE_FORM_FIX = (
+    "Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock console, "
+    "open {model_name} from the model catalog in the playground and submit the form. If it was "
+    "already submitted, try again after 15 minutes."
+)
+# MPAgreementBeingCreated, or an agreement that is pending or failed (HTTP 403).
+SUBSCRIPTION_FIX = (
+    "The model's AWS Marketplace subscription may still be in progress: wait up to 15 minutes, "
+    "then run this again. If it still fails, fix what the AWS message names, such as the "
+    "account's payment method."
+)
+# The first call to a model sold through AWS Marketplace subscribes the account, so that caller
+# needs these actions through Bedrock. After that, any role in the account can call the model.
+MARKETPLACE_PERMISSION_FIX = (
+    "The first call to {model} in an account subscribes the account to it in AWS Marketplace. "
+    "Allow the IAM role or user in use aws-marketplace:Subscribe, "
+    "aws-marketplace:ViewSubscriptions and aws-marketplace:Unsubscribe when called through "
+    "Amazon Bedrock (the AmazonBedrockFullAccess managed policy grants them), or have someone "
+    "with those permissions make the first call to {model} in this account. Then run this "
+    "again; the subscription can take up to 2 minutes."
+)
+# Any other AccessDeniedException: IAM permissions, or expired temporary credentials.
+PERMISSION_FIX = (
+    "Allow the IAM role or user in use to invoke {model} in {region}. If it uses temporary "
+    "credentials, they may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
+    "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your "
+    "own computer, refresh your AWS credentials. Then run this again."
+)
+REGION_FIX = "Check AWS_REGION and the model ID, then run this again."
+INFERENCE_PROFILE_FIX = (
+    "Call it with its inference profile ID, which starts with `global.` or a Regional prefix "
+    "such as `us.`, not {model}. Then run this again."
 )
 WAIT_FIX = (
     "Wait a minute, then run this again. If it keeps failing, ask for a higher Amazon Bedrock "
@@ -66,33 +110,49 @@ OTHER_FIX = "Correct what the AWS message names, then run this again."
 NETWORK_FIX = "Check this machine's network connection, then run this again."
 UNKNOWN_REGION = "your Region"
 UNKNOWN_MODEL = "the model"
-# Bedrock refuses a model this account cannot use with a ValidationException that says one of
-# these. Strands 1.48.0 matches the first two; the apostrophe in the second is U+2019.
-MODEL_ACCESS_MESSAGES = (
-    "The provided model identifier is invalid",
-    "with on-demand throughput isn’t supported",
-    "access to the model",
-)
-# An AccessDeniedException with this text is IAM refusing the identity, not missing model access.
-NOT_AUTHORIZED = "is not authorized to perform"
-PERMISSION_FIX = (
-    "Allow the IAM role or user in use to invoke {model} in {region}. Then run this again."
-)
-# What each ClientError code means for the participant: (reason, fix).
+UNKNOWN_CLAUDE = "a Claude model"
+# A Claude inference profile or model ID, such as global.anthropic.claude-sonnet-5-5.
+CLAUDE_ID = re.compile(r"anthropic\.claude-(?P<family>[a-z]+)-(?P<major>\d+)-(?P<minor>\d+)$")
+# What a ValidationException says when the model cannot be called as asked. Bedrock writes
+# "isn't" in the on-demand message with U+2019, so only the words before it are matched.
+UNKNOWN_MODEL_ID = "The provided model identifier is invalid"
+ON_DEMAND = "with on-demand throughput isn"
+# What each kind of refusal means for the participant: (reason, fix).
 _REFUSALS = {
     "credentials": ("the AWS credentials in use have expired or are not valid", CREDENTIALS_FIX),
-    "access": ("the account has no access to the model", MODEL_ACCESS_FIX),
-    "permission": ("the AWS identity in use is not allowed to call it", PERMISSION_FIX),
-    "throttled": ("requests were still throttled after retries", WAIT_FIX),
+    "form": ("the account has not submitted Anthropic's use case details", USE_CASE_FORM_FIX),
+    "subscription": (
+        "the account's AWS Marketplace subscription to the model is not complete",
+        SUBSCRIPTION_FIX,
+    ),
+    "marketplace permission": (
+        "the AWS identity in use may not subscribe the account to the model in AWS Marketplace",
+        MARKETPLACE_PERMISSION_FIX,
+    ),
+    "permission": (
+        "the AWS identity in use is not allowed to call it, or its credentials have expired",
+        PERMISSION_FIX,
+    ),
+    "unavailable": ("the model is not available in {region}", REGION_FIX),
+    "profile": ("the model can be called only through an inference profile", INFERENCE_PROFILE_FIX),
+    "throttled": ("requests were throttled", WAIT_FIX),
     "quota": ("a service quota is used up", WAIT_FIX),
-    "busy": ("the model was busy, even after retries", BUSY_FIX),
+    "busy": ("the model was busy", BUSY_FIX),
     "other": ("", OTHER_FIX),
+}
+# The reason when the call was retried before it failed: by botocore (``RetryAttempts`` in the
+# error's response metadata) or by Strands, whose retry strategy retries a
+# ModelThrottledException. Every lab agent keeps Strands' default strategy, six attempts, and
+# tests/test_bedrock_failures.py holds both.
+_AFTER_RETRIES = {
+    "throttled": "requests were still throttled after retries",
+    "busy": "the model was busy, even after retries",
 }
 _REFUSAL_BY_CODE = {
     "ExpiredToken": "credentials",
     "ExpiredTokenException": "credentials",
+    "InvalidClientTokenId": "credentials",
     "UnrecognizedClientException": "credentials",
-    "AccessDeniedException": "access",
     "ThrottlingException": "throttled",
     "throttlingException": "throttled",
     "ServiceQuotaExceededException": "quota",
@@ -122,6 +182,18 @@ def region() -> str:
     if not found:
         raise RuntimeError(NO_REGION)
     return found
+
+
+def region_or_exit() -> str:
+    """Return ``region()``, or end the command with ``NO_REGION`` on stderr and exit status 1.
+
+    For a command line that would otherwise reach ``region()`` inside ``agent_model`` and stop
+    with a traceback; the apps show the same one line.
+    """
+    try:
+        return region()
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None
 
 
 def client_config() -> Config:
@@ -208,14 +280,35 @@ def bedrock_problem(error: BaseException, model_id: str | None = None) -> str | 
     Returns:
         The message, or None when no Amazon Bedrock or AWS error is behind ``error``.
     """
-    where = _region_or_unknown()
-    model = model_id or UNKNOWN_MODEL
+    strands_retried = False
     for current in _causes(error):
-        if isinstance(current, ClientError):
-            return _refusal(current, where, model)
-        if isinstance(current, BotoCoreError):
-            return _sdk_failure(current, where)
+        strands_retried = strands_retried or isinstance(current, ModelThrottledException)
+        if isinstance(current, (ClientError, BotoCoreError)):
+            return aws_failure(current, model_id, strands_retried=strands_retried)
     return None
+
+
+def aws_failure(
+    error: ClientError | BotoCoreError,
+    model_id: str | None = None,
+    *,
+    strands_retried: bool = False,
+) -> str:
+    """Return the message for a botocore error a command caught itself (see ``bedrock_problem``).
+
+    The message says the call was retried only when it was: by botocore, as the error's response
+    metadata records, or by Strands.
+
+    Args:
+        error: The ``ClientError`` or ``BotoCoreError``.
+        model_id: The model the command called, when it is known.
+        strands_retried: Strands' retry strategy retried the call before ``error``.
+    """
+    where = region_or_unknown()
+    if isinstance(error, ClientError):
+        retried = strands_retried or _botocore_retries(error) > 0
+        return _refusal(error, where, model_id or UNKNOWN_MODEL, retried)
+    return _sdk_failure(error, where)
 
 
 @contextmanager
@@ -239,7 +332,8 @@ def stopping_on_bedrock_failure(model_id: str, outcome: str = "") -> Iterator[No
         raise SystemExit(1) from error
 
 
-def _region_or_unknown() -> str:
+def region_or_unknown() -> str:
+    """Return ``region()``, or "your Region" when none is set, for a message that names it."""
     try:
         return region()
     except (RuntimeError, BotoCoreError):
@@ -256,28 +350,74 @@ def _causes(error: BaseException) -> Iterator[BaseException]:
         current = current.__cause__
 
 
-def _refusal(error: ClientError, where: str, model: str) -> str:
+def _metadata(error: ClientError) -> dict[str, Any]:
+    response = error.response if isinstance(error.response, dict) else {}
+    return response.get("ResponseMetadata") or {}
+
+
+def _botocore_retries(error: ClientError) -> int:
+    return int(_metadata(error).get("RetryAttempts") or 0)
+
+
+def _refusal(error: ClientError, where: str, model: str, retried: bool) -> str:
     details = error.response.get("Error", {}) if isinstance(error.response, dict) else {}
     code = str(details.get("Code") or "no error code")
     text = str(details.get("Message") or "").strip().rstrip(".")
     detail = f"{code}: {text}" if text else code
-    return _message(where, model, _refusal_kind(code, text), detail)
+    kind = _refusal_kind(code, text, _metadata(error).get("HTTPStatusCode"))
+    reason = _AFTER_RETRIES.get(kind) if retried else None
+    return _message(where, model, kind, detail, reason)
 
 
-def _refusal_kind(code: str, text: str) -> str:
-    if code == "AccessDeniedException" and NOT_AUTHORIZED in text:
+def _refusal_kind(code: str, text: str, status: object) -> str:
+    lowered = text.lower()
+    if USE_CASE_DETAILS in lowered:
+        return "form"
+    denied = code == "AccessDeniedException"
+    marketplace = _marketplace_kind(lowered) if denied or status == 403 else None
+    if marketplace:
+        return marketplace
+    if denied:
         return "permission"
-    if code == "ValidationException" and any(part in text for part in MODEL_ACCESS_MESSAGES):
-        return "access"
+    if code == "ValidationException":
+        return _validation_kind(text)
     return _REFUSAL_BY_CODE.get(code, "other")
 
 
-def _message(where: str, model: str, kind: str, detail: str) -> str:
-    reason, fix = _REFUSALS[kind]
+def _marketplace_kind(lowered: str) -> str | None:
+    if any(words in lowered for words in MARKETPLACE_PERMISSIONS):
+        return "marketplace permission"
+    if MARKETPLACE in lowered:
+        return "subscription"
+    return None
+
+
+def _validation_kind(text: str) -> str:
+    if UNKNOWN_MODEL_ID in text:
+        return "unavailable"
+    if ON_DEMAND in text:
+        return "profile"
+    return "other"
+
+
+def model_name(model_id: str) -> str:
+    """Return the model catalog's name for a Claude ID, such as Claude Sonnet 5.5.
+
+    Any other ID gives "a Claude model", for a message about Anthropic's use case form.
+    """
+    found = CLAUDE_ID.search(model_id)
+    if found is None:
+        return UNKNOWN_CLAUDE
+    return f"Claude {found['family'].title()} {found['major']}.{found['minor']}"
+
+
+def _message(where: str, model: str, kind: str, detail: str, reason: str | None = None) -> str:
+    usual, fix = _REFUSALS[kind]
+    reason = (reason or usual).format(region=where)
     because = f": {reason}" if reason else ""
     return (
         f"Amazon Bedrock in {where} refused the call to {model}{because} ({detail}). "
-        f"Fix: {fix.format(region=where, model=model)}"
+        f"Fix: {fix.format(region=where, model=model, model_name=model_name(model))}"
     )
 
 

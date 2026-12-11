@@ -302,10 +302,14 @@ def test_main_stops_with_the_bedrock_fix_keeps_the_stored_files_and_exits_1(
     assert status == 1
     assert captured.out.startswith("first.pdf: ") and "second.pdf" not in captured.out
     assert captured.err == (
-        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the account has no "
-        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
-        f"Bedrock console for us-west-2, enable access to {EMBEDDING_MODEL}. Then run this again. "
-        "Files reported as stored are kept. A rerun ingests every file again and replaces its "
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the AWS identity "
+        "in use is not allowed to call it, or its credentials have expired "
+        "(AccessDeniedException: No access to the model). Fix: Allow the IAM role or user in use "
+        f"to invoke {EMBEDDING_MODEL} in us-west-2. If it uses temporary credentials, they may "
+        "have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
+        "refresh your AWS credentials. Then run this again."
+        " Files reported as stored are kept. A rerun ingests every file again and replaces its "
         "chunks, so none are stored twice.\n"
     )
     assert _count("SELECT count(DISTINCT source) FROM rag.documents") == 1

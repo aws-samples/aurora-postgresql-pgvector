@@ -22,7 +22,7 @@ from workshop_common.agent_events import (
     tool_results,
     tool_uses,
 )
-from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.bedrock import agent_model, region_or_exit, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.analytics import (
     McpServerNotStarted,
@@ -78,32 +78,43 @@ def start_agent() -> Agent | dict[str, str]:
         return server_start_problem()
 
 
+def print_tool_calls(agent: Agent) -> None:
+    """Print one ``tool:`` line per tool call: the SQL or table it was given and what it got."""
+    results_by_id = {
+        found["toolUseId"]: found for message in agent.messages for found in tool_results(message)
+    }
+    for message in agent.messages:
+        for use in tool_uses(message):
+            found = results_by_id.get(use["toolUseId"])
+            outcome = describe_rows(parse_rows(found)) if found else "no result"
+            shown = use["input"].get("sql") or use["input"].get("table_name", "")
+            print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
+
+
 def main() -> None:
     """Ask one question, print the answer as it streams, then the SQL the agent ran.
 
-    Ctrl-C stops the MCP server and exits with status 130 (see ``stopping_on_ctrl_c``).
+    With no AWS Region set, it exits with status 1 and the one-line Region fix before it starts
+    the MCP server. Ctrl-C stops the MCP server and exits with status 130 (see
+    ``stopping_on_ctrl_c``). However else the question ends, an Amazon Bedrock failure
+    included, the agent's ``cleanup`` stops the MCP server before the command exits, so the
+    server never outlives it.
     """
     parser = argparse.ArgumentParser(description="Ask the lab 4 agent one question.")
     parser.add_argument("question")
     arguments = parser.parse_args()
+    region_or_exit()
     with stopping_on_ctrl_c():
         agent = start_agent()
         if isinstance(agent, dict):
             raise SystemExit(f"{agent['error']}\n{agent['fix']}")
-        with stopping_on_bedrock_failure(CLAUDE_SONNET):
-            print_answer(agent, arguments.question)
-        results_by_id = {
-            found["toolUseId"]: found
-            for message in agent.messages
-            for found in tool_results(message)
-        }
+        try:
+            with stopping_on_bedrock_failure(CLAUDE_SONNET):
+                print_answer(agent, arguments.question)
+        finally:
+            agent.cleanup()
         print()
-        for message in agent.messages:
-            for use in tool_uses(message):
-                found = results_by_id.get(use["toolUseId"])
-                outcome = describe_rows(parse_rows(found)) if found else "no result"
-                shown = use["input"].get("sql") or use["input"].get("table_name", "")
-                print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
+        print_tool_calls(agent)
 
 
 if __name__ == "__main__":
