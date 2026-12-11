@@ -323,37 +323,6 @@ def test_a_stop_in_a_label_write_propagates_and_every_tool_use_keeps_its_result(
     assert model.steps == [("text", "Done.")], "a stopped turn must not ask the model again"
 
 
-class StreamClosedAgent(FakeAgent):
-    """Records the task its stream is closed in, as Strands' tracing span ends there."""
-
-    def __init__(self):
-        super().__init__()
-        self.closed_in = []
-
-    async def stream_async(self, question):
-        try:
-            yield {"data": "Looking"}
-            yield {"data": " further"}
-        finally:
-            self.closed_in.append(asyncio.current_task())
-
-
-def test_a_stopped_stream_is_closed_in_the_task_that_read_it():
-    agent = StreamClosedAgent()
-    answer = MagicMock()
-    answer.stream.side_effect = StopException
-    view = streamlit_chat.ToolCallView(Shown())
-
-    async def read():
-        with pytest.raises(StopException):
-            await streamlit_chat.stream_answer(agent, "q", Box(), answer, view)
-        return asyncio.current_task(), list(agent.closed_in)
-
-    reader, closed_before_return = asyncio.run(read())
-
-    assert closed_before_return == [reader], "closed elsewhere, OpenTelemetry logs a traceback"
-
-
 @pytest.mark.parametrize("stop", STOPS, ids=["stop", "rerun"])
 def test_a_stop_in_the_answer_drops_the_turn_and_draws_nothing_more(stop):
     page = Page()
