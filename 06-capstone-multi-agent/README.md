@@ -161,10 +161,12 @@ The sidebar and the first lines of the command-line output say where the convers
   running app or command, and no later run can continue it. The line gives the reason:
   `VALKEY_HOST` not set, `VALKEY_PORT` not a port number, or Valkey not answering.
 
-Both print "Checking Valkey…" first, because an unreachable cache can take up to 25 seconds to
-give up. The client tries each address the endpoint resolves to in turn, three on the test
-events, and waits up to 5 seconds to connect to each. An address that accepts the connection and
-then does not answer adds up to 10 seconds.
+Both print "Checking Valkey…" first, because a cache that does not answer at all can take up to
+25 seconds to give up. The client tries each address the endpoint resolves to in turn, three on
+the test events, and waits up to 5 seconds to connect to each. An address that accepts the
+connection and then does not answer adds up to 10 seconds. A cache that answers at first and then
+stops can take longer, because after a timeout the client looks up the cache's nodes again and
+can retry reading the saved conversation.
 
 Lab 5 stops when Valkey is down, because the memory is what that lab teaches. Lab 6 keeps
 going on the process memory, because the memory is one part of an assistant whose specialists

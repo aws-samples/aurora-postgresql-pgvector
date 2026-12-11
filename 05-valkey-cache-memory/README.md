@@ -64,8 +64,9 @@ Ready for Lab 5.
 
 The check sends the cache one PING over TLS. Connecting to each address the endpoint resolves to,
 the TLS handshake and the reply are each limited to 5 seconds. The client tries the addresses in
-turn, three on the test events, so a cache that does not answer can take up to 20 seconds to give
-up. When the cache does not answer in that time or refuses the connection, the line is a ❌ with
+turn, three on the test events, so a cache that does not answer at all can take up to 20 seconds
+to give up. A cache that answers at first and then stops can take longer, because after a timeout
+the client looks up the cache's nodes again and can retry the PING. When the cache does not answer in that time or refuses the connection, the line is a ❌ with
 the reason and what to check. A new
 cache can refuse connections for up to four minutes after it reports available. If the check or
 the app reports a timeout, wait a minute and try again.

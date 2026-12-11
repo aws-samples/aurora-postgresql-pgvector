@@ -159,7 +159,7 @@ def test_the_readmes_state_how_long_an_unreachable_cache_takes_to_give_up():
     check = CACHE_ADDRESSES * PING_TIMEOUT_SECONDS + PING_TIMEOUT_SECONDS
     memory = CACHE_ADDRESSES * CONNECT_TIMEOUT_SECONDS + READ_TIMEOUT_SECONDS
 
-    assert f"can take up to {check} seconds to give up." in lab_5
-    assert f"can take up to {memory} seconds to give up." in lab_6
+    assert f"does not answer at all can take up to {check} seconds to give up." in lab_5
+    assert f"does not answer at all can take up to {memory} seconds to give up." in lab_6
     assert f"up to {CONNECT_TIMEOUT_SECONDS} seconds to connect to each" in lab_6
     assert f"adds up to {READ_TIMEOUT_SECONDS} seconds." in lab_6
