@@ -90,9 +90,13 @@ def current_agent():
 
 
 def new_conversation() -> None:
-    """Forget the current conversation: new session ID, new agent, empty transcript."""
+    """Forget the current conversation: new session ID, new agent, empty transcript.
+
+    A turn that failed is forgotten too, so its question and error do not show in the new one.
+    """
     st.session_state.pop("agent", None)
     st.session_state.pop("memory", None)
+    st.session_state.pop(streamlit_chat.FAILED_KEY, None)
     st.session_state["session_id"] = uuid.uuid4().hex
     st.session_state["transcript"] = []
 

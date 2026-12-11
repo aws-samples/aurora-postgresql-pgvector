@@ -579,6 +579,15 @@ def test_valkey_lost_during_a_turn_in_the_app_is_one_sentence_then_ask_again(
     assert shown.endswith(" The turn was not saved. Ask the question again in a moment.")
 
 
+def test_a_new_conversation_forgets_the_turn_that_failed(lab, monkeypatch, flaky_cluster_client):
+    lose_valkey_in_a_turn(lab, monkeypatch, flaky_cluster_client)
+    assert streamlit_chat.FAILED_KEY in lab.app.st.session_state
+
+    lab.app.new_conversation()
+
+    assert streamlit_chat.FAILED_KEY not in lab.app.st.session_state
+
+
 def test_the_app_says_which_memory_it_uses(lab):
     lab.app.st.button.return_value = False
     agent = lab.app.current_agent()

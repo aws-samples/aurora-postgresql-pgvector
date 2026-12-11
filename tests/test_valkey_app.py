@@ -601,6 +601,16 @@ def test_a_new_conversation_starts_a_new_session(lab, monkeypatch):
     assert lab.app.st.session_state["transcript"] == []
 
 
+def test_a_new_conversation_forgets_the_turn_that_failed(lab):
+    lab.app.st.session_state["cache"] = FakeCache(lab.far_miss)
+    lab.app.ask(RefusedAgent(), QUESTION, [])
+    assert streamlit_chat.FAILED_KEY in lab.app.st.session_state
+
+    lab.app.new_conversation()
+
+    assert streamlit_chat.FAILED_KEY not in lab.app.st.session_state
+
+
 def cache_label(badge: str) -> str:
     return f":gray[1] `semantic_cache` :gray[{QUESTION}] {badge}"
 
