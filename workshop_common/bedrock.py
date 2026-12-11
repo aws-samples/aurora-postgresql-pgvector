@@ -138,6 +138,18 @@ def region() -> str:
     return found
 
 
+def region_or_exit() -> str:
+    """Return ``region()``, or end the command with ``NO_REGION`` on stderr and exit status 1.
+
+    For a command line that would otherwise reach ``region()`` inside ``agent_model`` and stop
+    with a traceback; the apps show the same one line.
+    """
+    try:
+        return region()
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None
+
+
 def client_config() -> Config:
     """Return the Bedrock client settings: adaptive retries and bounded timeouts."""
     return Config(

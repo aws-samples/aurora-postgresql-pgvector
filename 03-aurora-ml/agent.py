@@ -16,7 +16,11 @@ from strands import Agent
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
-from workshop_common.bedrock import agent_model, stopping_on_bedrock_failure
+from workshop_common.bedrock import (
+    agent_model,
+    region_or_exit,
+    stopping_on_bedrock_failure,
+)
 from workshop_common.pins import CLAUDE_SONNET
 from workshop_common.tools.auroraml import recommend_movies, search_movies, summarize_reviews
 
@@ -51,10 +55,15 @@ def build_agent() -> Agent:
 
 
 def main() -> None:
-    """Ask one question and print the tool calls and the answer."""
+    """Ask one question and print the tool calls and the answer.
+
+    With no AWS Region set it exits with status 1 and the one-line fix, before building
+    anything.
+    """
     parser = argparse.ArgumentParser(description="Ask the lab 3 agent one question.")
     parser.add_argument("question")
     arguments = parser.parse_args()
+    region_or_exit()
     agent = build_agent()
     with stopping_on_bedrock_failure(CLAUDE_SONNET):
         result = agent(arguments.question)

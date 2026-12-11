@@ -389,11 +389,11 @@ def without_credentials():
     return env
 
 
-def run_lab(script, *arguments):
+def run_lab(script, *arguments, env=None):
     return subprocess.run(
         [sys.executable, script, *arguments],
         cwd=REPO,
-        env=without_credentials(),
+        env=env or without_credentials(),
         capture_output=True,
         text=True,
         timeout=120,
@@ -408,6 +408,17 @@ def test_an_agent_without_credentials_exits_1_with_the_fix(script):
     assert finished.returncode == 1, finished.stderr
     assert finished.stderr.splitlines()[-1] == NO_CREDENTIALS
     assert "Traceback" not in finished.stderr
+
+
+@pytest.mark.parametrize("script", ["02-agentic-rag/agent.py", "03-aurora-ml/agent.py"])
+def test_an_agent_without_a_region_exits_1_with_the_region_fix_and_no_traceback(script):
+    env = without_credentials()
+    del env["AWS_REGION"]
+
+    finished = run_lab(script, "What is Amazon Aurora?", env=env)
+
+    assert finished.returncode == 1, finished.stderr
+    assert finished.stderr == f"{bedrock.NO_REGION}\n"
 
 
 def test_ingest_without_credentials_stops_with_the_fix_and_stores_nothing(catalog_db):
