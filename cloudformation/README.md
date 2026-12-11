@@ -64,16 +64,16 @@ The workshop's Self-Paced Setup page estimates 25 to 40 minutes. Wait for `CREAT
 
 | Output | What it is |
 | --- | --- |
-| `CodeEditorURL` | The Code Editor address. Open it in a browser. |
-| `CodeEditorUsername` | The Code Editor user name, `participant`. |
-| `CodeEditorPassword` | The Code Editor password. |
+| `CodeEditorURL` | The Code Editor URL, with your sign-in token. Open it in a browser. |
+| `CodeEditorUsername` | The user name for Code Editor, `participant`. |
+| `CodeEditorPassword` | The password for Code Editor. |
 | `APGClusterEndpoint` | The Aurora PostgreSQL cluster endpoint. |
-| `DatabaseSecretName` | The Secrets Manager secret with the database credentials, `apgpg-pgvector-secret`. |
-| `McpReaderSecretArn` | The secret of the read-only `mcp_reader` login. Lab 4 reads it as `MCP_READER_SECRET_ARN`. |
-| `KnowledgeBaseBucket` | The bucket you upload the PostgreSQL 16 release notes to in Lab 2. |
-| `KnowledgeBaseRoleArn` | The service role you choose when you create the Lab 2 Knowledge Base. |
-| `LakeBucket` | The bucket for the Lab 4 order history in Parquet. Lab 4 reads it as `LAKE_BUCKET`. |
-| `Region` | The Region the stack runs in. |
+| `DatabaseSecretName` | The name of the Secrets Manager secret that holds the database credentials, `apgpg-pgvector-secret`. |
+| `McpReaderSecretArn` | The ARN of the Secrets Manager secret that holds the read-only `mcp_reader` login for Lab 4. Lab 4 reads it as `MCP_READER_SECRET_ARN`. |
+| `KnowledgeBaseBucket` | The S3 bucket that holds the documents for the Lab 2 Knowledge Base. You upload the PostgreSQL 16 release notes to it in Lab 2. |
+| `KnowledgeBaseRoleArn` | The service role for the Lab 2 Knowledge Base. |
+| `LakeBucket` | The S3 bucket for the Lab 4 order history (Parquet files). Lab 4 reads it as `LAKE_BUCKET`. |
+| `Region` | The AWS Region of the workshop resources. |
 | `AccountID` | The AWS account ID. |
 
 In Code Editor, the workshop's setup script writes these values to `~/.workshop/pg-env.sh`, so you

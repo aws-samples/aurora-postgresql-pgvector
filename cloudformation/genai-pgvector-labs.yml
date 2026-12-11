@@ -277,57 +277,57 @@ Resources:
 Outputs:
   # Code Editor Outputs for Participants
   CodeEditorURL:
-    Description: Code Editor IDE URL - Full URL to access VS Code in browser
+    Description: Code Editor URL, with your sign-in token
     Value: !GetAtt CodeEditorStack.Outputs.URL
     Export:
       Name: CodeEditorURL
 
   CodeEditorUsername:
-    Description: Code Editor Username - Use this to login to VS Code
+    Description: User name for Code Editor
     Value: !GetAtt CodeEditorStack.Outputs.Username
     Export:
       Name: CodeEditorUsername
 
   CodeEditorPassword:
-    Description: Code Editor Password - Use this to login to VS Code
+    Description: Password for Code Editor
     Value: !GetAtt CodeEditorStack.Outputs.Password
     Export:
       Name: CodeEditorPassword
 
   # Database Outputs
   APGClusterEndpoint:
-    Description: Aurora PostgreSQL Cluster Endpoint - Use this to connect to the database
+    Description: Aurora PostgreSQL cluster endpoint
     Value: !GetAtt APGStack.Outputs.APGClusterEP
     Export:
       Name: APGClusterEP
 
   DatabaseSecretName:
-    Description: Secrets Manager Secret Name containing database credentials
+    Description: Name of the Secrets Manager secret that holds the database credentials
     Value: apgpg-pgvector-secret
     Export:
       Name: DBSecretName
 
   McpReaderSecretArn:
-    Description: Secrets Manager Secret ARN of the read-only mcp_reader login for lab 4
+    Description: ARN of the Secrets Manager secret that holds the read-only mcp_reader login for Lab 4
     Value: !GetAtt APGStack.Outputs.McpReaderSecretArn
 
   KnowledgeBaseBucket:
-    Description: S3 bucket for the Bedrock Knowledge Bases lab
+    Description: S3 bucket that holds the documents for the Lab 2 Knowledge Base
     Value: !Ref BedrockKB
 
   KnowledgeBaseRoleArn:
-    Description: Service role to choose when creating the lab 2 Knowledge Base
+    Description: Service role for the Lab 2 Knowledge Base
     Value: !GetAtt APGStack.Outputs.KnowledgeBaseRoleArn
 
   LakeBucket:
-    Description: S3 bucket for the lab 4 order history (Parquet files)
+    Description: S3 bucket for the Lab 4 order history (Parquet files)
     Value: !Ref LakeBucket
 
   # Helper Information
   Region:
-    Description: AWS Region where resources are deployed
+    Description: AWS Region of the workshop resources
     Value: !Ref AWS::Region
 
   AccountID:
-    Description: AWS Account ID
+    Description: AWS account ID
     Value: !Ref AWS::AccountId
