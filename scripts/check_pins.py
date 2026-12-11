@@ -492,13 +492,26 @@ def sdk_banned(relative):
     return relative in SDK_BANNED_FILES or relative.startswith(SDK_BANNED_PREFIXES)
 
 
+def allowed_model(line, match):
+    """Return True for an allowed model ID, or for the foundation model of a pinned global profile.
+
+    An IAM policy for a global inference profile also names the model behind it, as
+    ``foundation-model/<id>`` in a Bedrock ARN, so only that form of the ID is allowed.
+    """
+    found = match.group(0)
+    if found in ALLOWED_MODEL_IDS:
+        return True
+    return (line[:match.start()].endswith(":foundation-model/")
+            and f"global.{found}" in ALLOWED_MODEL_IDS)
+
+
 def model_problems(where, line):
     """Return a problem for each model ID on the line that is not allowed."""
     problems = []
     for match in MODEL_ID.finditer(line):
         if line[match.end():match.end() + 1] == "*":
             continue
-        if match.group(0) not in ALLOWED_MODEL_IDS:
+        if not allowed_model(line, match):
             problems.append(f"{where}: model ID {match.group(0)} is not allowed")
     return problems
 

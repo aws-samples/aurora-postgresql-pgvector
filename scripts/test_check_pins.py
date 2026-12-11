@@ -225,6 +225,38 @@ def test_scanned_paths_cover_python_project_files():
         assert name not in module.SCANNED_PATHS
 
 
+# --- model IDs in IAM policies ----------------------------------------------------------------
+
+SONNET_PROFILE_ARN = (
+    "arn:aws:bedrock:<Region>:<account-id>:inference-profile/global.anthropic.claude-sonnet-5-5"
+)
+
+
+@pytest.mark.parametrize("resource", [
+    "arn:aws:bedrock:<Region>::foundation-model/anthropic.claude-sonnet-5-5",
+    "arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5",
+    SONNET_PROFILE_ARN,
+])
+def test_a_pinned_global_profile_and_its_foundation_model_arn_pass(checker, tmp_path, resource):
+    """IAM for a global inference profile names the model behind it as foundation-model/<id>."""
+    line = f'"Resource": "{resource}"\n'
+
+    assert problems_for(checker, tmp_path, "README.md", line) == []
+
+
+@pytest.mark.parametrize(("line", "found"), [
+    ('"Resource": "arn:aws:bedrock:::foundation-model/anthropic.claude-opus-5-5"\n',
+     "anthropic.claude-opus-5-5"),
+    ("model_id = 'anthropic.claude-sonnet-5-5'\n", "anthropic.claude-sonnet-5-5"),
+    ("see foundation-model/amazon.titan-embed-text-v1\n", "amazon.titan-embed-text-v1"),
+])
+def test_a_foundation_model_id_outside_a_pinned_profile_arn_is_flagged(
+    checker, tmp_path, line, found
+):
+    assert problems_for(checker, tmp_path, "README.md", line) == [
+        f"{LAB}/README.md:1: model ID {found} is not allowed"]
+
+
 # --- data directories -------------------------------------------------------------------------
 
 DATA_DIRECTORY_CODE = [
