@@ -1,0 +1,88 @@
+# The look of the lab apps (Labs 2-6). Streamlit reads this file from the working directory,
+# which is the repository root for every lab. The workshop box sets the port, the base URL
+# path, headless mode and usage statistics through STREAMLIT_* environment variables.
+#
+# There is no theme.base: the light and dark themes are both defined, the visitor's system
+# setting picks one, and Settings in the app menu lets them switch.
+
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "viewer"
+
+[theme]
+font = "IBM Plex Sans, sans-serif"
+codeFont = "IBM Plex Mono, monospace"
+headingFontWeights = 600
+baseFontSize = 15
+baseRadius = "6px"
+showSidebarBorder = true
+
+# The fonts are served from each lab's static folder, a link to workshop_common/static.
+# Their versions and hashes are pinned in workshop_common/pins.py.
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-Regular-Latin1.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-Medium-Latin1.woff2"
+weight = 500
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-SemiBold-Latin1.woff2"
+weight = 600
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/fonts/IBMPlexMono-Regular-Latin1.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/fonts/IBMPlexMono-Medium-Latin1.woff2"
+weight = 500
+style = "normal"
+
+[theme.light]
+primaryColor = "#1F5F8B"
+backgroundColor = "#F6F8FA"
+secondaryBackgroundColor = "#ECF1F5"
+textColor = "#18232E"
+borderColor = "#D5DDE5"
+linkColor = "#1F5F8B"
+blueColor = "#1F5F8B"
+blueTextColor = "#174A6E"
+blueBackgroundColor = "#E3EEF7"
+orangeTextColor = "#7A4600"
+orangeBackgroundColor = "#FBEFD9"
+grayTextColor = "#52606D"
+
+[theme.light.sidebar]
+backgroundColor = "#ECF1F5"
+secondaryBackgroundColor = "#FFFFFF"
+
+[theme.dark]
+primaryColor = "#6AA9D8"
+backgroundColor = "#111B24"
+secondaryBackgroundColor = "#1A2733"
+textColor = "#E2E8EE"
+borderColor = "#2A3A48"
+linkColor = "#9CC8EA"
+blueColor = "#6AA9D8"
+blueTextColor = "#9CC8EA"
+blueBackgroundColor = "#1C3347"
+orangeTextColor = "#F2B866"
+orangeBackgroundColor = "#3A2A12"
+grayTextColor = "#9AA8B5"
+
+[theme.dark.sidebar]
+backgroundColor = "#16212C"
+secondaryBackgroundColor = "#1A2733"
