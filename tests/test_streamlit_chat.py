@@ -448,10 +448,28 @@ def test_only_the_static_css_goes_through_st_html_never_the_question_or_the_answ
         view = streamlit_chat.ToolCallView(Shown(), phrases={"t": ("Searching", "query")})
         return streamlit_chat.stream_answer(agent, question, calls_box, answer_box, view)
 
-    streamlit_chat.ask(page.st, MarkupAgent(), "<i>user</i>", [], stream)
+    page.st.session_state = {streamlit_chat.PENDING_KEY: "<i>user</i>"}
 
-    assert page.st.html.call_args_list == [call(BREATHING_CSS)]
+    streamlit_chat.take_question(
+        page.st,
+        "Ask",
+        lambda question: streamlit_chat.ask(page.st, MarkupAgent(), question, [], stream),
+    )
+
+    assert page.st.html.call_args_list == [call(streamlit_chat.CHAT_CSS)]
     assert page.answer_area() == ("<b>model</b> <script>x</script>", None)
+
+
+@pytest.mark.parametrize("pending", [None, "How many?"], ids=["idle", "answering"])
+def test_the_static_css_is_drawn_first_on_every_run_so_a_turn_never_waits_for_it(fake_st, pending):
+    fake_st.session_state = {} if pending is None else {streamlit_chat.PENDING_KEY: pending}
+
+    streamlit_chat.take_question(fake_st, "Ask", lambda question: None)
+
+    assert fake_st.mock_calls[0] == call.html(streamlit_chat.CHAT_CSS)
+    assert fake_st.html.call_count == 1
+    assert BREATHING_CSS in streamlit_chat.CHAT_CSS
+    assert streamlit_chat.WAIT_INPUT_CSS in streamlit_chat.CHAT_CSS
 
 
 def test_the_latest_answer_is_replayed_as_its_turn_ended_and_earlier_answers_closed(fake_st):

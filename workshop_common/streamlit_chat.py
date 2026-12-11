@@ -12,7 +12,8 @@ second question cannot rerun the script and stop the turn.
 
 After Stop, Streamlit refuses every write, so what a stopped turn drew stays. The static CSS
 therefore reads the state Streamlit 1.68 sets on the app root (``data-test-script-state``):
-the live label and the disabled input show only while the script runs.
+the live label and the disabled input show only while the script runs. ``take_question`` draws
+that CSS (``CHAT_CSS``) on every run, so it is in place before a turn draws its first frame.
 """
 
 import asyncio
@@ -48,6 +49,7 @@ WAIT_INPUT_CSS = f"""<style>
   display: none;
 }}
 </style>"""
+CHAT_CSS = BREATHING_CSS + WAIT_INPUT_CSS
 PENDING_KEY = "pgv-pending-question"
 FAILED_KEY = "pgv-failed-turn"
 
@@ -334,7 +336,6 @@ def ask(
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(question)
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
-        st.html(BREATHING_CSS)
         calls_box = st.container()
         answer = LiveAnswer(st)
         if first_label is not None:
@@ -373,19 +374,20 @@ def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
     While the question is answered, a disabled input with ``WAIT`` as its placeholder stands in
     for the chat input, which stays on the page under ``WAIT_INPUT_CSS``. The CSS shows the
     disabled one only while the script runs, so after Stop, when no write can reach the page,
-    the chat input is back at once.
+    the chat input is back at once. ``CHAT_CSS`` is drawn first on every run: drawn with the
+    turn, it would land a frame after the inputs and the live label it styles.
 
     Args:
         st: The ``streamlit`` module.
         placeholder: The input's placeholder while no turn runs.
         answer: Answers one question: shows it, streams the answer and records the turn.
     """
+    st.html(CHAT_CSS)
     question = st.session_state.pop(PENDING_KEY, None)
     if question is None:
         _show_failed_turn(st)
         _question_input(st, placeholder)
         return
-    st.html(WAIT_INPUT_CSS)
     _question_input(st, placeholder)
     st.chat_input(WAIT, key=WAIT_KEY, disabled=True)
     answer(question)
