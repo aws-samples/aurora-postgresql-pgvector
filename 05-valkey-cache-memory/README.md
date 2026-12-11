@@ -5,8 +5,8 @@
 This lab puts Amazon ElastiCache for Valkey in front of and behind a travel agent:
 
 - A semantic cache answers a question that is similar to an earlier one without calling the
-  model. "How do I get from the airport to the city?" and "What is the best way to travel from
-  the airport into town?" find the same stored answer.
+  model. After "How do I get from Sydney Airport to the city?", the question "What are my options
+  for getting from Sydney Airport to the city?" finds the same stored answer.
 - Agent memory keeps the conversation in Valkey. Build the agent again with the same session ID,
   from another terminal or after a restart, and it continues where it stopped.
 
@@ -147,14 +147,19 @@ Run every command from the repository root, in a terminal that has the database 
    uv run streamlit run 05-valkey-cache-memory/app.py
    ```
 
-   Ask a question, then ask it again in other words. Every turn lists the cache check:
+   Ask "How do I get from Sydney Airport to the city?", then "What are my options for getting
+   from Sydney Airport to the city?". Every turn lists the cache check:
 
    - `miss, nearest stored question at similarity <n> (needs 0.90), <t> ms`: no stored question
      was similar enough. The agent answers (a few seconds) and its final text is stored for one
-     hour.
+     hour. The first question is a miss.
    - `hit, similarity <n>, <t> ms`: a stored question matched. The stored answer appears at once
-     and the model is not called. For a paraphrase, look for a hit with a similarity at or above
-     0.90; the value depends on the wording.
+     and the model is not called. The second question is a hit, at about 0.95.
+
+   Then ask "Once I land in Sydney, how do I get downtown?". It means the same, but it is a miss,
+   at about 0.73: Titan Text Embeddings V2 weighs the key words, the places and the airport,
+   heavily. Rewording that keeps them hits, and rewording that replaces them can miss. [How the
+   semantic cache works](#how-the-semantic-cache-works) lists more of what we measured.
 
    The sidebar shows the session ID. "New conversation" starts a new session.
 
@@ -210,9 +215,23 @@ FT.CREATE semantic_cache ON HASH PREFIX 1 cache: SCHEMA
   a miss otherwise. Either way the result carries the nearest stored question's similarity, so the
   app can show how close a miss was. The answer is stored in the hash but is not an index field.
 
-Choose the threshold by what a wrong hit costs. At 0.90 a paraphrase hits and a different
-question misses. A lower threshold hits more often and sometimes returns the answer to a
-different question.
+Titan Text Embeddings V2 weighs the key words of a question, here the places and the airport,
+heavily. Rewording that keeps them scores high and hits. Rewording that replaces them can miss,
+even when it means the same thing. With "How do I get from Sydney Airport to the city?" stored,
+we measured these similarities with `workshop_common.bedrock.embed`:
+
+| Asked next | Similarity | At 0.90 |
+| --- | --- | --- |
+| What are my options for getting from Sydney Airport to the city? | 0.946 | hit |
+| Once I land in Sydney, how do I get downtown? | 0.734 | miss, though it means the same |
+| What food should I try in Sydney? | 0.279 | miss |
+| How do I get from the city to Sydney Airport? | 0.977 | hit, and a wrong one: it returns the answer for the opposite trip |
+| How do I get from Melbourne Airport to the city? | 0.749 | miss |
+
+No threshold separates the two trips: the wrong hit scores higher than the right one. Choose the
+threshold by what a wrong hit costs. A lower threshold hits more rewordings and returns the
+answer to a different question more often. A higher one misses more rewordings. The lab uses
+0.90.
 
 The cache is keyed by the text of the question and is shared by every session. It suits
 self-contained questions. A follow-up such as "What food should I try there?" depends on the
