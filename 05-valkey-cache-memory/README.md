@@ -56,9 +56,14 @@ After you create the cache and export `VALKEY_HOST`, it prints:
 ```text
 ✅ Database: the settings are loaded and the database answers.
 ✅ AWS Region: us-west-2.
-✅ Lab 5 Valkey cache: VALKEY_HOST is set.
+✅ Lab 5 Valkey cache: VALKEY_HOST is set and the cache answers.
 Ready for Lab 5.
 ```
+
+The check sends the cache one PING over TLS. When the cache does not answer within 5 seconds or
+refuses the connection, the line is a ❌ with the reason and what to check. A cache created in the
+last few minutes can refuse connections for a minute or two after it reports available, so wait
+and run the check again.
 
 ## Run it
 

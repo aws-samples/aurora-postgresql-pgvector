@@ -9,8 +9,9 @@ The lines come from the same ``{"error", "fix"}`` checks the agents' tools run, 
 the tools say the same thing.
 
 The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
-an hourglass does not fail it. It reads the environment and opens one database connection. It
-calls no AWS service and starts no MCP server.
+an hourglass does not fail it. It reads the environment and opens one database connection, and
+for Labs 5 and 6 it sends the Valkey cache one PING. It calls no AWS service and starts no MCP
+server.
 """
 
 import argparse
@@ -28,7 +29,7 @@ from workshop_common.tools.kb import NO_KB_ID, kb_problem
 from workshop_common.tools.products import products_problem
 from workshop_common.tools.rag import NO_DOCUMENTS_TABLE, documents_problem
 from workshop_common.valkey_connection import NO_HOST as NO_VALKEY_HOST
-from workshop_common.valkey_connection import settings_problem as valkey_problem
+from workshop_common.valkey_connection import cache_problem
 
 PASS = "✅"
 FAIL = "❌"
@@ -121,7 +122,10 @@ def in_database(
 def in_environment(
     check: Callable[[], Problem | None], found: str
 ) -> Callable[[Connection], Outcome]:
-    """Return a check that runs ``check``, which reads only environment variables."""
+    """Return a check that runs ``check`` without the database connection.
+
+    ``check`` reads environment variables; the Valkey check also sends the cache one PING.
+    """
     return lambda _db: check() or found
 
 
@@ -155,7 +159,7 @@ ORDERS = Prerequisite(
 )
 VALKEY = Prerequisite(
     "Lab 5 Valkey cache",
-    in_environment(valkey_problem, "VALKEY_HOST is set"),
+    in_environment(cache_problem, "VALKEY_HOST is set and the cache answers"),
     absent_error=NO_VALKEY_HOST,
 )
 

@@ -3,14 +3,17 @@
 The workshop pages quote the all-pass output, so these tests pin it line by line.
 """
 
+import os
 import re
+import socket
 import subprocess
 import sys
+import time
 
 import psycopg
 import pytest
 
-from workshop_common import check
+from workshop_common import check, valkey_connection
 from workshop_common.db import connect
 
 PASS, FAIL, WARN, WAIT = "\u2705", "\u274c", "\u26a0\ufe0f", "\u23f3"
@@ -22,7 +25,7 @@ KNOWLEDGE_BASE = f"{PASS} Lab 2 Knowledge Base: KB_ID is set."
 MCP = f"{PASS} Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set."
 LAKE = f"{PASS} Lab 4 lake bucket: LAKE_BUCKET is set."
 ORDERS = f"{PASS} Lab 4 orders and reader role: the orders are seeded and mcp_reader exists."
-VALKEY = f"{PASS} Lab 5 Valkey cache: VALKEY_HOST is set."
+VALKEY = f"{PASS} Lab 5 Valkey cache: VALKEY_HOST is set and the cache answers."
 ALL_PASS = {
     1: [DATABASE, REGION, "Ready for Lab 1."],
     2: [DATABASE, REGION, DOCUMENTS, KNOWLEDGE_BASE, "Ready for Lab 2."],
@@ -39,7 +42,7 @@ ALL_PASS = {
         "are set.",
         f"{PASS} Lab 4 orders and reader role (optional): the orders are seeded and mcp_reader "
         "exists.",
-        f"{PASS} Lab 5 Valkey cache (optional): VALKEY_HOST is set.",
+        f"{PASS} Lab 5 Valkey cache (optional): VALKEY_HOST is set and the cache answers.",
         "Ready for Lab 6.",
     ],
 }
@@ -90,9 +93,30 @@ WORKSHOP_ENV = {
 }
 
 
+REAL_VALKEY_CLIENT = valkey_connection.valkey_client
+# The Valkey the tests run against (CI's container), plain text, before a test changes the setting.
+LOCAL_VALKEY = (os.environ.get("VALKEY_HOST"), os.environ.get("VALKEY_PORT", "6379"))
+
+
+class AnsweringCache:
+    """The cluster client of a cache that answers every PING."""
+
+    def ping(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        """Nothing to close."""
+
+
 @pytest.fixture
-def workshop_env(monkeypatch):
-    """Set every value ``pg-env.sh`` and the labs' tasks export."""
+def answering_cache(monkeypatch):
+    """Answer the check's PING to ``VALKEY_HOST`` without a network call."""
+    monkeypatch.setattr(valkey_connection, "valkey_client", lambda **_: AnsweringCache())
+
+
+@pytest.fixture
+def workshop_env(monkeypatch, answering_cache):
+    """Set every value ``pg-env.sh`` and the labs' tasks export, with a cache that answers."""
     for name, value in WORKSHOP_ENV.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("VALKEY_PORT", raising=False)
@@ -327,6 +351,87 @@ def test_a_cache_with_a_port_that_is_not_a_port_is_a_cross_with_the_port_fix(
         "Fix: Set it to the cache's port: export VALKEY_PORT=6379."
     )
     assert lines[-1] == f"Not ready for Lab 5. Fix each {FAIL} line, then run this check again."
+
+
+WAIT_FOR_A_NEW_CACHE = (
+    "A cache created in the last few minutes can refuse connections for a minute or two after "
+    "it reports available, so wait and try again."
+)
+
+
+@pytest.fixture
+def cache_at(monkeypatch):
+    """Return a function that points the check's real TLS client at ``host:port``."""
+
+    def point(host: str, port: int | str) -> None:
+        monkeypatch.setattr(valkey_connection, "valkey_client", REAL_VALKEY_CLIENT)
+        monkeypatch.setenv("VALKEY_HOST", host)
+        monkeypatch.setenv("VALKEY_PORT", str(port))
+
+    return point
+
+
+@pytest.mark.parametrize(("lab", "shown"), [("5", (FAIL, 2, 1)), ("6", (WARN, 7, 0))])
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_cache_that_refuses_connections_is_a_cross_in_lab_5_and_a_warning_in_lab_6(
+    cache_at, capsys, lab, shown
+):
+    mark, index, code = shown
+    cache_at("127.0.0.1", 1)
+
+    returned, lines = run(lab, capsys)
+
+    suffix = " (optional)" if mark == WARN else ""
+    assert returned == code
+    assert lines[index].startswith(
+        f"{mark} Lab 5 Valkey cache{suffix}: Could not reach Valkey at 127.0.0.1:1: "
+    )
+    assert "Connection refused. Fix: " in lines[index]
+    assert lines[index].endswith(f"Fix: {valkey_connection.NETWORK_HINT}")
+    assert valkey_connection.NETWORK_HINT.endswith(f" {WAIT_FOR_A_NEW_CACHE}")
+
+
+@pytest.fixture
+def silent_port():
+    """Yield the port of a local listener that takes connections and never sends a byte.
+
+    The kernel completes the TCP handshake from the listen backlog, so the client connects and
+    then waits for the TLS handshake, as with a plain-text server or a cache that is not ready.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        yield listener.getsockname()[1]
+
+
+@pytest.mark.usefixtures("workshop_env")
+def test_a_cache_that_never_answers_is_a_cross_within_the_ping_timeout(
+    cache_at, silent_port, capsys
+):
+    cache_at("127.0.0.1", silent_port)
+
+    started = time.monotonic()
+    code, lines = run("5", capsys)
+    elapsed = time.monotonic() - started
+
+    assert code == 1
+    assert lines[2].startswith(
+        f"{FAIL} Lab 5 Valkey cache: Could not reach Valkey at 127.0.0.1:{silent_port}: Timeout "
+    )
+    assert elapsed < 7, elapsed
+
+
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_cache_that_answers_the_ping_is_a_check_mark(monkeypatch, cache_at, capsys):
+    host, port = LOCAL_VALKEY
+    if not host:
+        pytest.skip("needs Valkey: set VALKEY_HOST")
+    cache_at(host, port)
+    monkeypatch.setattr(
+        valkey_connection,
+        "valkey_client",
+        lambda **options: REAL_VALKEY_CLIENT(tls=False, **options),
+    )
+
+    assert run("5", capsys) == (0, ALL_PASS[5])
 
 
 @pytest.mark.usefixtures("absent_reader_role", "workshop_env", "no_outside_calls")
