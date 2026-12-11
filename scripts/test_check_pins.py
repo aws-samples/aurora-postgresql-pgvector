@@ -1650,6 +1650,79 @@ def test_the_real_workflows_pin_every_action_to_a_commit_with_its_release_tag():
     assert load_checker().check_workflow_pins() == []
 
 
+CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+OLD_CHECKOUT_SHA = "11d5960a326750d5838078e36cf38b85af677262"
+
+
+def jobs_on(*runners: str, checkout: tuple[str, ...] = ()) -> str:
+    """Return a workflow with one job per runner, each checking out with its SHA, if given."""
+    jobs = []
+    for number, runner in enumerate(runners):
+        steps = f"      - uses: actions/checkout@{checkout[number]} # v7.0.1\n" if checkout else ""
+        jobs.append(f"  job{number}:\n    runs-on: {runner}\n    steps:\n{steps}"
+                    "      - run: echo hi\n")
+    return "jobs:\n" + "".join(jobs)
+
+
+def test_jobs_on_the_runner_image_pass(checker, tmp_path):
+    write(tmp_path, CI_PATH, jobs_on(checker.RUNNER_IMAGE, checker.RUNNER_IMAGE))
+
+    assert collected(checker, tmp_path) == []
+
+
+@pytest.mark.parametrize("runner", ["ubuntu-latest", "ubuntu-24.04", "'ubuntu-latest'"])
+def test_a_job_reverted_to_another_runner_is_flagged(checker, tmp_path, runner):
+    write(tmp_path, CI_PATH, jobs_on(checker.RUNNER_IMAGE, runner))
+
+    assert collected(checker, tmp_path) == [
+        f"{CI_PATH}:7: runs-on must be {checker.RUNNER_IMAGE}, not {runner.strip(chr(39))}"]
+
+
+@pytest.mark.parametrize("label", ["ubuntu-latest", "macos-latest", "windows-latest"])
+def test_a_latest_runner_label_anywhere_in_a_workflow_is_flagged(checker, tmp_path, label):
+    matrix = f"    strategy:\n      matrix:\n        os: [{label}]\n"
+    workflow = jobs_on(checker.RUNNER_IMAGE).replace("    steps:", f"{matrix}    steps:")
+    write(tmp_path, CI_PATH, workflow)
+
+    assert collected(checker, tmp_path) == [
+        f"{CI_PATH}:6: {label} moves to a new runner image without notice; "
+        f"run on {checker.RUNNER_IMAGE}"]
+
+
+def test_an_action_pinned_to_two_shas_across_jobs_is_flagged(checker, tmp_path):
+    runner = checker.RUNNER_IMAGE
+    write(tmp_path, CI_PATH, jobs_on(runner, runner, checkout=(CHECKOUT_SHA, OLD_CHECKOUT_SHA)))
+
+    assert collected(checker, tmp_path) == [
+        f"{CI_PATH}:10: actions/checkout@{OLD_CHECKOUT_SHA} differs from {CI_PATH}:5, which "
+        f"uses {CHECKOUT_SHA}; use one SHA per action"]
+
+
+def test_an_action_pinned_to_two_shas_across_workflows_is_flagged(checker, tmp_path):
+    runner = checker.RUNNER_IMAGE
+    write(tmp_path, CI_PATH, jobs_on(runner, checkout=(CHECKOUT_SHA,)))
+    write(tmp_path, ".github/workflows/release.yml", jobs_on(runner, checkout=(OLD_CHECKOUT_SHA,)))
+
+    assert collected(checker, tmp_path) == [
+        f".github/workflows/release.yml:5: actions/checkout@{OLD_CHECKOUT_SHA} differs from "
+        f"{CI_PATH}:5, which uses {CHECKOUT_SHA}; use one SHA per action"]
+
+
+def test_the_real_workflows_run_every_job_on_the_runner_image_with_one_sha_per_action():
+    checker = load_checker()
+    text = (REPO / CI_PATH).read_text(encoding="utf-8")
+    jobs = re.findall(r"^  [\w-]+:\n", text.split("\njobs:\n", 1)[1], re.MULTILINE)
+    runners = re.findall(r"^\s*runs-on:\s*(\S+)", text, re.MULTILINE)
+    shas = {}
+    for name, sha in re.findall(r"uses:\s*([^@\s]+)@([0-9a-f]{40})", text):
+        shas.setdefault(name, set()).add(sha)
+
+    assert len(runners) == len(jobs) > 0
+    assert set(runners) == {checker.RUNNER_IMAGE}
+    assert all(len(found) == 1 for found in shas.values()), shas
+    assert checker.check_workflow_pins() == []
+
+
 def test_dependabot_watches_the_github_actions():
     config = (REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8")
 

@@ -613,6 +613,11 @@ TABLE_ROW = re.compile(r"^\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$")
 TABLE_RULE = re.compile(r"^[\s:-]+$")
 ACTION_REFERENCE = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?([^\s\"'@#]+)@([^\s\"'#]+)")
 FULL_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+# The image every CI job runs on. GitHub moves its -latest labels to a new image on its own
+# calendar; run 48733793127 (e5fa348, December 2026) logged "Image: ubuntu-26.04" in every job.
+RUNNER_IMAGE = "ubuntu-26.04"
+RUNS_ON = re.compile(r"^\s*runs-on:\s*[\"']?([^\s\"'#]+)")
+LATEST_RUNNER = re.compile(r"(?<![\w.-])[a-z]+-latest(?![\w.-])")
 
 
 def pgvector_image():
@@ -650,9 +655,43 @@ def action_problems(where, line):
             "with the tag in a comment"]
 
 
-def check_workflow_pins():
-    """Return problems for the pgvector image, uv and action references in every workflow."""
+def runner_problems(where, line):
+    """Return a problem for a ``runs-on`` other than ``RUNNER_IMAGE``, or for a -latest label."""
+    found = RUNS_ON.match(line)
+    if found:
+        if found.group(1) == RUNNER_IMAGE:
+            return []
+        return [f"{where}: runs-on must be {RUNNER_IMAGE}, not {found.group(1)}"]
+    return [
+        f"{where}: {label.group(0)} moves to a new runner image without notice; "
+        f"run on {RUNNER_IMAGE}"
+        for label in LATEST_RUNNER.finditer(line)
+    ]
+
+
+def action_sha_problems(references):
+    """Return a problem for each use of an action at another SHA than its first use.
+
+    Args:
+        references: ``(where, action, sha)`` for each action used by a full SHA, in file order.
+    """
+    first = {}
     problems = []
+    for where, action, sha in references:
+        first_where, first_sha = first.setdefault(action, (where, sha))
+        if sha != first_sha:
+            problems.append(f"{where}: {action}@{sha} differs from {first_where}, which uses "
+                            f"{first_sha}; use one SHA per action")
+    return problems
+
+
+def check_workflow_pins():
+    """Return problems for the pgvector image, uv, runner and action references in workflows.
+
+    Every job runs on ``RUNNER_IMAGE``, and each action is used at one SHA in every workflow.
+    """
+    problems = []
+    references = []
     for path in workflow_files():
         relative = relative_path(path)
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
@@ -660,7 +699,11 @@ def check_workflow_pins():
             problems.extend(pgvector_image_problems(where, line))
             problems.extend(uv_pin_problems(where, line))
             problems.extend(action_problems(where, line))
-    return problems
+            problems.extend(runner_problems(where, line))
+            found = ACTION_REFERENCE.match(line)
+            if found and FULL_COMMIT_SHA.fullmatch(found.group(2)):
+                references.append((where, found.group(1), found.group(2)))
+    return problems + action_sha_problems(references)
 
 
 def readme_line_problems(where, line):
