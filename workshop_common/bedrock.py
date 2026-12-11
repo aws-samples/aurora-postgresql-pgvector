@@ -188,7 +188,8 @@ def region_or_exit() -> str:
     """Return ``region()``, or end the command with ``NO_REGION`` on stderr and exit status 1.
 
     For a command line that would otherwise reach ``region()`` inside ``agent_model`` and stop
-    with a traceback; the apps show the same one line.
+    with a traceback. The apps show the same line on the page with
+    ``streamlit_chat.region_or_error``.
     """
     try:
         return region()

@@ -75,6 +75,8 @@ def current_agent():
     if agent is not None:
         return agent
     session_id = st.session_state.setdefault("session_id", uuid.uuid4().hex)
+    if streamlit_chat.region_or_error(st) is None:
+        return None
     try:
         with st.spinner(CHECKING_VALKEY):
             memory = open_memory(session_id)

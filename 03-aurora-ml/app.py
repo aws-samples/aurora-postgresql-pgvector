@@ -45,8 +45,10 @@ def sidebar() -> None:
 
 
 def current_agent():
-    """Return the session's agent, built on first use."""
+    """Return the session's agent, built on first use; show the fix and return None if no Region."""
     if "agent" not in st.session_state:
+        if streamlit_chat.region_or_error(st) is None:
+            return None
         st.session_state["agent"] = build_agent()
     return st.session_state["agent"]
 
@@ -106,6 +108,8 @@ def main() -> None:
     streamlit_ui.page_header(st, 3, TITLE, CAPTION)
     sidebar()
     agent = current_agent()
+    if agent is None:
+        return
     transcript = st.session_state.setdefault("transcript", [])
     streamlit_chat.replay_transcript(st, transcript, show_tool_calls)
     streamlit_chat.take_question(

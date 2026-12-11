@@ -31,6 +31,8 @@ def current_agent():
     """Return the session's agent, built on first use; show the problem and return None if not."""
     if "agent" in st.session_state:
         return st.session_state["agent"]
+    if streamlit_chat.region_or_error(st) is None:
+        return None
     agent = start_agent()
     if isinstance(agent, dict):
         st.error(f"{agent['error']}\n\n{agent['fix']}")

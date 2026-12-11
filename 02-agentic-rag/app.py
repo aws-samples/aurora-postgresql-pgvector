@@ -103,10 +103,15 @@ def ingest_upload(conn: psycopg.Connection, upload) -> None:
 
 
 def current_agent(use_kb: bool):
-    """Return the session's agent, rebuilt with the same history when the toggle changes."""
+    """Return the session's agent, rebuilt with the same history when the toggle changes.
+
+    With no AWS Region set, it shows the fix and returns None.
+    """
     previous = st.session_state.get("agent")
     if previous is not None and st.session_state["agent_kb"] == use_kb:
         return previous
+    if streamlit_chat.region_or_error(st) is None:
+        return None
     agent = build_agent(with_kb=use_kb)
     if previous is not None:
         agent.messages = previous.messages
@@ -195,6 +200,8 @@ def main() -> None:
     streamlit_ui.page_header(st, 2, TITLE, CAPTION)
     use_kb = sidebar()
     agent = current_agent(use_kb)
+    if agent is None:
+        return
     transcript = st.session_state.setdefault("transcript", [])
     streamlit_chat.replay_transcript(st, transcript, show_tool_calls)
     streamlit_chat.take_question(

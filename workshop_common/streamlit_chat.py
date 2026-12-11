@@ -35,6 +35,7 @@ from strands.hooks import (
 )
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
+from workshop_common.bedrock import region
 from workshop_common.streamlit_ui import (
     ASSISTANT_AVATAR,
     BREATHING_CSS,
@@ -70,6 +71,20 @@ PENDING_KEY = "pgv-pending-question"
 FAILED_KEY = "pgv-failed-turn"
 
 StreamAnswer = Callable[[Any, str, Any, Any], Awaitable[tuple[str, list[dict]]]]
+
+
+def region_or_error(st) -> str | None:
+    """Return the AWS Region, or show ``bedrock.NO_REGION`` as an error and return None.
+
+    The apps' counterpart of ``bedrock.region_or_exit``: each app calls it before it builds its
+    agent, whose model needs the Region, so a missing Region shows as one line with its fix
+    instead of a traceback, and before anything else is checked or started.
+    """
+    try:
+        return region()
+    except RuntimeError as error:
+        st.error(str(error))
+        return None
 
 
 class ShowToolCalls(Protocol):
