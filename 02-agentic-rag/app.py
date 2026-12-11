@@ -12,10 +12,12 @@ into Aurora.
 
 import psycopg
 import streamlit as st
+from botocore.exceptions import BotoCoreError, ClientError
 
 from agent import build_agent
 from ingest import UnreadableDocumentError, ensure_schema, ingest_pdf
 from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.bedrock import aws_failure
 from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
@@ -32,6 +34,10 @@ MODEL_LINE = (
     f"Model: {CLAUDE_SONNET}. Embeddings: {EMBEDDING_MODEL}, {EMBEDDING_DIMENSIONS} dimensions."
 )
 PASSAGE_CHARS = 120
+INGEST_STOPPED = (
+    "Files shown as stored are kept. Ingest stores every file again and replaces its chunks, "
+    "so none are stored twice."
+)
 SCORE_HELP = "Relevance score from the Knowledge Base, higher is closer"
 
 
@@ -73,6 +79,8 @@ def ingest_uploads(uploads: list) -> None:
 
     A batch of more than ``MAX_FILES_PER_BATCH`` files is rejected, as is any file over
     ``MAX_UPLOAD_BYTES``. A file that cannot be read gets its own error and the rest go on.
+    An embedding call that Amazon Bedrock refuses stops the batch with the fix, as
+    ``ingest.py`` does.
     """
     if len(uploads) > MAX_FILES_PER_BATCH:
         st.sidebar.error(
@@ -86,6 +94,8 @@ def ingest_uploads(uploads: list) -> None:
                 ingest_upload(conn, upload)
     except (RuntimeError, psycopg.OperationalError) as error:
         st.sidebar.error(str(error))
+    except (ClientError, BotoCoreError) as error:
+        st.sidebar.error(f"{aws_failure(error, EMBEDDING_MODEL)} {INGEST_STOPPED}")
 
 
 def ingest_upload(conn: psycopg.Connection, upload) -> None:

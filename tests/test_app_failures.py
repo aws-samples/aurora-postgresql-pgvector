@@ -2,15 +2,19 @@
 
 Each test runs an app file as ``streamlit run`` does, so an exception that reaches Streamlit
 shows up as ``app.exception``: the traceback a participant would see on the page. A missing
-Region must be one line with its fix instead.
+Region and an Ingest that Amazon Bedrock refuses must each be one line with its fix instead.
 """
 
+import io
 import sys
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
+from pypdf import PdfReader, PdfWriter
 from streamlit.testing.v1 import AppTest
 
+from workshop_common import bedrock
 from workshop_common.bedrock import NO_REGION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +27,9 @@ APPS = (
 )
 LAB_MODULES = ("app", "agent", "ingest", "cache", "orchestrator", "specialists")
 TIMEOUT = 30
+SAMPLE_PDF = ROOT / "02-agentic-rag" / "data" / "Amazon Bedrock FAQs.pdf"
+SCRATCH_DATABASE = "app_failures_test"
+DENIED = "You don't have access to the model with the specified model ID."
 
 
 @pytest.fixture
@@ -58,3 +65,60 @@ def test_without_a_region_each_app_shows_the_one_line_fix_and_no_traceback(
 
     assert not app.exception, [error.value for error in app.exception]
     assert [error.value for error in app.error] == [NO_REGION]
+
+
+@pytest.fixture
+def scratch_db(conn, monkeypatch):
+    """Point the app at an empty scratch database, dropped afterwards."""
+    conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+    conn.execute(f"CREATE DATABASE {SCRATCH_DATABASE}")
+    monkeypatch.setenv("PGDATABASE", SCRATCH_DATABASE)
+    try:
+        yield
+    finally:
+        conn.execute(f"DROP DATABASE IF EXISTS {SCRATCH_DATABASE} WITH (FORCE)")
+
+
+class RefusingRuntime:
+    """A bedrock-runtime client that refuses every embedding call, as AWS does without access."""
+
+    def invoke_model(self, **request):
+        response = {
+            "Error": {"Code": "AccessDeniedException", "Message": DENIED},
+            "ResponseMetadata": {"HTTPStatusCode": 403, "RetryAttempts": 0},
+        }
+        raise ClientError(response, "InvokeModel")
+
+
+def one_page_pdf() -> bytes:
+    writer = PdfWriter()
+    writer.add_page(PdfReader(SAMPLE_PDF).pages[5])
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("lab_on_path", ["02-agentic-rag"], indirect=True)
+def test_an_ingest_that_bedrock_refuses_shows_the_fix_and_no_traceback(
+    lab_on_path, scratch_db, monkeypatch
+):
+    monkeypatch.setattr(bedrock, "runtime_client", RefusingRuntime)
+    app = run_app(lab_on_path)
+    app.file_uploader[0].set_value(("notes.pdf", one_page_pdf(), "application/pdf")).run()
+
+    [ingest] = [button for button in app.button if button.label == "Ingest"]
+    ingest.click().run()
+
+    assert not app.exception, [error.value for error in app.exception]
+    assert [error.value for error in app.error] == [
+        "Amazon Bedrock in us-west-2 refused the call to amazon.titan-embed-text-v2:0: the AWS "
+        "identity in use is not allowed to call it, or its credentials have expired "
+        f"(AccessDeniedException: {DENIED.rstrip('.')}). Fix: Allow the IAM role or user in use "
+        "to invoke amazon.titan-embed-text-v2:0 in us-west-2. If it uses temporary credentials, "
+        "they may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
+        "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on "
+        "your own computer, refresh your AWS credentials. Then run this again. Files shown as "
+        "stored are kept. Ingest stores every file again and replaces its chunks, so none are "
+        "stored twice."
+    ]
+    assert not app.success
