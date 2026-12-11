@@ -98,6 +98,27 @@ def test_the_live_turns_first_step_opens_and_every_other_step_is_closed():
     assert shown == [calls[0], calls[1], calls[0], calls[1], calls[1]]
 
 
+def test_a_live_step_that_failed_opens_too_so_its_fix_shows_without_a_click():
+    st = MagicMock()
+    calls = [
+        {"name": "cache", "outcome": "miss"},
+        {"name": "search", "outcome": "error: no table"},
+        {"name": "search", "outcome": "2 results"},
+    ]
+
+    streamlit_ui.show_steps(st, calls, lambda number, c: str(number), MagicMock(), live=True)
+    streamlit_ui.show_steps(st, calls, lambda number, c: str(number), MagicMock())
+
+    assert [c.kwargs["expanded"] for c in st.expander.call_args_list] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+
+
 def test_an_error_shows_with_its_fix_when_there_is_one():
     st = MagicMock()
 

@@ -95,11 +95,13 @@ def show_steps(
         label: Returns the expander label for a step number and a call.
         details: Draws a call's details inside its expander.
         first: The number of the first call in ``calls``.
-        live: True while the turn is being answered. Its first step then opens expanded; the
-            steps of replayed turns stay collapsed.
+        live: True while the turn is being answered. Its first step and any step that failed
+            then open expanded, so an error's fix shows at once; the steps of replayed turns
+            stay collapsed.
     """
     for number, call in enumerate(calls, start=first):
-        with st.expander(label(number, call), expanded=live and number == 1):
+        failed = outcome_color(call.get("outcome", "")) == "red"
+        with st.expander(label(number, call), expanded=live and (number == 1 or failed)):
             details(call)
 
 
