@@ -54,6 +54,14 @@ def step_label(number: int, call: dict) -> str:
     return streamlit_ui.step_label(number, call, subject, badges)
 
 
+def show_rows(rows: list) -> None:
+    """Show rows as a table when every row is an object, else as JSON, which takes any shape."""
+    if all(isinstance(row, dict) for row in rows):
+        st.dataframe(rows, hide_index=True)
+    else:
+        st.json(rows)
+
+
 def show_details(call: dict) -> None:
     """Show the full SQL, then the rows or the server's error, then the raw input and result."""
     if call["input"].get("sql"):
@@ -62,7 +70,7 @@ def show_details(call: dict) -> None:
     if "error" in result:
         streamlit_ui.show_error(st, result)
     elif result.get("rows"):
-        st.dataframe(result["rows"], hide_index=True)
+        show_rows(result["rows"])
     streamlit_ui.show_raw(st, call)
 
 

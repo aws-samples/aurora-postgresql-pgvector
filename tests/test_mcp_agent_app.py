@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from botocore.exceptions import ClientError
@@ -204,6 +204,21 @@ def test_each_step_shows_the_sql_statement_then_the_rows(lab):
     assert [c.kwargs for c in lab.app.st.json.call_args_list] == [{"expanded": False}] * 2
     order = [name for name, *_ in lab.app.st.mock_calls if name in ("code", "dataframe", "json")]
     assert order == ["code", "dataframe", "json", "json"]
+
+
+def test_rows_that_are_not_all_objects_show_as_json_since_they_make_no_table(lab):
+    rows = [{"category": "Books"}, 5, "x"]
+    found = {
+        "name": "run_query",
+        "input": {"sql": "SELECT 1"},
+        "result": {"rows": rows},
+        "outcome": "3 rows",
+    }
+
+    lab.app.show_tool_calls([found])
+
+    lab.app.st.dataframe.assert_not_called()
+    assert lab.app.st.json.call_args_list[0] == call(rows)
 
 
 def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab):
