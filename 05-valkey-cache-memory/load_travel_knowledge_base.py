@@ -13,6 +13,7 @@ a minute or two.
 
 import argparse
 import csv
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -29,23 +30,40 @@ Row = tuple[int, str, str]
 
 
 def read_rows(csv_path: Path) -> list[Row]:
-    """Return ``(id, content, category)`` for each row of the UTF-8 CSV.
+    """Return ``(id, content, category)`` for each row of the CSV.
 
-    The CSV holds no vectors: ``load_rows`` embeds the content, so the stored vectors always
-    come from the model in ``pins.py``.
+    The file is UTF-8, with or without the byte order mark that Excel's "CSV UTF-8" format
+    writes. The CSV holds no vectors: ``load_rows`` embeds the content, so the stored vectors
+    always come from the model in ``pins.py``.
+
+    Args:
+        csv_path: A CSV file with no header row and three columns: a whole-number id, the
+            sentence and its category.
 
     Raises:
-        ValueError: If a row does not have three columns.
+        ValueError: ``<file name> line <n>: <what is wrong>`` when a row does not have three
+            columns, its id is not a whole number (a header row, for example), or its content
+            or category is empty.
     """
-    with csv_path.open(newline="", encoding="utf-8") as csv_file:
-        rows = []
-        for number, row in enumerate(csv.reader(csv_file), start=1):
-            if len(row) != COLUMNS:
-                raise ValueError(
-                    f"{csv_path.name} line {number}: expected {COLUMNS} columns, found {len(row)}"
-                )
-            rows.append((int(row[0]), row[1], row[2]))
-    return rows
+    with csv_path.open(newline="", encoding="utf-8-sig") as csv_file:
+        reader = csv.reader(csv_file)
+        return [parse_row(row, f"{csv_path.name} line {reader.line_num}") for row in reader]
+
+
+def parse_row(row: list[str], where: str) -> Row:
+    """Return one CSV row as ``(id, content, category)``, or fail naming ``where`` it is."""
+    if len(row) != COLUMNS:
+        raise ValueError(f"{where}: expected {COLUMNS} columns, found {len(row)}")
+    row_id, content, category = row
+    if not re.fullmatch(r"[0-9]+", row_id):
+        raise ValueError(
+            f"{where}: the id {row_id!r} is not a whole number; the CSV has no header row"
+        )
+    if not content.strip():
+        raise ValueError(f"{where}: the content is empty")
+    if not category.strip():
+        raise ValueError(f"{where}: the category is empty")
+    return int(row_id), content, category
 
 
 def ensure_table(conn: psycopg.Connection) -> None:

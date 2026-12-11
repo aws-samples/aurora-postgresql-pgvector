@@ -227,6 +227,32 @@ def test_a_malformed_csv_row_names_the_file_and_line(loader, tmp_path):
         loader.read_rows(bad)
 
 
+def test_a_csv_saved_with_a_byte_order_mark_loads(loader, tmp_path):
+    saved_by_excel = tmp_path / "travel.csv"
+    saved_by_excel.write_text("7,Sydney has ferries.,Transportation\n", encoding="utf-8-sig")
+
+    assert loader.read_rows(saved_by_excel) == [(7, "Sydney has ferries.", "Transportation")]
+
+
+@pytest.mark.parametrize(
+    "text, problem",
+    [
+        ("﻿id,content,category\n", "line 1: the id 'id' is not a whole number"),
+        ("1,Fine.,Destination\nseven,Fine.,Destination\n", "line 2: the id 'seven' is not"),
+        ("1,Fine.,Destination\n-2,Fine.,Destination\n", "line 2: the id '-2' is not"),
+        ('1,"",Destination\n', "line 1: the content is empty"),
+        ("1,Fine.,Destination\n2,Fine.,  \n", "line 2: the category is empty"),
+    ],
+    ids=["header-row", "word-id", "negative-id", "empty-content", "blank-category"],
+)
+def test_a_bad_row_names_the_file_the_line_and_the_problem(loader, tmp_path, text, problem):
+    bad = tmp_path / "travel.csv"
+    bad.write_text(text, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=re.escape(f"travel.csv {problem}")):
+        loader.read_rows(bad)
+
+
 def stored_ids(db):
     return [row[0] for row in db.execute("SELECT id FROM travel_knowledge_base ORDER BY id")]
 
