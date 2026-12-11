@@ -10,6 +10,7 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 
 from workshop_common.db import connect
+from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
 
 LAB = "02-agentic-rag"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
@@ -185,3 +186,157 @@ def test_switching_the_toggle_keeps_messages_and_the_conversation_manager_state(
     assert second.messages == first.messages
     assert second.conversation_manager.removed_message_count == 7
     assert second.tool_names == ["search_documents", "retrieve_from_knowledge_base"]
+
+
+# --- the look: header, sidebar and one step per tool call ----------------------------------------
+
+
+def chunk(distance: float, source: str = "Amazon Aurora FAQs.pdf", number: int = 22) -> dict:
+    return {"source": source, "chunk_no": number, "content": "text", "distance": distance}
+
+
+def search_call(result: dict, **extra) -> dict:
+    found = {"name": "search_documents", "input": {"query": "Aurora copies", "k": 5}}
+    return {**found, "result": result, "outcome": "unused", **extra}
+
+
+def labels(app) -> list[tuple[str, bool]]:
+    return [(c.args[0], c.kwargs["expanded"]) for c in app.st.expander.call_args_list]
+
+
+def test_a_search_step_shows_the_chunk_count_the_nearest_distance_and_the_duration(app):
+    found = search_call({"results": [chunk(0.25, number=23), chunk(0.182)]}, ms=38)
+
+    app.show_tool_calls([found], first=1, live=True)
+
+    assert labels(app) == [
+        (
+            ":gray[1] `search_documents` :gray[Aurora copies] "
+            ":blue-badge[2 chunks, nearest 0.182] :gray[38 ms]",
+            True,
+        )
+    ]
+    rows = app.st.dataframe.call_args.args[0]
+    assert rows == [
+        {"Source": "Amazon Aurora FAQs.pdf", "Chunk": 23, "Distance": 0.25},
+        {"Source": "Amazon Aurora FAQs.pdf", "Chunk": 22, "Distance": 0.182},
+    ]
+    assert app.st.dataframe.call_args.kwargs["hide_index"] is True
+    app.st.column_config.ProgressColumn.assert_called_once_with(
+        "Distance",
+        help="Cosine distance from pgvector, lower is closer",
+        min_value=0.0,
+        max_value=1.0,
+        format="%.3f",
+    )
+    app.st.json.assert_called_once_with(
+        {"input": found["input"], "result": found["result"]}, expanded=False
+    )
+
+
+def test_a_knowledge_base_step_shows_passages_by_score(app):
+    passage = "word " * 40
+    found = {
+        "name": "retrieve_from_knowledge_base",
+        "input": {"query": "VACUUM options"},
+        "result": {
+            "results": [
+                {"content": passage, "source_uri": "s3://docs/pg16.pdf", "score": 0.71},
+                {"content": "short", "source_uri": None, "score": None},
+            ]
+        },
+        "outcome": "2 results",
+        "ms": 1400,
+    }
+
+    app.show_tool_calls([found], first=2, live=True)
+
+    assert labels(app) == [
+        (
+            ":gray[2] `retrieve_from_knowledge_base` :gray[VACUUM options] "
+            ":blue-badge[2 passages, best score 0.710] :gray[1.4 s]",
+            False,
+        )
+    ]
+    rows = app.st.dataframe.call_args.args[0]
+    assert [row["Source URI"] for row in rows] == ["s3://docs/pg16.pdf", None]
+    assert [row["Score"] for row in rows] == [0.71, None]
+    assert rows[0]["Passage"] == passage.strip()[:120].rstrip() + "..."
+    app.st.column_config.ProgressColumn.assert_called_once_with(
+        "Score",
+        help="Relevance score from the Knowledge Base, higher is closer",
+        min_value=0.0,
+        max_value=1.0,
+        format="%.3f",
+    )
+
+
+def test_one_chunk_is_singular(app):
+    app.show_tool_calls([search_call({"results": [chunk(0.3)]})])
+
+    assert ":blue-badge[1 chunk, nearest 0.300]" in labels(app)[0][0]
+
+
+def test_zero_results_show_an_orange_badge_and_no_table(app):
+    found = search_call({"results": []}, outcome="0 results", ms=12)
+
+    app.show_tool_calls([found])
+
+    assert labels(app)[0][0].endswith(":orange-badge[0 results] :gray[12 ms]")
+    app.st.dataframe.assert_not_called()
+
+
+def test_an_error_shows_a_red_badge_and_the_error_with_its_fix(app):
+    result = {"error": "the rag.documents table is empty", "fix": "Run `ingest.py`."}
+    found = search_call(result, outcome="error: the rag.documents table is empty", ms=5)
+
+    app.show_tool_calls([found])
+
+    assert ":red-badge[error\\: the rag.documents table is empty]" in labels(app)[0][0]
+    app.st.error.assert_called_once_with("the rag.documents table is empty\n\nRun `ingest.py`.")
+    app.st.dataframe.assert_not_called()
+
+
+def test_a_replayed_turn_without_durations_is_collapsed_and_shows_no_duration(app):
+    app.show_tool_calls([search_call({"results": [chunk(0.182)]})])
+
+    label, expanded = labels(app)[0]
+    assert label.endswith(":blue-badge[1 chunk, nearest 0.182]")
+    assert expanded is False
+
+
+def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app):
+    app.st.chat_input.return_value = None
+    app.st.toggle.return_value = False
+    app.st.button.return_value = False
+    app.st.session_state.update(agent=SimpleNamespace(messages=[]), agent_kb=False)
+
+    app.main()
+
+    app.st.set_page_config.assert_called_once_with(
+        page_title="Agentic RAG on Aurora PostgreSQL", layout="centered"
+    )
+    app.st.markdown.assert_any_call(":primary[Lab 2]")
+    app.st.title.assert_called_once_with("Agentic RAG on Aurora PostgreSQL")
+    caption = app.st.caption.call_args_list[0].args[0]
+    assert caption == app.CAPTION and len(caption) < 120
+
+
+def test_the_sidebar_lists_the_retrievers_the_upload_and_the_models_last(app):
+    app.st.toggle.return_value = False
+    app.st.button.return_value = False
+
+    app.sidebar()
+
+    written = [c for c in app.st.mock_calls if c[0] in ("markdown", "caption", "toggle")]
+    assert written[0] == ("markdown", (":material/database: **pgvector workshop**",), {})
+    assert ("markdown", ("**Retrievers**",), {}) in written
+    assert ("markdown", ("`search_documents`",), {}) in written
+    assert ("markdown", ("`retrieve_from_knowledge_base`",), {}) in written
+    assert ("markdown", ("**Add PDFs to Aurora**",), {}) in written
+    assert app.st.toggle.call_args.args[0] == "Add the Knowledge Base tool"
+    assert app.st.file_uploader.call_args.args[0] == "PDF files"
+    assert app.st.button.call_args.args[0] == "Ingest"
+    model_line = written[-1]
+    assert model_line[0] == "caption"
+    assert CLAUDE_SONNET in model_line[1][0] and EMBEDDING_MODEL in model_line[1][0]

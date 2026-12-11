@@ -4,8 +4,9 @@ Run from the repository root:
 
     uv run streamlit run 02-agentic-rag/app.py
 
-The chat streams the answer and lists each tool call with its query and result count. The
-sidebar adds the Knowledge Base tool when ``KB_ID`` is set and ingests uploaded PDFs into Aurora.
+The chat streams the answer and shows each tool call as a numbered step: the retriever, the
+query, what came back and how long it took, with the chunks or passages in a table. The sidebar
+adds the Knowledge Base tool when ``KB_ID`` is set and ingests uploaded PDFs into Aurora.
 """
 
 import os
@@ -15,29 +16,50 @@ import streamlit as st
 
 from agent import build_agent
 from ingest import UnreadableDocumentError, ensure_schema, ingest_pdf
-from workshop_common import streamlit_chat
+from workshop_common import streamlit_chat, streamlit_ui
 from workshop_common.db import connect
+from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_BATCH = 5
+TITLE = "Agentic RAG on Aurora PostgreSQL"
+CAPTION = (
+    "The agent decides which retriever to call, reads what comes back and cites it. "
+    "Each step below is one tool call."
+)
+MODEL_LINE = (
+    f"Model: {CLAUDE_SONNET}. Embeddings: {EMBEDDING_MODEL}, {EMBEDDING_DIMENSIONS} dimensions."
+)
+PASSAGE_CHARS = 120
+DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
+SCORE_HELP = "Relevance score from the Knowledge Base, higher is closer"
 
 
 def sidebar() -> bool:
     """Draw the sidebar and return whether the Knowledge Base tool is switched on."""
     with st.sidebar:
-        st.header("Retrievers")
-        st.write("`search_documents`: PDF chunks in Aurora PostgreSQL (pgvector)")
-        has_kb = bool(os.environ.get("KB_ID"))
-        use_kb = st.toggle(
-            "Add the Knowledge Base tool",
-            value=False,
-            disabled=not has_kb,
-            help=None if has_kb else "Set KB_ID in the terminal that starts this app.",
+        streamlit_ui.sidebar_brand(st)
+        streamlit_ui.sidebar_section(st, "Retrievers")
+        streamlit_ui.tool_card(
+            st,
+            "search_documents",
+            "PDF chunks in Aurora PostgreSQL, ranked by pgvector cosine distance",
         )
-        st.header("Add PDFs to Aurora")
+        has_kb = bool(os.environ.get("KB_ID"))
+        with streamlit_ui.tool_card(
+            st, "retrieve_from_knowledge_base", "The Amazon Bedrock Knowledge Base that KB_ID names"
+        ):
+            use_kb = st.toggle(
+                "Add the Knowledge Base tool",
+                value=False,
+                disabled=not has_kb,
+                help=None if has_kb else "Set KB_ID in the terminal that starts this app.",
+            )
+        streamlit_ui.sidebar_section(st, "Add PDFs to Aurora")
         uploads = st.file_uploader("PDF files", type="pdf", accept_multiple_files=True)
         if st.button("Ingest", disabled=not uploads):
             ingest_uploads(uploads)
+        st.caption(MODEL_LINE)
     return use_kb
 
 
@@ -89,12 +111,76 @@ def current_agent(use_kb: bool):
     return agent
 
 
+def retrieval_outcome(call: dict) -> str:
+    """Return what a retriever found, for its step's badge.
+
+    That is ``5 chunks, nearest 0.182`` for ``search_documents`` and ``5 passages, best score
+    0.710`` for the Knowledge Base, or the stored outcome (``0 results``, ``error: ...``) when
+    the retriever found nothing.
+    """
+    result = call["result"]
+    hits = result.get("results", [])
+    if "error" in result or not hits:
+        return call["outcome"]
+    if call["name"] == "search_documents":
+        nearest = min(hit["distance"] for hit in hits)
+        noun = "chunk" if len(hits) == 1 else "chunks"
+        return f"{len(hits)} {noun}, nearest {nearest:.3f}"
+    scores = [hit["score"] for hit in hits if hit.get("score") is not None]
+    best = f", best score {max(scores):.3f}" if scores else ""
+    noun = "passage" if len(hits) == 1 else "passages"
+    return f"{len(hits)} {noun}{best}"
+
+
+def step_label(number: int, call: dict) -> str:
+    """Return the step's label: number, retriever, query, what it found and the duration."""
+    outcome = streamlit_ui.outcome_badge(retrieval_outcome(call))
+    return streamlit_ui.step_label(number, call, call["input"].get("query", ""), [outcome])
+
+
+def score_column(label: str, help_text: str):
+    """Return a 0 to 1 progress column with three decimals."""
+    return st.column_config.ProgressColumn(
+        label, help=help_text, min_value=0.0, max_value=1.0, format="%.3f"
+    )
+
+
+def show_hits(call: dict) -> None:
+    """Show the chunks or passages a retriever returned as a table."""
+    hits = call["result"].get("results", [])
+    if not hits:
+        return
+    if call["name"] == "search_documents":
+        rows = [
+            {"Source": hit["source"], "Chunk": hit["chunk_no"], "Distance": hit["distance"]}
+            for hit in hits
+        ]
+        config = {"Distance": score_column("Distance", DISTANCE_HELP)}
+    else:
+        rows = [
+            {
+                "Source URI": hit.get("source_uri"),
+                "Score": hit.get("score"),
+                "Passage": streamlit_ui.shorten(hit.get("content", ""), PASSAGE_CHARS),
+            }
+            for hit in hits
+        ]
+        config = {"Score": score_column("Score", SCORE_HELP)}
+    st.dataframe(rows, hide_index=True, column_config=config)
+
+
+def show_details(call: dict) -> None:
+    """Show a step's table, or its error and fix, then the raw input and result."""
+    if "error" in call["result"]:
+        streamlit_ui.show_error(st, call["result"])
+    else:
+        show_hits(call)
+    streamlit_ui.show_raw(st, call)
+
+
 def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each tool call as an expander: tool, query, result count, then the details."""
-    for call in calls:
-        query = call["input"].get("query", "")
-        with st.expander(f"{call['name']}: {query} ({call['outcome']})"):
-            st.json({"input": call["input"], "result": call["result"]})
+    """Show each tool call as a numbered step; the live turn's first step opens."""
+    streamlit_ui.show_steps(st, calls, step_label, show_details, first=first, live=live)
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
@@ -105,8 +191,8 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
 
 def main() -> None:
     """Draw the page, replay the transcript and answer a new question."""
-    st.set_page_config(page_title="Agentic RAG on Aurora PostgreSQL", page_icon=None)
-    st.title("Agentic RAG on Aurora PostgreSQL")
+    st.set_page_config(page_title=TITLE, layout="centered")
+    streamlit_ui.page_header(st, 2, TITLE, CAPTION)
     use_kb = sidebar()
     agent = current_agent(use_kb)
     transcript = st.session_state.setdefault("transcript", [])
