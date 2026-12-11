@@ -50,9 +50,9 @@ NAMES_WITH_ORDINALS = (
     "First Fleet", "First Opium War", "First World War", "Second World War", "First Nations",
     "Fifth Avenue", "Seventh Avenue",
 )
-# Each city's main airport as its rows name it. Tokyo has two primary airports.
+# Each city's main airport as its rows name it.
 MAIN_AIRPORTS = {
-    "Sydney": ("Sydney Airport",), "Tokyo": ("Haneda Airport", "Narita Airport"),
+    "Sydney": ("Sydney Airport",), "Tokyo": ("Haneda Airport",),
     "London": ("Heathrow Airport",), "Paris": ("Charles de Gaulle Airport",),
     "New York": ("JFK Airport", "John F. Kennedy International Airport"),
     "Singapore": ("Changi Airport",),
