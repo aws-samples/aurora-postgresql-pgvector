@@ -154,10 +154,12 @@ The sidebar and the first lines of the command-line output say where the convers
 
 - `Memory: Valkey at <endpoint>`: Lab 5's `ValkeySessionRepository`. The conversation outlives
   the process: a later `orchestrator.py` run with the same `--session` continues it, until it
-  expires 24 hours after the last message.
-- `Memory: this process only`: Valkey cannot be used, so the conversation lives in the running
-  app and is lost when it restarts. The line gives the reason: `VALKEY_HOST` not set,
-  `VALKEY_PORT` not a port number, or Valkey not answering.
+  expires 24 hours after the last message. The app starts a new session on every page load,
+  so an app conversation continues only from `orchestrator.py`, with the session ID from the
+  sidebar as `--session`.
+- `Memory: this process only`: Valkey cannot be used, so the conversation is kept only in the
+  running app or command, and no later run can continue it. The line gives the reason:
+  `VALKEY_HOST` not set, `VALKEY_PORT` not a port number, or Valkey not answering.
 
 Both print "Checking Valkey…" first, because an unreachable cache can take several seconds to
 give up.
@@ -182,7 +184,7 @@ and appear in the trace or the sidebar; the orchestrator relays them.
 | `the rag.documents table does not exist` (or is empty) | The documents are not loaded | Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` from the repository root. |
 | `DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are not set, so the MCP server has no cluster to use.` (or one of them is not set) | The analytics specialist has no cluster or reader secret | The workshop stack creates the cluster and the reader secret. Run `workshop-refresh-env`, then `source ~/.workshop/pg-env.sh` |
 | `The PostgreSQL MCP server did not start. The server's error line in the terminal, if there is one, gives the reason.` | The server did not answer within 120 seconds, or refused to start | The `fix` lists the causes: an admin secret instead of the `mcp_reader` secret, an unreadable secret, a wrong `DB_CLUSTER_ARN`, or a first start that was still installing packages. Fix the one it names and ask again |
-| `Memory: this process only ... VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.` | No cache is configured | Nothing, if you do not need the conversation to survive a restart. Otherwise finish Lab 5 and export `VALKEY_HOST` |
+| `Memory: this process only ... VALKEY_HOST is not set. Set it to the cache endpoint from Lab 5, task 1, for example: export VALKEY_HOST=<endpoint>.` | No cache is configured | Nothing: the assistant answers on the process memory. To continue a conversation later with `orchestrator.py --session`, finish Lab 5 and export `VALKEY_HOST` |
 | `Memory: this process only ... Could not reach Valkey at <endpoint>: <reason>.` | The cache did not answer | Check `VALKEY_HOST` and `VALKEY_PORT`, run the lab from a host inside the cache's VPC, and check the security group allows TCP 6379 and 6380. A cache created in the last few minutes can refuse connections for a minute or two after it reports available, so wait and try again. The assistant works meanwhile, on the process memory |
 | `The answer failed: Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: the account's AWS Marketplace subscription to the model is not complete ...` in the app, with the fix. `orchestrator.py` prints the same message without `The answer failed:` and exits with 1 | The first call to Claude started the account's AWS Marketplace subscription, which is still being set up, or it failed because the account has no valid payment method for AWS Marketplace purchases | Wait up to 15 minutes, then ask again. If it still fails, add a valid payment method to the account |
 | `The answer failed: Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: the AWS identity in use ...` in the app, with the fix. `orchestrator.py` prints the same message without `The answer failed:` and exits with 1 | The IAM role cannot call Claude in your Region, its temporary credentials expired, or it may not make the first call that subscribes the account to the model in AWS Marketplace | Do what the message's fix says. Allow the IAM role to invoke Claude Sonnet 5.5 and Claude Haiku 5.5, or allow the AWS Marketplace subscription permissions it names (or have someone who has them make the first call), then ask again. For expired keys on the workshop box, stop the app or `orchestrator.py` in the terminal that started it, unset the exported keys there, and start it again: a running app keeps the environment it started with |

@@ -124,7 +124,7 @@ def open_memory(session_id: str, *, client: Any = None) -> Memory:
         )
     return Memory(
         PROCESS_MEMORY,
-        f"Memory: this process only, so the conversation is lost when the app restarts. "
+        "Memory: this process only, so no later run can continue the conversation. "
         f"Valkey is not used. {reason}",
         None,
     )

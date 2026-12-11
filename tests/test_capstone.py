@@ -379,8 +379,11 @@ def test_without_a_valkey_host_the_conversation_stays_in_the_process(lab):
     memory = lab.orchestrator.open_memory("s1")
 
     assert memory.kind == lab.orchestrator.PROCESS_MEMORY and memory.session_manager is None
-    assert memory.description.startswith("Memory: this process only")
-    assert "VALKEY_HOST is not set" in memory.description
+    assert memory.description.startswith(
+        "Memory: this process only, so no later run can continue the conversation. "
+        "Valkey is not used. VALKEY_HOST is not set."
+    )
+    assert "restart" not in memory.description
 
 
 def test_an_unreachable_valkey_falls_back_and_says_where_it_looked(lab, monkeypatch):
