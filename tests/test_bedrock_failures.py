@@ -247,14 +247,13 @@ def test_a_busy_model_that_botocore_retried_says_even_after_retries():
     )
 
 
-@pytest.mark.parametrize("code", ["ModelStreamErrorException", "InternalServerException"])
-def test_a_busy_model_on_a_call_nothing_retried_claims_no_retries(code):
-    """A direct botocore call whose error botocore did not retry, such as a 424 stream error."""
-    error = refused(code, retries=0, status=424)
+def test_a_busy_model_on_a_call_nothing_retried_claims_no_retries():
+    """A direct botocore call whose error botocore does not retry: a 424 stream error."""
+    error = refused("ModelStreamErrorException", retries=0, status=424)
 
     assert bedrock.aws_failure(error, EMBEDDING_MODEL) == (
         f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the model was busy "
-        f"({code}: refused). Fix: Wait a minute, then run this again."
+        "(ModelStreamErrorException: refused). Fix: Wait a minute, then run this again."
     )
 
 
