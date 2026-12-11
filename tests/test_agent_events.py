@@ -1,6 +1,8 @@
 """Tests for the pure message helpers the labs share."""
 
 import pytest
+from conftest import ScriptedModel
+from strands import Agent, tool
 
 from workshop_common import agent_events
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
@@ -134,3 +136,22 @@ def test_a_failure_mid_answer_ends_the_line_before_the_error_is_reported(capsys)
 
     assert agent.printed == ["Half an"]
     assert capsys.readouterr().out == "\n"
+
+
+@tool
+def lookup(query: str) -> str:
+    """Look the query up."""
+    return "a result"
+
+
+def test_a_real_agent_ends_the_line_it_wrote_before_a_tool_call_and_keeps_it(capsys):
+    """Strands ends each model message with a ``message`` event, before the tool runs."""
+    model = ScriptedModel(
+        ("text then tool", "I'll check the schemas first.", "lookup", {"query": "q"}),
+        ("text", "## Answer"),
+    )
+    agent = Agent(model=model, tools=[lookup], callback_handler=None)
+
+    agent_events.print_answer(agent, "q")
+
+    assert capsys.readouterr().out == "I'll check the schemas first.\n## Answer\n"

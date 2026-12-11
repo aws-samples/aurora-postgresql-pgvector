@@ -160,8 +160,10 @@ USAGE = {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
 class ScriptedModel(Model):
     """A model that plays a script: each request takes the next step.
 
-    A step is ``("tool", name, input)``, ``("tools", [(name, input), ...])`` or
-    ``("text", words)``. The model records the tool names and the messages of every request.
+    A step is ``("tool", name, input)``, ``("tools", [(name, input), ...])``, ``("text", words)``
+    or ``("text then tool", words, name, input)``, one message with a few words before a tool
+    call, as Claude often writes. The model records the tool names and the messages of every
+    request.
     """
 
     def __init__(self, *steps, on_request=None):
@@ -190,6 +192,12 @@ class ScriptedModel(Model):
             self.on_request()
         kind, *rest = self.steps.pop(0)
         yield {"messageStart": {"role": "assistant"}}
+        if kind == "text then tool":
+            words, *rest = rest
+            kind = "tool"
+            yield {"contentBlockStart": {"start": {}}}
+            yield {"contentBlockDelta": {"delta": {"text": words}}}
+            yield {"contentBlockStop": {}}
         if kind == "text":
             yield {"contentBlockStart": {"start": {}}}
             yield {"contentBlockDelta": {"delta": {"text": rest[0]}}}
