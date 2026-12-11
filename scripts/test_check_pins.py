@@ -666,6 +666,7 @@ def test_pins_values():
     assert (pins.STRANDS_VERSION, pins.AURORA_ENGINE_VERSION, pins.PGVECTOR_VERSION) == (
         "1.48.0", "18.6", "0.8.2")
     assert pins.POSTGRES_MCP_SERVER_VERSION == "1.2.6"
+    assert pins.UV_VERSION == "0.11.21"
 
 
 def test_isolated_mode_run_imports_pins_from_any_directory(tmp_path):
@@ -1425,3 +1426,181 @@ def test_main_runs_the_project_requirements_rule(checker, tmp_path, capsys):
 
     assert checker.main() == 1
     assert "pyproject.toml:3: ruff must name an exact == version" in capsys.readouterr().out
+
+
+# --- versions stated in the workflows and READMEs ---------------------------------------------
+
+def collected(checker, tmp_path):
+    """Run ``collect_problems`` on ``tmp_path`` with its one scan root present."""
+    (tmp_path / LAB).mkdir(exist_ok=True)
+    return checker.collect_problems()
+
+
+def test_the_pgvector_image_is_the_pinned_pgvector_on_the_aurora_major(checker):
+    assert checker.pgvector_image() == "pgvector/pgvector:0.8.2-pg18"
+
+
+def test_the_real_ci_database_service_runs_the_pinned_pgvector_image():
+    workflow = (REPO / CI_PATH).read_text(encoding="utf-8")
+
+    assert f"image: {load_checker().pgvector_image()}\n" in workflow
+
+
+@pytest.mark.parametrize("image", [
+    "pgvector/pgvector:0.8.1-pg18",
+    "pgvector/pgvector:0.8.2-pg17",
+    "pgvector/pgvector:pg18",
+    "pgvector/pgvector:latest",
+])
+def test_a_ci_pgvector_image_other_than_the_pin_is_flagged(checker, tmp_path, image):
+    write(tmp_path, CI_PATH, f"services:\n  postgres:\n    image: {image}\n")
+
+    assert collected(checker, tmp_path) == [
+        f"{CI_PATH}:3: pgvector image must be pgvector/pgvector:0.8.2-pg18"]
+
+
+def test_the_pgvector_image_follows_the_pins(checker, tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, "PGVECTOR_VERSION", "0.8.3")
+    monkeypatch.setattr(checker, "AURORA_ENGINE_VERSION", "19.1")
+    write(tmp_path, CI_PATH, "image: pgvector/pgvector:0.8.2-pg18\n")
+
+    assert f"{CI_PATH}:1: pgvector image must be pgvector/pgvector:0.8.3-pg19" in (
+        collected(checker, tmp_path))
+
+
+def test_a_pgvector_image_in_a_lab_file_is_held_too(checker, tmp_path):
+    found = problems_for(checker, tmp_path, "a.md", "CI runs `pgvector/pgvector:0.8.1-pg18`.\n")
+
+    assert found == [f"{LAB}/a.md:1: pgvector image must be pgvector/pgvector:0.8.2-pg18"]
+
+
+@pytest.mark.parametrize("line", [
+    "run: python3 -m pip install uv==0.11.20",
+    "run: pip install pytest==9.2.0 uv==0.12.0",
+])
+def test_a_workflow_uv_other_than_the_pin_is_flagged(checker, tmp_path, line):
+    write(tmp_path, CI_PATH, f"steps:\n  - {line}\n")
+
+    assert f"{CI_PATH}:2: uv must be 0.11.21" in collected(checker, tmp_path)
+
+
+def test_every_workflow_file_is_held_to_the_uv_pin(checker, tmp_path):
+    write(tmp_path, ".github/workflows/release.yaml", "run: pip install uv==0.11.20\n")
+
+    assert collected(checker, tmp_path) == [".github/workflows/release.yaml:1: uv must be 0.11.21"]
+
+
+def test_the_real_workflows_install_the_pinned_uv():
+    workflow = (REPO / CI_PATH).read_text(encoding="utf-8")
+
+    assert "pip install uv==0.11.21" in workflow
+    assert load_checker().check_workflow_pins() == []
+
+
+@pytest.mark.parametrize("text", [
+    "- For your own machine: Python 3.14.11, [uv](https://docs.astral.sh/uv/) 0.11.20, Git,\n",
+    "   uv 0.11.20 cannot download this patch release.\n",
+    "2. Install uv 0.11.21, for example with `python3 -m pip install uv==0.11.20`.\n",
+    "Install `uv` 0.12.0 first.\n",
+])
+@pytest.mark.parametrize("relative", ["README.md", f"{LAB}/README.md"])
+def test_a_readme_uv_version_other_than_the_pin_is_flagged(checker, tmp_path, relative, text):
+    write(tmp_path, relative, text)
+
+    assert collected(checker, tmp_path) == [f"{relative}:1: uv must be 0.11.21"]
+
+
+@pytest.mark.parametrize("text", [
+    "Install uv 0.11.21, for example with `python3 -m pip install uv==0.11.21`.\n",
+    "Run `uv run python -m workshop_common.check 1` and `uv sync --locked`.\n",
+    "uv finds the interpreter through `.python-version` and uv.lock 3.14.11.\n",
+    "See https://docs.astral.sh/uv/ 0.11.20 for the notes.\n",
+])
+def test_uv_commands_and_the_pinned_uv_pass_in_a_readme(checker, tmp_path, text):
+    write(tmp_path, "README.md", text)
+
+    assert collected(checker, tmp_path) == []
+
+
+@pytest.mark.parametrize("relative", ["README.md", "04-mcp-data-agent/README.md"])
+@pytest.mark.parametrize("version", ["1.2.5", "1.3.0"])
+def test_a_readme_mcp_server_version_other_than_the_pin_is_flagged(
+        checker, tmp_path, relative, version):
+    write(tmp_path, relative, f"| `mcp-server/` | `awslabs.postgres-mcp-server=={version}` |\n")
+
+    assert collected(checker, tmp_path) == [
+        f"{relative}:1: awslabs.postgres-mcp-server must be pinned to ==1.2.6"]
+
+
+def test_the_real_readmes_state_the_pinned_uv_and_mcp_server():
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    lab_4 = (REPO / "04-mcp-data-agent" / "README.md").read_text(encoding="utf-8")
+
+    assert load_checker().check_readme_versions() == []
+    assert "Install uv 0.11.21" in readme
+    assert "awslabs.postgres-mcp-server==1.2.6" in lab_4
+
+
+VERSIONS_TABLE = """# Title
+
+## Versions
+
+| Component | Version |
+| --- | --- |
+| Python | 3.14.11 |
+| uv | 0.11.21 |
+| Amazon Aurora PostgreSQL | 18.6, with automatic minor version upgrades turned off |
+| pgvector | 0.8.2 |
+| Strands Agents | 1.48.0 |
+| PostgreSQL MCP server (`awslabs.postgres-mcp-server`) | 1.2.6 |
+| Amazon ElastiCache for Valkey | Serverless, major engine version 9 |
+| Claude Sonnet 5.5 | `global.anthropic.claude-sonnet-5-5`, a global inference profile |
+| Claude Haiku 5.5 | `global.anthropic.claude-haiku-5-5`, a global inference profile |
+| Amazon Titan Text Embeddings V2 | `amazon.titan-embed-text-v2:0`, 1,024 dimensions |
+
+## How the labs are built
+
+| pgvector | 0.1.0 |
+"""
+
+
+def test_a_versions_table_that_states_every_pin_passes(checker, tmp_path):
+    write(tmp_path, "README.md", VERSIONS_TABLE)
+
+    assert collected(checker, tmp_path) == []
+
+
+@pytest.mark.parametrize(("row", "drifted", "expected"), [
+    ("| uv | 0.11.21 |", "| uv | 0.11.20 |", "uv must state 0.11.21"),
+    ("| Amazon Aurora PostgreSQL | 18.6,", "| Amazon Aurora PostgreSQL | 18.5,",
+     "Amazon Aurora PostgreSQL must state 18.6"),
+    ("| pgvector | 0.8.2 |", "| pgvector | 0.8.1 |", "pgvector must state 0.8.2"),
+    ("| pgvector | 0.8.2 |", "| pgvector | 0.8.2 or 0.8.1 |", "pgvector must state 0.8.2"),
+    ("| Strands Agents | 1.48.0 |", "| Strands Agents | 1.47.0 |",
+     "Strands Agents must state 1.48.0"),
+    ("server`) | 1.2.6 |", "server`) | 1.2.5 |", "PostgreSQL MCP server must state 1.2.6"),
+    ("major engine version 9", "major engine version 8",
+     "Amazon ElastiCache for Valkey must state major engine version 9"),
+    ("| `global.anthropic.claude-sonnet-5-5`", "| `global.anthropic.claude-haiku-5-5`",
+     "Claude Sonnet must state `global.anthropic.claude-sonnet-5-5`"),
+    ("1,024 dimensions", "512 dimensions",
+     "Amazon Titan Text Embeddings V2 must state `amazon.titan-embed-text-v2:0`, 1,024 dimensions"),
+])
+def test_a_versions_table_row_that_drifts_from_its_pin_is_flagged(
+        checker, tmp_path, row, drifted, expected):
+    text = VERSIONS_TABLE.replace(row, drifted, 1)
+    number = next(n for n, line in enumerate(text.splitlines(), 1) if drifted in line)
+    write(tmp_path, "README.md", text)
+
+    assert text != VERSIONS_TABLE
+    assert collected(checker, tmp_path) == [f"README.md:{number}: Versions table row {expected}"]
+
+
+def test_the_real_versions_table_has_a_row_for_every_pin_and_states_it():
+    checker = load_checker()
+    rows = checker.versions_table_rows((REPO / "README.md").read_text(encoding="utf-8"))
+    names = [name for _, name, _ in rows]
+
+    assert checker.check_versions_table() == []
+    for prefix, _ in checker.versions_table_pins():
+        assert any(name == prefix or name.startswith(f"{prefix} ") for name in names), prefix

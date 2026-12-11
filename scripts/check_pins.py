@@ -25,10 +25,13 @@ from workshop_common.pins import (  # noqa: E402  # python3 -I leaves ROOT off s
     AURORA_ENGINE_VERSION,
     CLAUDE_HAIKU,
     CLAUDE_SONNET,
+    EMBEDDING_DIMENSIONS,
+    EMBEDDING_MODEL,
     PGVECTOR_VERSION,
     POSTGRES_MCP_SERVER_VERSION,
     PYTHON_VERSION,
     STRANDS_VERSION,
+    UV_VERSION,
     VALKEY_BUNDLE_IMAGE,
     VALKEY_MAJOR_VERSION,
 )
@@ -535,6 +538,7 @@ def check_line(where, relative, line):
     problems.extend(badge_problems(where, line))
     problems.extend(valkey_major_problems(where, line))
     problems.extend(valkey_image_problems(where, line))
+    problems.extend(pgvector_image_problems(where, line))
     return problems + sdk_problems(where, relative, line)
 
 
@@ -600,6 +604,138 @@ def check_server_files():
     return [f"{path}: {label} missing" for path, label in missing if not (ROOT / path).is_file()]
 
 
+PGVECTOR_IMAGE_REFERENCE = re.compile(r"pgvector/pgvector:[\w.-]+")
+UV_EXACT_PIN = re.compile(r"(?<![\w.-])uv==([^\s\"'`,;)]+)")
+README_UV_VERSION = re.compile(r"(?<![\w./-])uv`?(?:\]\([^)\s]*\))?(?:==|\s+)v?(\d+(?:\.\d+)+)")
+SERVER_STATED_PIN = re.compile(r"awslabs[._-]postgres[._-]mcp[._-]server\s*==\s*([\w.]+)")
+VERSIONS_HEADING = "## Versions"
+TABLE_ROW = re.compile(r"^\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$")
+TABLE_RULE = re.compile(r"^[\s:-]+$")
+
+
+def pgvector_image():
+    """Return the CI database image: the pinned pgvector on the Aurora engine's major."""
+    return f"pgvector/pgvector:{PGVECTOR_VERSION}-pg{AURORA_ENGINE_VERSION.split('.')[0]}"
+
+
+def pgvector_image_problems(where, line):
+    """Return a problem for each pgvector image reference other than ``pgvector_image()``."""
+    return [
+        f"{where}: pgvector image must be {pgvector_image()}"
+        for found in PGVECTOR_IMAGE_REFERENCE.finditer(line)
+        if found.group(0) != pgvector_image()
+    ]
+
+
+def uv_pin_problems(where, line):
+    """Return a problem for each ``uv==X.Y.Z`` on the line other than the pinned uv."""
+    return [
+        f"{where}: uv must be {UV_VERSION}"
+        for found in UV_EXACT_PIN.finditer(line)
+        if found.group(1) != UV_VERSION
+    ]
+
+
+def check_workflow_pins():
+    """Return problems for the pgvector image and the uv version in every workflow."""
+    problems = []
+    for path in workflow_files():
+        relative = relative_path(path)
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            where = f"{relative}:{number}"
+            problems.extend(pgvector_image_problems(where, line))
+            problems.extend(uv_pin_problems(where, line))
+    return problems
+
+
+def readme_line_problems(where, line):
+    """Return a problem for each uv or MCP server version on a README line other than the pin.
+
+    A ``| uv | ... |`` row of the root README's Versions table is held by
+    ``check_versions_table``.
+    """
+    problems = [
+        f"{where}: uv must be {UV_VERSION}"
+        for found in README_UV_VERSION.finditer(line)
+        if found.group(1) != UV_VERSION
+    ]
+    problems.extend(
+        f"{where}: {SERVER_PIN_REASON}"
+        for found in SERVER_STATED_PIN.finditer(line)
+        if found.group(1) != POSTGRES_MCP_SERVER_VERSION
+    )
+    return problems
+
+
+def check_readme_versions():
+    """Return problems for the uv and MCP server versions that any README states."""
+    problems = []
+    for path in repository_files("README.md"):
+        relative = relative_path(path)
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            problems.extend(readme_line_problems(f"{relative}:{number}", line))
+    return problems
+
+
+def versions_table_pins():
+    """Return each Versions table row's name, as the row starts, with what its cell must state.
+
+    The Python row is held by ``check_readme_python_version``.
+    """
+    return (
+        ("uv", UV_VERSION),
+        ("Amazon Aurora PostgreSQL", AURORA_ENGINE_VERSION),
+        ("pgvector", PGVECTOR_VERSION),
+        ("Strands Agents", STRANDS_VERSION),
+        ("PostgreSQL MCP server", POSTGRES_MCP_SERVER_VERSION),
+        ("Amazon ElastiCache for Valkey", f"major engine version {VALKEY_MAJOR_VERSION}"),
+        ("Claude Sonnet", f"`{CLAUDE_SONNET}`"),
+        ("Claude Haiku", f"`{CLAUDE_HAIKU}`"),
+        ("Amazon Titan Text Embeddings V2",
+         f"`{EMBEDDING_MODEL}`, {EMBEDDING_DIMENSIONS:,} dimensions"),
+    )
+
+
+def versions_table_rows(text):
+    """Return ``(line number, name, cell)`` for each body row of the Versions table in ``text``.
+
+    The table is the first one under the ``## Versions`` heading, before the next heading.
+    """
+    lines = text.splitlines()
+    if VERSIONS_HEADING not in lines:
+        return []
+    start = lines.index(VERSIONS_HEADING) + 1
+    rows = []
+    for number, line in enumerate(lines[start:], start=start + 1):
+        if line.startswith("#"):
+            break
+        found = TABLE_ROW.match(line)
+        if found and not TABLE_RULE.match(found.group(2)):
+            rows.append((number, found.group(1), found.group(2)))
+    return rows[1:]
+
+
+def states(cell, pinned):
+    """Return True when ``cell`` states ``pinned``; a version must also be the only one there."""
+    if VERSION_NUMBER.fullmatch(pinned):
+        return set(VERSION_NUMBER.findall(cell)) == {pinned}
+    return re.search(re.escape(pinned) + r"(?![\w.])", cell) is not None
+
+
+def check_versions_table():
+    """Return a problem for each root README Versions table row that does not state its pin."""
+    path = ROOT / "README.md"
+    if not path.is_file():
+        return []
+    problems = []
+    for number, name, cell in versions_table_rows(path.read_text(encoding="utf-8")):
+        for prefix, pinned in versions_table_pins():
+            if (name == prefix or name.startswith(f"{prefix} ")) and not states(cell, pinned):
+                problems.append(
+                    f"README.md:{number}: Versions table row {prefix} must state {pinned}")
+    return problems
+
+
 def notebook_units(relative, text):
     """Return ``(where, line)`` pairs from each notebook cell's source and any problems."""
     try:
@@ -644,7 +780,8 @@ def collect_problems():
     problems = check_removed_dirs() + check_scan_roots() + check_server_files()
     for file in scanned_files():
         problems.extend(check_file(file))
-    return problems
+    return (problems + check_workflow_pins() + check_readme_versions()
+            + check_versions_table())
 
 
 def main():
