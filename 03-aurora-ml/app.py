@@ -14,6 +14,7 @@ import streamlit as st
 
 from agent import build_agent
 from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
 
 TITLE = "In-database AI on Aurora PostgreSQL"
@@ -30,7 +31,6 @@ TOOLS = (
     ("search_movies", "The same search for k movies, with distances"),
     ("summarize_reviews", "Claude summarizes the reviews, called from SQL"),
 )
-DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
 
 
 def sidebar() -> None:
@@ -73,9 +73,7 @@ def show_movies(movies: list[dict]) -> None:
     with_distance = all("distance" in movie for movie in movies)
     config = {}
     if with_distance:
-        config["Distance"] = st.column_config.ProgressColumn(
-            "Distance", help=DISTANCE_HELP, min_value=0.0, max_value=1.0, format="%.3f"
-        )
+        config["Distance"] = streamlit_ui.fraction_column(st, "Distance", DISTANCE_HELP)
     rows = [movie_row(movie, with_distance) for movie in movies]
     st.dataframe(rows, hide_index=True, column_config=config)
 

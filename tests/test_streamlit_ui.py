@@ -159,3 +159,22 @@ def test_the_sidebar_starts_with_the_workshop_name_and_uses_bold_headings():
         call(":material/database: **pgvector workshop**"),
         call("**Retrievers**"),
     ]
+
+
+def test_a_fraction_column_is_a_bar_from_0_to_1_with_three_decimals_unless_told():
+    st = MagicMock()
+
+    distance = streamlit_ui.fraction_column(st, "Distance", streamlit_ui.DISTANCE_HELP)
+    similarity = streamlit_ui.fraction_column(st, "Similarity", "Higher is closer", "%.2f")
+
+    assert st.column_config.ProgressColumn.call_args_list == [
+        call(
+            "Distance",
+            help="Cosine distance from pgvector, lower is closer",
+            min_value=0.0,
+            max_value=1.0,
+            format="%.3f",
+        ),
+        call("Similarity", help="Higher is closer", min_value=0.0, max_value=1.0, format="%.2f"),
+    ]
+    assert distance is similarity is st.column_config.ProgressColumn.return_value

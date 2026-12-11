@@ -27,6 +27,7 @@ from valkey.exceptions import ResponseError
 from agent import build_agent
 from cache import DEFAULT_THRESHOLD, LookupResult, SemanticCache
 from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.pins import CLAUDE_HAIKU, EMBEDDING_MODEL, VALKEY_MAJOR_VERSION
 from workshop_common.valkey_connection import (
     VALKEY_ERRORS,
@@ -48,7 +49,6 @@ CAPTION = (
 )
 MODEL_LINE = f"Model: {CLAUDE_HAIKU}. Embeddings: {EMBEDDING_MODEL}."
 SIMILARITY_HELP = "Cosine similarity from Valkey vector search, higher is closer"
-DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
 # The settings worked until the connection was lost, so the hint names what can change mid-turn.
 LOST_CONNECTION_HINT = (
     "Check that the cache is available and that its security group allows TCP 6379 and 6380 "
@@ -156,13 +156,6 @@ def step_label(number: int, call: dict) -> str:
     return streamlit_ui.step_label(number, call, argument, [badge])
 
 
-def progress_column(label: str, help_text: str, number_format: str):
-    """Return a 0 to 1 progress column."""
-    return st.column_config.ProgressColumn(
-        label, help=help_text, min_value=0.0, max_value=1.0, format=number_format
-    )
-
-
 def show_cache_details(call: dict) -> None:
     """Show why the lookup failed, or the stored question it compared and its similarity."""
     result = call["result"]
@@ -174,7 +167,11 @@ def show_cache_details(call: dict) -> None:
         st.dataframe(
             [{"Stored question": question, "Similarity": result["similarity"]}],
             hide_index=True,
-            column_config={"Similarity": progress_column("Similarity", SIMILARITY_HELP, "%.2f")},
+            column_config={
+                "Similarity": streamlit_ui.fraction_column(
+                    st, "Similarity", SIMILARITY_HELP, "%.2f"
+                )
+            },
         )
 
 
@@ -189,7 +186,7 @@ def show_search_details(call: dict) -> None:
         for hit in result.get("results", [])
     ]
     if rows:
-        config = {"Distance": progress_column("Distance", DISTANCE_HELP, "%.3f")}
+        config = {"Distance": streamlit_ui.fraction_column(st, "Distance", DISTANCE_HELP)}
         st.dataframe(rows, hide_index=True, column_config=config)
 
 

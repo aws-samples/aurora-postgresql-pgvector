@@ -17,6 +17,7 @@ import streamlit as st
 from agent import build_agent
 from ingest import UnreadableDocumentError, ensure_schema, ingest_pdf
 from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 
@@ -31,7 +32,6 @@ MODEL_LINE = (
     f"Model: {CLAUDE_SONNET}. Embeddings: {EMBEDDING_MODEL}, {EMBEDDING_DIMENSIONS} dimensions."
 )
 PASSAGE_CHARS = 120
-DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
 SCORE_HELP = "Relevance score from the Knowledge Base, higher is closer"
 
 
@@ -138,13 +138,6 @@ def step_label(number: int, call: dict) -> str:
     return streamlit_ui.step_label(number, call, call["input"].get("query", ""), [outcome])
 
 
-def score_column(label: str, help_text: str):
-    """Return a 0 to 1 progress column with three decimals."""
-    return st.column_config.ProgressColumn(
-        label, help=help_text, min_value=0.0, max_value=1.0, format="%.3f"
-    )
-
-
 def show_hits(call: dict) -> None:
     """Show the chunks or passages a retriever returned as a table."""
     hits = call["result"].get("results", [])
@@ -155,7 +148,7 @@ def show_hits(call: dict) -> None:
             {"Source": hit["source"], "Chunk": hit["chunk_no"], "Distance": hit["distance"]}
             for hit in hits
         ]
-        config = {"Distance": score_column("Distance", DISTANCE_HELP)}
+        config = {"Distance": streamlit_ui.fraction_column(st, "Distance", DISTANCE_HELP)}
     else:
         rows = [
             {
@@ -165,7 +158,7 @@ def show_hits(call: dict) -> None:
             }
             for hit in hits
         ]
-        config = {"Score": score_column("Score", SCORE_HELP)}
+        config = {"Score": streamlit_ui.fraction_column(st, "Score", SCORE_HELP)}
     st.dataframe(rows, hide_index=True, column_config=config)
 
 

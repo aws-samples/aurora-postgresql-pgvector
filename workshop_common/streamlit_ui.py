@@ -14,6 +14,7 @@ USER_AVATAR = ":material/person:"
 ASSISTANT_AVATAR = ":material/smart_toy:"
 BRAND = ":material/database: **pgvector workshop**"
 MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>!|~$:&])")
+DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
 
 StepLabel = Callable[[int, dict], str]
 StepDetails = Callable[[dict], None]
@@ -111,6 +112,13 @@ def show_error(st, result: dict) -> None:
 def show_raw(st, call: dict) -> None:
     """Show the call's raw input and result as collapsed JSON."""
     st.json({"input": call["input"], "result": call["result"]}, expanded=False)
+
+
+def fraction_column(st, label: str, help_text: str, number_format: str = "%.3f"):
+    """Return a table column that draws a value from 0 to 1 as a bar, with the number beside it."""
+    return st.column_config.ProgressColumn(
+        label, help=help_text, min_value=0.0, max_value=1.0, format=number_format
+    )
 
 
 def caption(st, text: str) -> None:
