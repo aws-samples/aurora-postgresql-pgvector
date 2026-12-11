@@ -7,6 +7,8 @@
 
 [server]
 enableStaticServing = true
+# The uploader states this limit; Lab 2's app enforces the same 20 MB (MAX_UPLOAD_BYTES).
+maxUploadSize = 20
 
 [client]
 toolbarMode = "viewer"

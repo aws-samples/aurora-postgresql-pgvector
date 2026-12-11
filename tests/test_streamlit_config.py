@@ -54,6 +54,6 @@ def test_both_themes_are_defined_and_no_base_overrides_the_system_setting():
 
 
 def test_the_workshop_box_settings_stay_in_its_environment():
-    assert set(CONFIG["server"]) == {"enableStaticServing"}
+    assert set(CONFIG["server"]) == {"enableStaticServing", "maxUploadSize"}
     assert CONFIG["client"] == {"toolbarMode": "viewer"}
     assert "browser" not in CONFIG

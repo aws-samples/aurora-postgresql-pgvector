@@ -3,6 +3,7 @@
 import asyncio
 import io
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -129,6 +130,12 @@ def test_a_batch_over_the_file_limit_is_rejected_as_a_whole(app, stored_sources)
 def test_limits_are_20_mb_and_5_files(app):
     assert app.MAX_UPLOAD_BYTES == 20 * 1024 * 1024
     assert app.MAX_FILES_PER_BATCH == 5
+
+
+def test_the_uploader_states_the_same_size_limit_the_app_enforces(app):
+    config = tomllib.loads((LAB_DIR.parent / ".streamlit" / "config.toml").read_text())
+
+    assert config["server"]["maxUploadSize"] * 1024 * 1024 == app.MAX_UPLOAD_BYTES
 
 
 def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(app):
