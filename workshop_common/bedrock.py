@@ -3,6 +3,7 @@
 import functools
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -57,13 +58,30 @@ CREDENTIALS_FIX = (
     "AWS_PROFILE` so the instance role is used. On your own computer, refresh your AWS "
     "credentials. Then run this again."
 )
-# Serverless models need no access request any more, but an account must submit Anthropic's
-# use case form once before it can call an Anthropic model.
+# The refusals AWS's "Troubleshooting Amazon Bedrock API Error Codes" page describes. They are
+# told apart by message, because the code varies: a missing use case form is FTUFormNotFilled
+# (HTTP 404), which botocore can raise as ResourceNotFoundException.
+USE_CASE_DETAILS = "use case details"
+MARKETPLACE = "aws marketplace"
+# Serverless models need no access request, but an account must submit Anthropic's use case form
+# once before it can call an Anthropic model. The model catalog lists models by name.
 USE_CASE_FORM_FIX = (
-    "Anthropic models need a one-time use case form for the account: in the Amazon Bedrock "
-    "console, open {model} from the model catalog in the playground and submit the form, wait a "
-    "few minutes, then run this again. If the form was already submitted, the IAM role may not "
-    "be allowed to invoke {model}."
+    "Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock console, "
+    "open {model_name} from the model catalog in the playground and submit the form. If it was "
+    "already submitted, try again after 15 minutes."
+)
+# MPAgreementBeingCreated, or an agreement that is pending or failed (HTTP 403).
+SUBSCRIPTION_FIX = (
+    "The model's AWS Marketplace subscription may still be in progress: wait up to 15 minutes, "
+    "then run this again. If it still fails, fix what the AWS message names, such as the "
+    "account's payment method or the IAM role's AWS Marketplace permissions."
+)
+# Any other AccessDeniedException: IAM permissions, or expired temporary credentials.
+PERMISSION_FIX = (
+    "Allow the IAM role or user in use to invoke {model} in {region}. If it uses temporary "
+    "credentials, they may have expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID "
+    "AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your "
+    "own computer, refresh your AWS credentials. Then run this again."
 )
 REGION_FIX = "Check AWS_REGION and the model ID, then run this again."
 INFERENCE_PROFILE_FIX = (
@@ -79,23 +97,25 @@ OTHER_FIX = "Correct what the AWS message names, then run this again."
 NETWORK_FIX = "Check this machine's network connection, then run this again."
 UNKNOWN_REGION = "your Region"
 UNKNOWN_MODEL = "the model"
+UNKNOWN_CLAUDE = "a Claude model"
+# A Claude inference profile or model ID, such as global.anthropic.claude-sonnet-5-5.
+CLAUDE_ID = re.compile(r"anthropic\.claude-(?P<family>[a-z]+)-(?P<major>\d+)-(?P<minor>\d+)$")
 # What a ValidationException says when the model cannot be called as asked. Bedrock writes
 # "isn't" in the on-demand message with U+2019, so only the words before it are matched.
 UNKNOWN_MODEL_ID = "The provided model identifier is invalid"
 ON_DEMAND = "with on-demand throughput isn"
-NO_MODEL_ACCESS = "access to the model"
-# Only Anthropic models need the use case form; any other refused model is an IAM matter.
-ANTHROPIC = "anthropic."
-# An AccessDeniedException with this text is IAM refusing the identity, not a missing form.
-NOT_AUTHORIZED = "is not authorized to perform"
-PERMISSION_FIX = (
-    "Allow the IAM role or user in use to invoke {model} in {region}. Then run this again."
-)
-# What each ClientError code means for the participant: (reason, fix).
+# What each kind of refusal means for the participant: (reason, fix).
 _REFUSALS = {
     "credentials": ("the AWS credentials in use have expired or are not valid", CREDENTIALS_FIX),
-    "access": ("the account has no access to the model", USE_CASE_FORM_FIX),
-    "permission": ("the AWS identity in use is not allowed to call it", PERMISSION_FIX),
+    "form": ("the account has not submitted Anthropic's use case details", USE_CASE_FORM_FIX),
+    "subscription": (
+        "the account's AWS Marketplace subscription to the model is not complete",
+        SUBSCRIPTION_FIX,
+    ),
+    "permission": (
+        "the AWS identity in use is not allowed to call it, or its credentials have expired",
+        PERMISSION_FIX,
+    ),
     "unavailable": ("the model is not available in {region}", REGION_FIX),
     "profile": ("the model can be called only through an inference profile", INFERENCE_PROFILE_FIX),
     "throttled": ("requests were throttled", WAIT_FIX),
@@ -310,9 +330,13 @@ def _causes(error: BaseException) -> Iterator[BaseException]:
         current = current.__cause__
 
 
-def _botocore_retries(error: ClientError) -> int:
+def _metadata(error: ClientError) -> dict[str, Any]:
     response = error.response if isinstance(error.response, dict) else {}
-    return int(response.get("ResponseMetadata", {}).get("RetryAttempts") or 0)
+    return response.get("ResponseMetadata") or {}
+
+
+def _botocore_retries(error: ClientError) -> int:
+    return int(_metadata(error).get("RetryAttempts") or 0)
 
 
 def _refusal(error: ClientError, where: str, model: str, retried: bool) -> str:
@@ -320,32 +344,40 @@ def _refusal(error: ClientError, where: str, model: str, retried: bool) -> str:
     code = str(details.get("Code") or "no error code")
     text = str(details.get("Message") or "").strip().rstrip(".")
     detail = f"{code}: {text}" if text else code
-    kind = _refusal_kind(code, text, model)
+    status = _metadata(error).get("HTTPStatusCode")
+    kind = _refusal_kind(code, text, denied=code == "AccessDeniedException" or status == 403)
     reason = _AFTER_RETRIES.get(kind) if retried else None
     return _message(where, model, kind, detail, reason)
 
 
-def _refusal_kind(code: str, text: str, model: str) -> str:
-    if code == "AccessDeniedException":
-        return "permission" if NOT_AUTHORIZED in text else _access_kind(model)
+def _refusal_kind(code: str, text: str, *, denied: bool) -> str:
+    lowered = text.lower()
+    if USE_CASE_DETAILS in lowered:
+        return "form"
+    if denied:
+        return "subscription" if MARKETPLACE in lowered else "permission"
     if code == "ValidationException":
-        return _validation_kind(text, model)
+        return _validation_kind(text)
     return _REFUSAL_BY_CODE.get(code, "other")
 
 
-def _validation_kind(text: str, model: str) -> str:
+def _validation_kind(text: str) -> str:
     if UNKNOWN_MODEL_ID in text:
         return "unavailable"
     if ON_DEMAND in text:
         return "profile"
-    if NO_MODEL_ACCESS in text:
-        return _access_kind(model)
     return "other"
 
 
-def _access_kind(model: str) -> str:
-    """Return "access" for a model that needs Anthropic's use case form, else "permission"."""
-    return "access" if ANTHROPIC in model or model == UNKNOWN_MODEL else "permission"
+def model_name(model_id: str) -> str:
+    """Return the model catalog's name for a Claude ID, such as Claude Sonnet 5.5.
+
+    Any other ID gives "a Claude model", for a message about Anthropic's use case form.
+    """
+    found = CLAUDE_ID.search(model_id)
+    if found is None:
+        return UNKNOWN_CLAUDE
+    return f"Claude {found['family'].title()} {found['major']}.{found['minor']}"
 
 
 def _message(where: str, model: str, kind: str, detail: str, reason: str | None = None) -> str:
@@ -354,7 +386,7 @@ def _message(where: str, model: str, kind: str, detail: str, reason: str | None 
     because = f": {reason}" if reason else ""
     return (
         f"Amazon Bedrock in {where} refused the call to {model}{because} ({detail}). "
-        f"Fix: {fix.format(region=where, model=model)}"
+        f"Fix: {fix.format(region=where, model=model, model_name=model_name(model))}"
     )
 
 

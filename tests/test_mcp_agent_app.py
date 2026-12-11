@@ -307,10 +307,11 @@ def test_the_cli_stops_with_the_bedrock_fix_when_the_model_is_refused(
 
     assert stopped.value.code == 1
     assert capsys.readouterr().err == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has no "
-        "access to the model (AccessDeniedException: No access to the model). Fix: Anthropic "
-        "models need a one-time use case form for the account: in the Amazon Bedrock console, "
-        f"open {CLAUDE_SONNET} from the model catalog in the playground and submit the form, "
-        "wait a few minutes, then run this again. If the form was already submitted, the IAM "
-        f"role may not be allowed to invoke {CLAUDE_SONNET}.\n"
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity "
+        "in use is not allowed to call it, or its credentials have expired "
+        "(AccessDeniedException: No access to the model). Fix: Allow the IAM role or user in use "
+        f"to invoke {CLAUDE_SONNET} in us-west-2. If it uses temporary credentials, they may have "
+        "expired: on the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
+        "AWS_SESSION_TOKEN AWS_PROFILE` so the instance role is used; on your own computer, "
+        "refresh your AWS credentials. Then run this again.\n"
     )

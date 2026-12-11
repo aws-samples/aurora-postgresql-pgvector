@@ -21,11 +21,16 @@ from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET, EMBEDDING_MODEL
 
 REPO = Path(__file__).resolve().parent.parent
-SONNET_ACCESS = (
-    "Fix: Anthropic models need a one-time use case form for the account: in the Amazon Bedrock "
-    f"console, open {CLAUDE_SONNET} from the model catalog in the playground and submit the form, "
-    "wait a few minutes, then run this again. If the form was already submitted, the IAM role "
-    f"may not be allowed to invoke {CLAUDE_SONNET}."
+# AWS's FTUFormNotFilled (HTTP 404): botocore can raise it as ResourceNotFoundException.
+FORM_MESSAGE = (
+    "Model use case details have not been submitted for this account. Fill out the Anthropic use "
+    "case details form before using the model. If you have already filled out the form, try "
+    "again in 15 minutes."
+)
+SONNET_FORM = (
+    "Fix: Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock "
+    "console, open Claude Sonnet 5.5 from the model catalog in the playground and submit the "
+    "form. If it was already submitted, try again after 15 minutes."
 )
 CREDENTIALS = (
     "Fix: On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
@@ -52,58 +57,77 @@ def refused(code, message="refused", *, retries=0, status=400):
     return ClientError(response, "ConverseStream")
 
 
+def no_form():
+    return refused("ResourceNotFoundException", FORM_MESSAGE, status=404)
+
+
 # --- the message for each failure ---------------------------------------------------------------
 
 
-def test_no_access_to_an_anthropic_model_names_the_use_case_form_and_the_iam_role():
-    error = refused(
-        "AccessDeniedException", "You don't have access to the model with the specified model ID."
-    )
+@pytest.mark.parametrize(("code", "status"), [
+    ("ResourceNotFoundException", 404),
+    ("AccessDeniedException", 403),
+    ("ValidationException", 400),
+])
+def test_a_missing_use_case_form_gets_the_form_fix_whatever_the_code(code, status):
+    error = refused(code, FORM_MESSAGE, status=status)
 
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has no "
-        "access to the model (AccessDeniedException: You don't have access to the model with the "
-        f"specified model ID). {SONNET_ACCESS}"
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account has not "
+        f"submitted Anthropic's use case details ({code}: {FORM_MESSAGE.rstrip('.')}). "
+        f"{SONNET_FORM}"
     )
 
 
-def test_an_identity_without_permission_is_told_to_get_the_permission_not_model_access():
-    error = refused(
-        "AccessDeniedException",
-        "User: arn:aws:sts::123456789012:assumed-role/r/i is not authorized to perform: "
-        "bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-west-2::x",
+def test_the_form_fix_names_the_model_as_the_model_catalog_lists_it():
+    problem = bedrock.bedrock_problem(no_form(), CLAUDE_HAIKU)
+
+    assert "open Claude Haiku 5.5 from the model catalog" in problem
+
+
+@pytest.mark.parametrize("message", [
+    "Your account is not authorized to access this model. Your AWS Marketplace subscription for "
+    "this model is still being processed. Try again after 15 minutes.",
+    "Model access is denied due to IAM user or service role is not authorized to perform the "
+    "required AWS Marketplace actions (aws-marketplace:ViewSubscriptions, "
+    "aws-marketplace:Subscribe) to enable access to this model.",
+])
+def test_a_marketplace_subscription_not_yet_complete_says_wait_up_to_15_minutes(message):
+    error = refused("AccessDeniedException", message, status=403)
+
+    assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the account's AWS "
+        f"Marketplace subscription to the model is not complete (AccessDeniedException: "
+        f"{message.rstrip('.')}). Fix: The model's AWS Marketplace subscription may still be in "
+        "progress: wait up to 15 minutes, then run this again. If it still fails, fix what the "
+        "AWS message names, such as the account's payment method or the IAM role's AWS "
+        "Marketplace permissions."
     )
 
-    problem = bedrock.bedrock_problem(error, CLAUDE_SONNET)
 
-    assert problem.startswith(
-        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the AWS identity in "
-        "use is not allowed to call it (AccessDeniedException: User: "
-    )
-    assert problem.endswith(
-        f"Fix: Allow the IAM role or user in use to invoke {CLAUDE_SONNET} in us-west-2. Then "
+@pytest.mark.parametrize("model", [CLAUDE_SONNET, EMBEDDING_MODEL])
+@pytest.mark.parametrize("message", [
+    "User: arn:aws:sts::123456789012:assumed-role/WSParticipantRole/i-0abc is not authorized to "
+    "perform: bedrock:InvokeModelWithResponseStream on resource: "
+    "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5 because no "
+    "identity-based policy allows the bedrock:InvokeModelWithResponseStream action",
+    "You don't have access to the model with the specified model ID.",
+    "model is not available for this account.",
+])
+def test_any_other_access_denied_gets_the_iam_and_credentials_fix(model, message):
+    error = refused("AccessDeniedException", message, status=403)
+
+    problem = bedrock.bedrock_problem(error, model)
+
+    assert problem == (
+        f"Amazon Bedrock in us-west-2 refused the call to {model}: the AWS identity in use is not "
+        "allowed to call it, or its credentials have expired (AccessDeniedException: "
+        f"{message.rstrip('.')}). Fix: Allow the IAM role or user in use to invoke {model} in "
+        "us-west-2. If it uses temporary credentials, they may have expired: on the workshop "
+        "box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE` "
+        "so the instance role is used; on your own computer, refresh your AWS credentials. Then "
         "run this again."
     )
-    assert "console" not in problem
-
-
-def test_no_access_to_a_model_that_needs_no_form_gets_the_iam_fix():
-    error = refused("AccessDeniedException", "You don't have access to the model.")
-
-    assert bedrock.bedrock_problem(error, EMBEDDING_MODEL) == (
-        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the AWS identity in "
-        "use is not allowed to call it (AccessDeniedException: You don't have access to the "
-        f"model). Fix: Allow the IAM role or user in use to invoke {EMBEDDING_MODEL} in us-west-2. "
-        "Then run this again."
-    )
-
-
-def test_a_validation_error_about_model_access_gets_the_use_case_form_fix():
-    message = "You don't have access to the model with the specified model ID."
-
-    problem = bedrock.bedrock_problem(refused("ValidationException", message), CLAUDE_SONNET)
-
-    assert problem.endswith(SONNET_ACCESS)
 
 
 def test_a_model_id_the_region_does_not_know_says_check_the_region_and_the_id():
@@ -239,14 +263,13 @@ def test_without_a_region_or_a_model_the_message_still_reads(monkeypatch, tmp_pa
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
 
-    problem = bedrock.bedrock_problem(refused("AccessDeniedException", "access to the model"))
+    problem = bedrock.bedrock_problem(no_form())
 
     assert problem.startswith("Amazon Bedrock in your Region refused the call to the model: ")
     assert problem.endswith(
-        "Fix: Anthropic models need a one-time use case form for the account: in the Amazon "
-        "Bedrock console, open the model from the model catalog in the playground and submit the "
-        "form, wait a few minutes, then run this again. If the form was already submitted, the "
-        "IAM role may not be allowed to invoke the model."
+        "Fix: Submit Anthropic's one-time use case form for this account: in the Amazon Bedrock "
+        "console, open a Claude model from the model catalog in the playground and submit the "
+        "form. If it was already submitted, try again after 15 minutes."
     )
 
 
@@ -309,22 +332,22 @@ def ask(model, attempts=1):
 
 
 def test_a_refusal_on_the_first_call_arrives_as_the_client_error(bedrock_playing):
-    error = ask(bedrock_playing(refused("AccessDeniedException", "access to the model")))
+    error = ask(bedrock_playing(no_form()))
 
     assert type(error) is ClientError
-    assert bedrock.bedrock_problem(error, CLAUDE_SONNET).endswith(SONNET_ACCESS)
+    assert bedrock.bedrock_problem(error, CLAUDE_SONNET).endswith(SONNET_FORM)
 
 
 def test_a_refusal_after_a_tool_call_arrives_inside_an_event_loop_exception(
     bedrock_playing,
 ):
     error = ask(
-        bedrock_playing(TOOL_TURN, refused("AccessDeniedException", "access to the model"))
+        bedrock_playing(TOOL_TURN, no_form())
     )
 
     assert type(error) is EventLoopException
     assert type(error.__cause__) is ClientError
-    assert bedrock.bedrock_problem(error, CLAUDE_SONNET).endswith(SONNET_ACCESS)
+    assert bedrock.bedrock_problem(error, CLAUDE_SONNET).endswith(SONNET_FORM)
 
 
 @pytest.mark.parametrize("readme", ["05-valkey-cache-memory", "06-capstone-multi-agent"])
@@ -380,11 +403,11 @@ def test_missing_credentials_arrive_as_the_botocore_error(bedrock_playing, befor
 def test_a_bedrock_failure_in_the_block_prints_the_message_and_exits_1(capsys):
     with pytest.raises(SystemExit) as stopped:
         with bedrock.stopping_on_bedrock_failure(CLAUDE_SONNET, "Nothing was changed."):
-            raise refused("AccessDeniedException", "access to the model")
+            raise no_form()
 
     assert stopped.value.code == 1
     err = capsys.readouterr().err
-    assert err.endswith(f"{SONNET_ACCESS} Nothing was changed.\n")
+    assert err.endswith(f"{SONNET_FORM} Nothing was changed.\n")
     assert "Traceback" not in err
 
 
