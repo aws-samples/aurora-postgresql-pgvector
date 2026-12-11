@@ -598,7 +598,7 @@ def test_the_app_says_which_memory_it_uses(lab):
     lab.app.sidebar()
 
     assert agent is lab.app.st.session_state["agent"]
-    written = [call.args[0] for call in lab.app.st.write.call_args_list]
+    written = [call.args[0] for call in lab.app.st.markdown.call_args_list]
     assert any(text.startswith("Memory: this process only") for text in written)
 
 
@@ -616,6 +616,15 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(lab, monk
     assert calls[0]["outcome"] == "1 tool call, 1 source"
     assert calls[1]["result"]["input_tokens"] == 200
     assert calls[1]["outcome"].endswith("orchestrator tokens: 200 input, 40 output")
+    assert type(calls[0]["ms"]) is int and "ms" not in calls[1]
+    [(label, expanded)] = labels(lab)
+    assert label.startswith(":gray[1] `ask_catalog` :gray[q] :blue-badge[1 tool call, 1 source] ")
+    assert expanded is True
+    assert lab.app.st.caption.call_args.args[0] == f"Orchestrator turn: {calls[1]['outcome']}"
+
+
+def labels(lab) -> list[tuple[str, bool]]:
+    return [(c.args[0], c.kwargs["expanded"]) for c in lab.app.st.expander.call_args_list]
 
 
 def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
@@ -629,9 +638,76 @@ def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
     lab.app.show_tool_calls([call])
 
     lab.app.st.expander.assert_called_once_with(
-        "ask_analytics: Revenue? (error: DB_CLUSTER_ARN is not set.)"
+        ":gray[1] `ask_analytics` :gray[Revenue?] "
+        ":red-badge[error\\: DB\\_CLUSTER\\_ARN is not set.]",
+        expanded=False,
     )
     lab.app.st.error.assert_called_once_with("DB_CLUSTER_ARN is not set.\n\nFinish Lab 4.")
+
+
+ZERO = ":orange-badge[0 rows]"
+
+
+def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer(lab):
+    result = {
+        "answer": "Revenue grew **12%**.",
+        "tool_calls": [
+            {
+                "name": "get_table_schema",
+                "input": {"table_name": "analytics.orders"},
+                "outcome": "9 rows",
+            },
+            {
+                "name": "run_query",
+                "input": {"sql": "SELECT sum(revenue)\nFROM analytics.orders"},
+                "outcome": "0 rows",
+            },
+        ],
+        "sources": ["analytics: live", "analytics: live + lake"],
+    }
+    calls = [
+        {"name": "ask_analytics", "input": {"question": "Revenue?"}, "result": result, "ms": 2400},
+        {"name": "turn", "input": {}, "result": {}, "outcome": "9.1 s including the specialists"},
+    ]
+    calls[0]["outcome"] = "2 tool calls, 2 sources"
+
+    lab.app.show_tool_calls(calls, first=1, live=True)
+
+    assert labels(lab) == [
+        (
+            ":gray[1] `ask_analytics` :gray[Revenue?] :blue-badge[2 tool calls, 2 sources] "
+            ":gray[2.4 s]",
+            True,
+        )
+    ]
+    drawn = [
+        (c[0], c.args) for c in lab.app.st.mock_calls if c[0] in ("markdown", "caption", "json")
+    ]
+    assert drawn == [
+        ("markdown", ("`get_table_schema` :gray[analytics.orders] :blue-badge[9 rows]",)),
+        ("markdown", ("`run_query` :gray[SELECT sum(revenue) FROM analytics.orders] " + ZERO,)),
+        ("caption", ("Sources",)),
+        ("markdown", ("- analytics\\: live\n- analytics\\: live + lake",)),
+        ("markdown", ("Revenue grew **12%**.",)),
+        ("json", ({"input": calls[0]["input"], "result": result},)),
+        ("caption", ("Orchestrator turn: 9.1 s including the specialists",)),
+    ]
+
+
+def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab):
+    call = {
+        "name": "ask_catalog",
+        "input": {"question": "Desks?"},
+        "result": {"answer": "Two desks.", "tool_calls": [], "sources": []},
+        "outcome": "0 tool calls, 0 sources",
+    }
+
+    lab.app.show_tool_calls([call])
+
+    assert labels(lab) == [
+        (":gray[1] `ask_catalog` :gray[Desks?] :orange-badge[0 tool calls, 0 sources]", False)
+    ]
+    lab.app.st.caption.assert_not_called()
 
 
 def test_cached_tokens_are_counted_apart_from_input_tokens(lab):
@@ -694,12 +770,22 @@ def test_the_app_says_it_is_checking_valkey_before_it_connects(lab):
 
 def test_the_page_and_its_title_name_lab_6(lab):
     lab.app.st.chat_input.return_value = None
+    lab.app.st.button.return_value = False
     lab.app.main()
 
-    lab.app.st.set_page_config.assert_called_once_with(
-        page_title="Lab 6: Capstone: Multi-Agent Assistant", page_icon=None
+    st = lab.app.st
+    st.set_page_config.assert_called_once_with(
+        page_title="Lab 6: Capstone: Multi-Agent Assistant", layout="centered"
     )
-    lab.app.st.title.assert_called_once_with("Lab 6: Capstone: Multi-Agent Assistant")
+    st.markdown.assert_any_call(":primary[Lab 6]")
+    st.title.assert_called_once_with("Lab 6: Capstone: Multi-Agent Assistant")
+    captions = [c.args[0] for c in st.caption.call_args_list]
+    assert captions[0] == lab.app.CAPTION and len(lab.app.CAPTION) < 120
+    for name, _ in lab.app.SPECIALISTS:
+        st.markdown.assert_any_call(f"`{name}`")
+    st.markdown.assert_any_call(f"Session ID: `{st.session_state['session_id']}`")
+    assert st.button.call_args.args[0] == "New conversation"
+    assert captions[-1] == f"Orchestrator: {CLAUDE_SONNET}. Specialists: {CLAUDE_HAIKU}."
 
 
 def test_each_prerequisite_note_names_its_lab_as_the_cover_does(lab):

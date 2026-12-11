@@ -5,9 +5,9 @@ setting VALKEY_HOST:
 
     uv run streamlit run 06-capstone-multi-agent/app.py
 
-Every answer lists the specialists the orchestrator called. Each call opens to show the
-specialist's own tool calls and sources and its answer. The last line of the trace is the
-turn's time and token usage, from the orchestrator's metrics. The sidebar says whether the
+Every answer lists the specialists the orchestrator called as numbered steps. Each step opens to
+show the specialist's own tool calls, its sources and its answer. The last line of the trace is
+the turn's time and token usage, from the orchestrator's metrics. The sidebar says whether the
 conversation is kept in Valkey or only in this process.
 """
 
@@ -29,12 +29,18 @@ from orchestrator import (
 )
 from strands.types.exceptions import EventLoopException, SessionException
 
-from workshop_common import streamlit_chat
+from workshop_common import streamlit_chat, streamlit_ui
+from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 from workshop_common.valkey_connection import VALKEY_ERRORS, valkey_cause, valkey_problem
 
 TURN = "turn"
 TITLE = "Lab 6: Capstone: Multi-Agent Assistant"
-LABEL_CHARS = 70
+CAPTION = (
+    "An orchestrator agent asks specialist agents about products, documents and orders, "
+    "then answers from what they return."
+)
+MODEL_LINE = f"Orchestrator: {CLAUDE_SONNET}. Specialists: {CLAUDE_HAIKU}."
+ARGUMENT_KEYS = ("query", "sql", "table_name")
 SPECIALISTS = (
     ("ask_catalog", "products (Lab 1)"),
     ("ask_knowledge", "documents and the Knowledge Base (Lab 2)"),
@@ -89,51 +95,64 @@ def new_conversation() -> None:
 
 
 def sidebar() -> None:
-    """Say which memory is in use, show the session and list the specialists."""
+    """List the specialists, say which memory is in use and show the session."""
     with st.sidebar:
-        st.header("Memory")
+        streamlit_ui.sidebar_brand(st)
+        streamlit_ui.sidebar_section(st, "Specialists")
+        for name, what in SPECIALISTS:
+            streamlit_ui.tool_card(st, name, what[0].upper() + what[1:])
+        streamlit_ui.sidebar_section(st, "Memory")
         memory = st.session_state.get("memory")
         if memory is not None:
-            st.write(memory.description)
-        st.write(f"Session ID: `{st.session_state.get('session_id', '')}`")
+            st.markdown(memory.description)
+        st.markdown(f"Session ID: `{st.session_state.get('session_id', '')}`")
         if st.button("New conversation"):
             new_conversation()
             st.rerun()
-        st.header("Specialists")
-        for name, what in SPECIALISTS:
-            st.write(f"`{name}`: {what}")
-        st.caption("The orchestrator runs on Claude Sonnet 5.5 and the specialists on Haiku 5.5.")
+        st.caption(MODEL_LINE)
 
 
-def label_for(call: dict) -> str:
-    """Return the expander title: the specialist, its question and the outcome."""
-    question = " ".join(str(call["input"].get("question", "")).split())
-    if len(question) > LABEL_CHARS:
-        question = question[:LABEL_CHARS].rstrip() + "..."
-    return f"{call['name']}: {question} ({call['outcome']})"
+def step_label(number: int, call: dict) -> str:
+    """Return the step's label: number, specialist, its question, outcome and duration."""
+    question = str(call["input"].get("question", ""))
+    return streamlit_ui.step_label(
+        number, call, question, [streamlit_ui.outcome_badge(call["outcome"])]
+    )
+
+
+def inner_call_line(inner: dict) -> str:
+    """Return one of the specialist's own tool calls as a line: tool, main argument, outcome."""
+    arguments = inner["input"]
+    argument = next((arguments[key] for key in ARGUMENT_KEYS if arguments.get(key)), None)
+    shown = streamlit_ui.shorten(argument if argument else json.dumps(arguments))
+    return (
+        f"`{inner['name']}` :gray[{streamlit_ui.escape(shown)}] "
+        f"{streamlit_ui.outcome_badge(inner['outcome'])}"
+    )
 
 
 def show_specialist(call: dict) -> None:
     """Show one specialist call: its error and fix, or its tool calls, sources and answer."""
     result = call["result"]
     if "error" in result:
-        st.error(f"{result['error']}\n\n{result.get('fix', '')}")
-        return
-    for inner in result.get("tool_calls", []):
-        st.markdown(f"Tool `{inner['name']}` {json.dumps(inner['input'])}: {inner['outcome']}")
-    for source in result.get("sources", []):
-        st.markdown(f"Source: {source}")
-    st.markdown(result.get("answer", ""))
+        streamlit_ui.show_error(st, result)
+    else:
+        for inner in result.get("tool_calls", []):
+            st.markdown(inner_call_line(inner))
+        if result.get("sources"):
+            st.caption("Sources")
+            st.markdown("\n".join(f"- {streamlit_ui.escape(s)}" for s in result["sources"]))
+        st.markdown(result.get("answer", ""))
+    streamlit_ui.show_raw(st, call)
 
 
 def show_tool_calls(calls: list[dict], first: int = 1, live: bool = False) -> None:
-    """Show each specialist call as an expander and the turn's metrics as a caption."""
+    """Show each specialist call as a numbered step and the turn's metrics as a caption."""
+    steps = [call for call in calls if call["name"] != TURN]
+    streamlit_ui.show_steps(st, steps, step_label, show_specialist, first=first, live=live)
     for call in calls:
         if call["name"] == TURN:
             st.caption(f"Orchestrator turn: {call['outcome']}")
-            continue
-        with st.expander(label_for(call)):
-            show_specialist(call)
 
 
 @contextmanager
@@ -177,8 +196,8 @@ def ask(agent, question: str, transcript: list[dict]) -> None:
 
 def main() -> None:
     """Draw the page, replay the transcript and answer a new question."""
-    st.set_page_config(page_title=TITLE, page_icon=None)
-    st.title(TITLE)
+    st.set_page_config(page_title=TITLE, layout="centered")
+    streamlit_ui.page_header(st, 6, TITLE, CAPTION)
     agent = current_agent()
     sidebar()
     if agent is None:
