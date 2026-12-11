@@ -7,6 +7,8 @@ Lab-specific rendering (how one tool call looks) stays in each lab and is passed
 While a turn is answered, a breathing dot follows either a short label naming what runs
 (``Thinking``, a tool and its argument) or the answer text as it streams. The dot is drawn by
 the static ``BREATHING_CSS``; model and participant text only ever go through ``st.markdown``.
+The chat input is disabled for the whole turn (``take_question``), so a second question cannot
+rerun the script and stop the turn.
 """
 
 import asyncio
@@ -28,7 +30,11 @@ from workshop_common.streamlit_ui import (
 )
 
 THINKING = "Thinking"
+WAIT = "Wait for the answer to finish"
 AVATARS = {"user": USER_AVATAR, "assistant": ASSISTANT_AVATAR}
+QUESTION_KEY = "pgv-question"
+PENDING_KEY = "pgv-pending-question"
+FAILED_KEY = "pgv-failed-turn"
 
 StreamAnswer = Callable[[Any, str, Any, Any], Awaitable[tuple[str, list[dict]]]]
 
@@ -37,7 +43,7 @@ class ShowToolCalls(Protocol):
     """Draws tool calls as numbered steps inside the current Streamlit context."""
 
     def __call__(self, calls: list[dict], first: int = 1, live: bool = False) -> None:
-        """Show ``calls`` numbered from ``first``; ``live`` is True while the turn is answered."""
+        """Show ``calls`` numbered from ``first``; ``live`` opens them as a live turn does."""
 
 
 @dataclass(frozen=True)
@@ -239,10 +245,17 @@ async def stream_answer(
 
 
 def replay_transcript(st, transcript: list[dict], show_tool_calls: ShowToolCalls) -> None:
-    """Draw every earlier turn: the tool calls of an answer, then its text."""
-    for turn in transcript:
+    """Draw every earlier turn: the tool calls of an answer, then its text.
+
+    The latest answer's steps open as they were when its turn ended (``live``: its first step
+    and any that failed), so the rerun that brings the chat input back changes nothing on
+    screen. The steps of earlier answers are closed.
+    """
+    latest = len(transcript) - 1
+    for index, turn in enumerate(transcript):
         with st.chat_message(turn["role"], avatar=AVATARS[turn["role"]]):
-            show_tool_calls(turn.get("calls", []))
+            latest_answer = index == latest and turn["role"] == "assistant"
+            show_tool_calls(turn.get("calls", []), live=latest_answer)
             st.markdown(turn["content"])
 
 
@@ -270,7 +283,52 @@ def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) 
             del agent.messages[history_length:]
             transcript.pop()
             answer.clear()
-            st.error(f"The answer failed: {error}. Ask the question again in a moment.")
+            message = f"The answer failed: {error}. Ask the question again in a moment."
+            st.error(message)
+            st.session_state[FAILED_KEY] = {"question": question, "error": message}
             return
         answer.markdown(text)
     transcript.append({"role": "assistant", "content": text, "calls": calls})
+
+
+def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
+    """Draw the chat input and answer a submitted question, with the input off until it ends.
+
+    A question sent while a turn runs would rerun the script and stop that turn, losing its
+    answer. So submitting only keeps the question (the input's callback runs before the script
+    does); the run that follows draws the input disabled, with ``WAIT`` as its placeholder,
+    answers the question, then reruns the script, which brings the input back with the new turn
+    already in the transcript. A failed turn stays on the page until the next question.
+
+    Args:
+        st: The ``streamlit`` module.
+        placeholder: The input's placeholder while no turn runs.
+        answer: Answers one question: shows it, streams the answer and records the turn.
+    """
+    question = st.session_state.pop(PENDING_KEY, None)
+    if question is None:
+        _show_failed_turn(st)
+        st.chat_input(
+            placeholder, key=QUESTION_KEY, on_submit=_keep_question, args=(st.session_state,)
+        )
+        return
+    st.chat_input(WAIT, key=QUESTION_KEY, disabled=True)
+    answer(question)
+    st.rerun()
+
+
+def _keep_question(session_state) -> None:
+    """Keep the submitted question for the run that answers it, and forget a failed turn."""
+    session_state[PENDING_KEY] = session_state[QUESTION_KEY]
+    session_state.pop(FAILED_KEY, None)
+
+
+def _show_failed_turn(st) -> None:
+    """Draw the last turn that failed, its question and its error, as ``ask`` drew it."""
+    failed = st.session_state.get(FAILED_KEY)
+    if failed is None:
+        return
+    with st.chat_message("user", avatar=USER_AVATAR):
+        st.markdown(failed["question"])
+    with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
+        st.error(failed["error"])

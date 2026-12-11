@@ -12,6 +12,7 @@ from botocore.exceptions import ClientError
 from strands import Agent, tool
 from strands.hooks import HookRegistry
 
+from workshop_common import streamlit_chat
 from workshop_common.pins import CLAUDE_SONNET
 
 LAB = "04-mcp-data-agent"
@@ -275,6 +276,22 @@ def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab, expande
     )
     lab.app.st.error.assert_called_once_with("permission denied for view orders")
     lab.app.st.dataframe.assert_not_called()
+
+
+def test_a_submitted_question_is_answered_with_the_input_disabled(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(lab.app, "ask", lambda agent, question, transcript: asked.append(question))
+    monkeypatch.setattr(lab.app, "start_agent", object)
+    st = lab.app.st
+    st.session_state[streamlit_chat.PENDING_KEY] = "How many copies?"
+
+    lab.app.main()
+
+    assert asked == ["How many copies?"]
+    st.chat_input.assert_called_once_with(
+        streamlit_chat.WAIT, key=streamlit_chat.QUESTION_KEY, disabled=True
+    )
+    st.rerun.assert_called_once_with()
 
 
 def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_captions):

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from workshop_common import streamlit_chat
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
 
 LAB = "03-aurora-ml"
@@ -154,6 +155,22 @@ def test_zero_results_are_orange_and_an_error_is_red_with_its_fix(lab_modules, e
     assert expander_labels(app.st)[1][0].endswith(":red-badge[error\\: no movie has the id 9]")
     app.st.error.assert_called_once_with("no movie has the id 9\n\nFind an id first.")
     app.st.dataframe.assert_not_called()
+
+
+def test_a_submitted_question_is_answered_with_the_input_disabled(lab_modules, monkeypatch):
+    app = lab_modules.app
+    asked = []
+    monkeypatch.setattr(app, "ask", lambda agent, question, transcript: asked.append(question))
+    st = app.st
+    st.session_state[streamlit_chat.PENDING_KEY] = "How many copies?"
+
+    app.main()
+
+    assert asked == ["How many copies?"]
+    st.chat_input.assert_called_once_with(
+        streamlit_chat.WAIT, key=streamlit_chat.QUESTION_KEY, disabled=True
+    )
+    st.rerun.assert_called_once_with()
 
 
 def test_the_page_and_sidebar_follow_the_shared_look(lab_modules, shown_captions):

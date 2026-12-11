@@ -21,7 +21,7 @@ from valkey import Valkey
 from valkey.exceptions import ConnectionError as ValkeyConnectionError
 from valkey.exceptions import ResponseError, ValkeyClusterException
 
-from workshop_common import streamlit_ui, valkey_connection
+from workshop_common import streamlit_chat, streamlit_ui, valkey_connection
 from workshop_common.pins import CLAUDE_HAIKU, EMBEDDING_MODEL
 
 LAB = "05-valkey-cache-memory"
@@ -609,6 +609,23 @@ def test_the_live_steps_are_numbered_as_the_replayed_ones(lab, expander_labels):
 
     replayed = [label.split(" ")[0] for label, _ in expander_labels(lab.app.st)]
     assert live == replayed == [":gray[1]", ":gray[2]", ":gray[3]", ":gray[4]"]
+
+
+def test_a_submitted_question_is_answered_with_the_input_disabled(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(lab.app, "ask", lambda agent, question, transcript: asked.append(question))
+    monkeypatch.setattr(lab.app, "current_agent", object)
+    st = lab.app.st
+    st.button.return_value = False
+    st.session_state[streamlit_chat.PENDING_KEY] = "How many copies?"
+
+    lab.app.main()
+
+    assert asked == ["How many copies?"]
+    st.chat_input.assert_called_once_with(
+        streamlit_chat.WAIT, key=streamlit_chat.QUESTION_KEY, disabled=True
+    )
+    st.rerun.assert_called_once_with()
 
 
 def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_captions):

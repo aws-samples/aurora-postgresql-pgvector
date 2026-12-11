@@ -123,9 +123,11 @@ def main() -> None:
         return
     transcript = st.session_state.setdefault("transcript", [])
     streamlit_chat.replay_transcript(st, transcript, show_tool_calls)
-    question = st.chat_input("Ask about orders, customers or products")
-    if question:
-        ask(agent, question, transcript)
+    streamlit_chat.take_question(
+        st,
+        "Ask about orders, customers or products",
+        lambda question: ask(agent, question, transcript),
+    )
 
 
 def ask(agent, question: str, transcript: list[dict]) -> None:

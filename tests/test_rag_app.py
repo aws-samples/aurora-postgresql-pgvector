@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from pypdf import PdfReader, PdfWriter
 
+from workshop_common import streamlit_chat
 from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
 
@@ -310,6 +311,24 @@ def test_a_replayed_turn_without_durations_is_collapsed_and_shows_no_duration(ap
     label, expanded = expander_labels(app.st)[0]
     assert label.endswith(":blue-badge[1 chunk, nearest 0.182]")
     assert expanded is False
+
+
+def test_a_submitted_question_is_answered_with_the_input_disabled(app, monkeypatch):
+    asked = []
+    monkeypatch.setattr(app, "ask", lambda agent, question, transcript: asked.append(question))
+    st = app.st
+    st.toggle.return_value = False
+    st.button.return_value = False
+    st.session_state.update(agent=SimpleNamespace(messages=[]), agent_kb=False)
+    st.session_state[streamlit_chat.PENDING_KEY] = "How many copies?"
+
+    app.main()
+
+    assert asked == ["How many copies?"]
+    st.chat_input.assert_called_once_with(
+        streamlit_chat.WAIT, key=streamlit_chat.QUESTION_KEY, disabled=True
+    )
+    st.rerun.assert_called_once_with()
 
 
 def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app, shown_captions):

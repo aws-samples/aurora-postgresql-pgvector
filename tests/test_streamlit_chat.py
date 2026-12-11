@@ -384,6 +384,22 @@ def test_only_the_static_css_goes_through_st_html_never_the_question_or_the_answ
     assert page.answer_area() == ("<b>model</b> <script>x</script>", None)
 
 
+def test_the_latest_answer_is_replayed_as_its_turn_ended_and_earlier_answers_closed(fake_st):
+    drawn = []
+    transcript = [
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "a1", "calls": [{"name": "first"}]},
+        {"role": "user", "content": "q2"},
+        {"role": "assistant", "content": "a2", "calls": [{"name": "second"}]},
+    ]
+
+    streamlit_chat.replay_transcript(
+        fake_st, transcript, lambda calls, live: drawn.append((calls and calls[0]["name"], live))
+    )
+
+    assert drawn == [([], False), ("first", False), ([], False), ("second", True)]
+
+
 def test_replay_draws_each_turns_calls_then_its_text(fake_st):
     shown = []
     transcript = [
@@ -391,7 +407,7 @@ def test_replay_draws_each_turns_calls_then_its_text(fake_st):
         {"role": "assistant", "content": "a", "calls": [{"name": "t"}]},
     ]
 
-    streamlit_chat.replay_transcript(fake_st, transcript, shown.append)
+    streamlit_chat.replay_transcript(fake_st, transcript, lambda calls, live: shown.append(calls))
 
     assert shown == [[], [{"name": "t"}]]
     assert [drawn.args[0] for drawn in fake_st.markdown.call_args_list] == ["q", "a"]

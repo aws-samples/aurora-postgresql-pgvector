@@ -21,6 +21,7 @@ from strands.tools.tool_provider import ToolProvider
 from strands.types.exceptions import SessionException, ToolProviderException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
+from workshop_common import streamlit_chat
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
 
 LAB = "06-capstone-multi-agent"
@@ -800,6 +801,23 @@ def test_the_app_says_it_is_checking_valkey_before_it_connects(lab):
     lab.app.current_agent()
 
     lab.app.st.spinner.assert_called_once_with("Checking Valkey…")
+
+
+def test_a_submitted_question_is_answered_with_the_input_disabled(lab, monkeypatch):
+    asked = []
+    monkeypatch.setattr(lab.app, "ask", lambda agent, question, transcript: asked.append(question))
+    monkeypatch.setattr(lab.app, "current_agent", object)
+    st = lab.app.st
+    st.button.return_value = False
+    st.session_state[streamlit_chat.PENDING_KEY] = "How many copies?"
+
+    lab.app.main()
+
+    assert asked == ["How many copies?"]
+    st.chat_input.assert_called_once_with(
+        streamlit_chat.WAIT, key=streamlit_chat.QUESTION_KEY, disabled=True
+    )
+    st.rerun.assert_called_once_with()
 
 
 def test_the_page_names_lab_6_once_above_the_title(lab, shown_captions):
