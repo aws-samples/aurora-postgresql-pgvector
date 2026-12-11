@@ -13,7 +13,7 @@
 13,Sydney's Chinatown offers yum cha and dumpling houses.,Cuisine
 14,"Tourists can climb the arch of the Sydney Harbour Bridge to its summit, secured to the bridge by a wire lifeline.",Activities
 15,"Ferry services connect Circular Quay with Manly, a beach-side suburb of northern Sydney.",Activities
-16,"An Oceanway in Sydney connects Bondi to other beaches to the south, up to Coogee.",Activities
+16,A paved coastal footpath along the cliff tops of Sydney's Eastern Suburbs links Bondi Beach with Bronte Beach and Coogee Beach.,Activities
 17,The former General Post Office building on Martin Place in Sydney now houses a hotel.,Accommodation
 18,Bondi Beach in Sydney has a commercial area along Campbell Parade that includes hotels with views of the beach.,Accommodation
 19,"Hosts of short-term rental accommodation in New South Wales, including Sydney, must register the property before offering it for rent.",Accommodation
@@ -88,7 +88,7 @@
 88,The Marché d'Aligre in Paris is a covered market hall named after the square on which it stands.,Cuisine
 89,Tour boats such as the Bateaux Mouches cruise the Seine through central Paris.,Activities
 90,"The Luxembourg Garden in Paris lies on the south side of the Luxembourg Palace, the home of the French Senate.",Activities
-91,The Coulée verte René-Dumont in the twelfth arrondissement of Paris is a linear park built on top of obsolete railway infrastructure.,Activities
+91,"The Coulée verte René-Dumont in Paris, which begins just east of the Opéra Bastille, is an elevated linear park built on top of obsolete railway infrastructure.",Activities
 92,"Several hotels in Paris hold the Palace distinction, an official status awarded by the French tourism authorities.",Accommodation
 93,"In Paris, the registration number for a furnished tourist rental must be included in all rental listings.",Accommodation
 94,The Hôtel Ritz Paris stands on the Place Vendôme.,Accommodation
@@ -268,7 +268,7 @@
 268,"The Palais Montgelas in Munich, built for the Bavarian statesman Maximilian von Montgelas, is now a wing of a hotel.",Accommodation
 269,Munich restricts the use of homes as holiday rentals under its rules against the misuse of housing.,Accommodation
 270,"S-Bahn trains link Munich Airport with Munich Hauptbahnhof, the main railway station in the city.",Transportation
-271,"S-Bahn trains from Munich Airport run into the city by routes from the west, through the northwestern suburbs, and from the east.",Transportation
+271,S-Bahn trains from Munich Airport run into the city either via Neufahrn and Feldmoching or via Ismaning and Munich East.,Transportation
 272,"Munich Airport is officially named after Franz Josef Strauss, a former premier of Bavaria.",Transportation
 273,"Munich's U-Bahn, S-Bahn, trams and buses belong to the MVV transport network.",Transportation
 274,"Grüß Gott is a common greeting across southern Germany and Austria, including in Munich.",Travel Tips
@@ -287,7 +287,7 @@
 287,Tirggel are traditional Christmas biscuits from Zurich.,Cuisine
 288,Muesli was developed by the Swiss physician Maximilian Bircher-Benner for patients at his sanatorium in Zurich.,Cuisine
 289,The Frauenbad Stadthausquai is a public bath moored on the Limmat river in Zurich.,Activities
-290,"The Uetliberg, a mountain overlooking Zurich, is reached by train from Zurich Central Station.",Activities
+290,"The Uetliberg, a mountain overlooking Zurich, is reached by train from Zurich Hauptbahnhof.",Activities
 291,Passenger boats cruise Lake Zurich from the Bürkliplatz landing in the city centre.,Activities
 292,The Baur au Lac hotel in Zurich stands in its own park on the shores of Lake Zurich.,Accommodation
 293,"The Dolder Grand, a hotel on Adlisberg hill above Zurich, opened in the late nineteenth century.",Accommodation

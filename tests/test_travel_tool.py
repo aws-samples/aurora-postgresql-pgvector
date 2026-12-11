@@ -45,10 +45,10 @@ CENTURIES = re.compile(
     rf"\b{CENTURY_ORDINAL}(?: and {CENTURY_ORDINAL})*[- ]centur(?:y|ies)\b", re.IGNORECASE
 )
 # Proper names that hold an ordinal and have no other name: Sydney's founding fleet, wars,
-# Canada's peoples, Manhattan avenues and a Paris district.
+# Canada's peoples and Manhattan avenues.
 NAMES_WITH_ORDINALS = (
     "First Fleet", "First Opium War", "First World War", "Second World War", "First Nations",
-    "Fifth Avenue", "Seventh Avenue", "twelfth arrondissement",
+    "Fifth Avenue", "Seventh Avenue",
 )
 # Each city's main airport as its rows name it. Tokyo has two primary airports.
 MAIN_AIRPORTS = {
