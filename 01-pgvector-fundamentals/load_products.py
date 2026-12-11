@@ -29,7 +29,7 @@ from workshop_common.catalog import (
     read_catalog,
     require_lab_1_table,
 )
-from workshop_common.db import checked_connect, in_this_terminal
+from workshop_common.db import checked_connect
 from workshop_common.pins import EMBEDDING_MODEL
 from workshop_common.tools.products import ProductsState, embedding_problem, products_state
 
@@ -64,7 +64,7 @@ def main() -> None:
         sys.exit(1)
     conn, problem = checked_connect()
     if problem:
-        print(in_this_terminal(f"{problem['error']}. {problem['fix']}"))
+        print(f"{problem['error']}. {problem['fix']}")
         sys.exit(1)
     started = time.perf_counter()
     with conn:

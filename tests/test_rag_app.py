@@ -111,6 +111,20 @@ def test_unreadable_uploads_show_one_message_each_and_the_rest_are_ingested(app,
     assert stored_sources() == ["good.pdf"]
 
 
+def test_an_upload_without_pghost_says_to_restart_the_app_after_loading_the_settings(
+    app, monkeypatch
+):
+    monkeypatch.delenv("PGHOST", raising=False)
+
+    app.ingest_uploads([FakeUpload("good.pdf", _pdf_bytes())])
+
+    assert _errors(app) == [
+        "PGHOST is not set, so the database settings are missing. In the terminal that started "
+        "this command or app, stop it, run `source ~/.workshop/pg-env.sh`, then start it again."
+    ]
+    assert app.st.sidebar.success.call_count == 0
+
+
 def test_a_file_over_the_size_limit_is_rejected_by_name(app, stored_sources):
     big = FakeUpload("huge.pdf", _pdf_bytes(), size=app.MAX_UPLOAD_BYTES + 1)
 

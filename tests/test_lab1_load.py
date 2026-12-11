@@ -445,8 +445,9 @@ def test_the_script_without_pghost_exits_1_with_the_fix_before_embedding(
 
     assert stop.value.code == 1
     assert capsys.readouterr().out == (
-        "PGHOST is not set, so the database settings are missing. Run "
-        "`source ~/.workshop/pg-env.sh` in this terminal.\n"
+        "PGHOST is not set, so the database settings are missing. In the terminal that "
+        "started this command or app, stop it, run `source ~/.workshop/pg-env.sh`, then start "
+        "it again.\n"
     )
 
 

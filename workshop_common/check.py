@@ -23,7 +23,7 @@ import psycopg
 
 from workshop_common import lake
 from workshop_common.bedrock import NO_REGION_ERROR, NO_REGION_FIX, region
-from workshop_common.db import checked_connect, in_this_terminal
+from workshop_common.db import checked_connect
 from workshop_common.tools import analytics
 from workshop_common.tools.kb import NO_KB_ID, kb_problem
 from workshop_common.tools.products import products_problem
@@ -36,7 +36,6 @@ FAIL = "❌"
 WARN = "⚠️"
 WAIT = "⏳"
 USAGE = "uv run python -m workshop_common.check LAB, where LAB is one of 1, 2, 3, 4, 5, 6"
-THIS_TERMINAL_LABS = frozenset({1, 2, 3})
 
 Problem = dict[str, str]
 
@@ -271,10 +270,7 @@ def main(argv: list[str] | None = None) -> int:
             conn.close()
     shown = [(item, shown_role(item, role, outcome), outcome) for item, role, outcome in results]
     for item, role, outcome in shown:
-        printed = line(item, role, outcome)
-        if lab in THIS_TERMINAL_LABS:
-            printed = in_this_terminal(printed)
-        print(printed)
+        print(line(item, role, outcome))
     missing = [role for _, role, outcome in shown if not isinstance(outcome, str)]
     print(summary(lab, missing))
     return 1 if any(role.blocks for role in missing) else 0

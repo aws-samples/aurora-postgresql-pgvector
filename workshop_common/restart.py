@@ -5,3 +5,17 @@
 RESTART_WITH = (
     "in the terminal that started this command or app, stop it, run {command}, then start it again"
 )
+
+
+def restart_with(command: str) -> str:
+    """Return the sentence that tells a participant to run ``command`` and start again.
+
+    Args:
+        command: The shell command, in backticks, that changes the environment.
+
+    Returns:
+        "In the terminal that started this command or app, stop it, run ``command``, then start
+        it again."
+    """
+    clause = RESTART_WITH.format(command=command)
+    return f"{clause[0].upper()}{clause[1:]}."

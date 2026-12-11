@@ -178,7 +178,7 @@ and appear in the trace or the sidebar; the orchestrator relays them.
 
 | What you see | Why | What to do |
 |--------------|-----|------------|
-| `PGHOST is not set, so the database settings are missing` | The terminal has no database settings | Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent. Then start the app again |
+| `PGHOST is not set, so the database settings are missing` | The terminal has no database settings | In the terminal that started this command or app, stop it, run `source ~/.workshop/pg-env.sh`, then start it again |
 | `the products table does not exist` (or is empty, has no `search_vector` column, or has rows with no embedding) | Lab 1 did not finish | Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run the Lab 1 notebook to the end (Lab 1, task 3) |
 | `the products table has no embedding column` | A `products` table that Lab 1 did not build is in the way | Rename or drop that table first. Then run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run the Lab 1 notebook to the end (Lab 1, task 3) |
 | `the rag.documents table does not exist` (or is empty) | The documents are not loaded | Load the documents in Lab 2, task 1: run `uv run python 02-agentic-rag/ingest.py` from the repository root. |

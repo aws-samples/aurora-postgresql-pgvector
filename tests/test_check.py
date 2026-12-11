@@ -557,10 +557,11 @@ def test_a_multi_line_driver_error_still_prints_one_line_per_prerequisite(
     assert "?. Fix:" not in lines[0]
     assert ". Is the server" in lines[0]
     assert lines[0].endswith(
-        "? Fix: On the workshop box, run `workshop-refresh-env` to reload PGHOST, PGPORT, "
-        "PGUSER and PGPASSWORD, then check that the Aurora cluster is available. On a laptop, "
-        "set PGHOST, PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the "
-        "repository's README.md shows."
+        "? Fix: On the workshop box, check that the Aurora cluster is available, and reload "
+        "PGHOST, PGPORT, PGUSER and PGPASSWORD: in the terminal that started this command or "
+        "app, stop it, run `workshop-refresh-env`, then start it again. On a laptop, set PGHOST, "
+        "PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the repository's "
+        "README.md shows, then start it again the same way."
     )
 
 
@@ -576,30 +577,25 @@ def test_no_pghost_and_no_region_are_crosses_with_commands(
 
     assert code == 1
     assert lines[0] == (
-        f"{FAIL} Database: PGHOST is not set, so the database settings are missing. Fix: Run "
-        "`source ~/.workshop/pg-env.sh` in this terminal."
+        f"{FAIL} Database: PGHOST is not set, so the database settings are missing. Fix: In "
+        "the terminal that started this command or app, stop it, run "
+        "`source ~/.workshop/pg-env.sh`, then start it again."
     )
     assert lines[1].startswith(f"{FAIL} AWS Region: No AWS Region is set")
     assert all(NAMES_A_FIX.search(line) for line in lines[:2])
 
 
-@pytest.mark.parametrize(("lab", "terminal"), [
-    ("1", "this terminal"),
-    ("2", "this terminal"),
-    ("3", "this terminal"),
-    ("4", "the terminal that starts this agent"),
-    ("5", "the terminal that starts this agent"),
-    ("6", "the terminal that starts this agent"),
-])
+@pytest.mark.parametrize("lab", sorted(ALL_PASS))
 @pytest.mark.usefixtures("workshop_env", "no_outside_calls")
-def test_labs_1_to_3_say_this_terminal_and_the_agent_labs_name_the_agents_terminal(
-    monkeypatch, capsys, lab, terminal
-):
+def test_every_lab_says_to_restart_from_the_terminal_that_started_it(monkeypatch, capsys, lab):
     monkeypatch.delenv("PGHOST", raising=False)
 
-    _, lines = run(lab, capsys)
+    _, lines = run(str(lab), capsys)
 
-    assert lines[0].endswith(f"Fix: Run `source ~/.workshop/pg-env.sh` in {terminal}.")
+    assert lines[0].endswith(
+        "Fix: In the terminal that started this command or app, stop it, run "
+        "`source ~/.workshop/pg-env.sh`, then start it again."
+    )
 
 
 SETTINGS_FIX = (

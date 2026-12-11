@@ -70,8 +70,24 @@ def test_settings_problem_names_pg_env_when_pghost_is_unset(monkeypatch):
 
     assert db.settings_problem() == {
         "error": "PGHOST is not set, so the database settings are missing",
-        "fix": "Run `source ~/.workshop/pg-env.sh` in the terminal that starts this agent.",
+        "fix": (
+            "In the terminal that started this command or app, stop it, run "
+            "`source ~/.workshop/pg-env.sh`, then start it again."
+        ),
     }
+
+
+def test_connect_without_pghost_says_to_restart_after_loading_the_settings(monkeypatch):
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.setattr(db.psycopg, "connect", lambda **_: pytest.fail("connected"))
+
+    with pytest.raises(RuntimeError) as failure:
+        connect()
+
+    assert str(failure.value) == (
+        "PGHOST is not set, so the database settings are missing. In the terminal that started "
+        "this command or app, stop it, run `source ~/.workshop/pg-env.sh`, then start it again."
+    )
 
 
 def test_settings_problem_is_none_when_pghost_is_set(monkeypatch):
@@ -103,9 +119,10 @@ def test_checked_connect_turns_a_refused_connection_into_a_fix(monkeypatch):
     assert problem == {
         "error": "could not connect to the database: connection refused",
         "fix": (
-            "On the workshop box, run `workshop-refresh-env` to reload PGHOST, PGPORT, PGUSER "
-            "and PGPASSWORD, then check that the Aurora cluster is available. On a laptop, set "
-            "PGHOST, PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the "
-            "repository's README.md shows."
+            "On the workshop box, check that the Aurora cluster is available, and reload PGHOST, "
+            "PGPORT, PGUSER and PGPASSWORD: in the terminal that started this command or app, "
+            "stop it, run `workshop-refresh-env`, then start it again. On a laptop, set PGHOST, "
+            "PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the repository's "
+            "README.md shows, then start it again the same way."
         ),
     }

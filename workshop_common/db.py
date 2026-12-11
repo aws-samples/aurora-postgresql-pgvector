@@ -5,13 +5,16 @@ import os
 import psycopg
 from pgvector.psycopg import register_vector
 
-AGENT_TERMINAL = "the terminal that starts this agent"
-SETTINGS_FIX = f"Run `source ~/.workshop/pg-env.sh` in {AGENT_TERMINAL}."
+from workshop_common.restart import RESTART_WITH, restart_with
+
+NO_SETTINGS_ERROR = "PGHOST is not set, so the database settings are missing"
+SETTINGS_FIX = restart_with("`source ~/.workshop/pg-env.sh`")
 CONNECT_FIX = (
-    "On the workshop box, run `workshop-refresh-env` to reload PGHOST, PGPORT, PGUSER and "
-    "PGPASSWORD, then check that the Aurora cluster is available. On a laptop, set PGHOST, "
-    "PGPORT, PGUSER and PGPASSWORD for your database, as Set up once in the repository's "
-    "README.md shows."
+    "On the workshop box, check that the Aurora cluster is available, and reload PGHOST, "
+    "PGPORT, PGUSER and PGPASSWORD: "
+    + RESTART_WITH.format(command="`workshop-refresh-env`")
+    + ". On a laptop, set PGHOST, PGPORT, PGUSER and PGPASSWORD for your database, as Set up "
+    "once in the repository's README.md shows, then start it again the same way."
 )
 
 
@@ -30,10 +33,7 @@ def connect(*, autocommit: bool = True) -> psycopg.Connection:
         RuntimeError: If ``PGHOST`` is not set.
     """
     if not os.environ.get("PGHOST"):
-        raise RuntimeError(
-            "PGHOST is not set. Run `source ~/.workshop/pg-env.sh` in this terminal to load "
-            "the database connection settings."
-        )
+        raise RuntimeError(f"{NO_SETTINGS_ERROR}. {SETTINGS_FIX}")
     conn = psycopg.connect(sslmode=os.environ.get("PGSSLMODE", "require"), autocommit=autocommit)
     try:
         installed = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
@@ -51,15 +51,7 @@ def settings_problem() -> dict[str, str] | None:
     """Return the ``{"error", "fix"}`` a tool reports when ``PGHOST`` is not set, else None."""
     if os.environ.get("PGHOST"):
         return None
-    return {"error": "PGHOST is not set, so the database settings are missing", "fix": SETTINGS_FIX}
-
-
-def in_this_terminal(text: str) -> str:
-    """Return ``text`` saying "this terminal" where it names the terminal that starts the agent.
-
-    Labs 1 to 3 run their check and their scripts in the terminal that the fix is for.
-    """
-    return text.replace(AGENT_TERMINAL, "this terminal")
+    return {"error": NO_SETTINGS_ERROR, "fix": SETTINGS_FIX}
 
 
 def checked_connect() -> tuple[psycopg.Connection | None, dict[str, str] | None]:
