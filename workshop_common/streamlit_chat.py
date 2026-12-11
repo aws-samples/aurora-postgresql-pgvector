@@ -7,8 +7,12 @@ Lab-specific rendering (how one tool call looks) stays in each lab and is passed
 While a turn is answered, a breathing dot follows either a short label naming what runs
 (``Thinking``, a tool and its argument) or the answer text as it streams. The dot is drawn by
 the static ``BREATHING_CSS``; model and participant text only ever go through ``st.markdown``.
-The chat input is disabled for the whole turn (``take_question``), so a second question cannot
-rerun the script and stop the turn.
+A disabled input stands in for the chat input for the whole turn (``take_question``), so a
+second question cannot rerun the script and stop the turn.
+
+After Stop, Streamlit refuses every write, so what a stopped turn drew stays. The static CSS
+therefore reads the state Streamlit 1.68 sets on the app root (``data-test-script-state``):
+the live label and the disabled input show only while the script runs.
 """
 
 import asyncio
@@ -33,6 +37,17 @@ THINKING = "Thinking"
 WAIT = "Wait for the answer to finish"
 AVATARS = {"user": USER_AVATAR, "assistant": ASSISTANT_AVATAR}
 QUESTION_KEY = "pgv-question"
+WAIT_KEY = "pgv-wait"
+_BUSY = (
+    "[data-test-script-state='running'], [data-test-script-state='rerunRequested'],"
+    " [data-test-script-state='stopRequested']"
+)
+WAIT_INPUT_CSS = f"""<style>
+[data-testid='stApp']:not({_BUSY}) .st-key-{WAIT_KEY},
+[data-testid='stApp']:is({_BUSY}):has(.st-key-{WAIT_KEY}) .st-key-{QUESTION_KEY} {{
+  display: none;
+}}
+</style>"""
 PENDING_KEY = "pgv-pending-question"
 FAILED_KEY = "pgv-failed-turn"
 
@@ -341,9 +356,14 @@ def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
 
     A question sent while a turn runs would rerun the script and stop that turn, losing its
     answer. So submitting only keeps the question (the input's callback runs before the script
-    does); the run that follows draws the input disabled, with ``WAIT`` as its placeholder,
-    answers the question, then reruns the script, which brings the input back with the new turn
-    already in the transcript. A failed turn stays on the page until the next question.
+    does); the run that follows answers it, then reruns the script, which brings the input back
+    with the new turn already in the transcript. A failed turn stays on the page until the next
+    question.
+
+    While the question is answered, a disabled input with ``WAIT`` as its placeholder stands in
+    for the chat input, which stays on the page under ``WAIT_INPUT_CSS``. The CSS shows the
+    disabled one only while the script runs, so after Stop, when no write can reach the page,
+    the chat input is back at once.
 
     Args:
         st: The ``streamlit`` module.
@@ -353,13 +373,18 @@ def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
     question = st.session_state.pop(PENDING_KEY, None)
     if question is None:
         _show_failed_turn(st)
-        st.chat_input(
-            placeholder, key=QUESTION_KEY, on_submit=_keep_question, args=(st.session_state,)
-        )
+        _question_input(st, placeholder)
         return
-    st.chat_input(WAIT, key=QUESTION_KEY, disabled=True)
+    st.html(WAIT_INPUT_CSS)
+    _question_input(st, placeholder)
+    st.chat_input(WAIT, key=WAIT_KEY, disabled=True)
     answer(question)
     st.rerun()
+
+
+def _question_input(st, placeholder: str) -> None:
+    """Draw the chat input, which keeps a submitted question for the run that answers it."""
+    st.chat_input(placeholder, key=QUESTION_KEY, on_submit=_keep_question, args=(st.session_state,))
 
 
 def _keep_question(session_state) -> None:

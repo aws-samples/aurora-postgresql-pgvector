@@ -1,7 +1,9 @@
 """The chat input is off while a turn runs, in real Streamlit (AppTest) with scripted answers.
 
 A question submitted during a turn would rerun the script and stop that turn, so the shared
-``take_question`` keeps the question, draws the input disabled while it answers, then reruns.
+``take_question`` keeps the question, draws a disabled input while it answers, then reruns.
+Which of the two inputs shows is CSS keyed to the script's run state, which AppTest cannot see;
+the browser run in the report covers it.
 """
 
 from streamlit.testing.v1 import AppTest
@@ -9,17 +11,19 @@ from streamlit.testing.v1 import AppTest
 from workshop_common import streamlit_chat
 
 TIMEOUT = 30
+RUNNING_STATES = ("running", "rerunRequested", "stopRequested")
+"""The run states of Streamlit 1.68's frontend while a script run is under way or ending."""
 
 
 def answering_page(stop_while_answering: bool):
-    """A page whose answer records the question; it can stop the run in the middle of a turn."""
+    """A page whose answer records the question; it can stop the run during the first turn."""
     import streamlit as st
 
     from workshop_common import streamlit_chat
 
     def answer(question):
         st.session_state.setdefault("asked", []).append(question)
-        if stop_while_answering:
+        if stop_while_answering and len(st.session_state["asked"]) == 1:
             st.stop()
         st.session_state.setdefault("answers", []).append(f"answer to {question}")
 
@@ -62,7 +66,7 @@ def submitted(script, question: str, **kwargs) -> AppTest:
     return app
 
 
-def test_the_input_is_disabled_and_asks_to_wait_while_the_question_is_answered():
+def test_while_the_question_is_answered_a_disabled_input_asks_to_wait():
     app = AppTest.from_function(
         answering_page, kwargs={"stop_while_answering": True}, default_timeout=TIMEOUT
     ).run()
@@ -70,11 +74,23 @@ def test_the_input_is_disabled_and_asks_to_wait_while_the_question_is_answered()
 
     app.chat_input[0].set_value("How many copies?").run()
 
-    [chat_input] = app.chat_input
-    assert chat_input.disabled is True
-    assert chat_input.placeholder == streamlit_chat.WAIT
+    question_input, wait_input = app.chat_input
+    assert (wait_input.key, wait_input.disabled) == (streamlit_chat.WAIT_KEY, True)
+    assert wait_input.placeholder == streamlit_chat.WAIT
     assert app.session_state["asked"] == ["How many copies?"]
-    assert chat_input.id == idle, "a new element would leave the old, enabled input on screen"
+    assert question_input.id == idle, "a new element would leave the old input on screen, stale"
+    assert question_input.disabled is False, "after Stop, this is the input that shows"
+
+
+def test_after_a_stopped_turn_the_next_question_is_answered_and_the_input_is_back():
+    app = submitted(answering_page, "How many copies?", stop_while_answering=True)
+
+    app.chat_input[0].set_value("And now?").run()
+
+    [chat_input] = app.chat_input
+    assert (chat_input.key, chat_input.disabled) == (streamlit_chat.QUESTION_KEY, False)
+    assert app.session_state["asked"] == ["How many copies?", "And now?"]
+    assert [text.value for text in app.markdown] == ["answer to And now?"]
 
 
 def test_after_the_turn_the_input_is_back_and_the_question_was_answered_once():
@@ -117,3 +133,19 @@ def test_a_failed_turn_stays_on_the_page_until_the_next_question():
     app.chat_input[0].set_value("And now?").run()
     assert [text.value for text in app.markdown] == ["And now?"], "the new turn replaces it"
     assert len(app.error) == 1
+
+
+def test_the_css_shows_the_wait_input_only_while_the_script_runs_and_the_chat_input_otherwise():
+    css = streamlit_chat.WAIT_INPUT_CSS
+    hide_wait, hide_chat_input = css[len("<style>\n") : css.index(" {")].split(",\n")
+    running = [f"[data-test-script-state='{state}']" for state in RUNNING_STATES]
+
+    assert hide_wait.startswith("[data-testid='stApp']:not(")
+    assert hide_wait.endswith(f") .st-key-{streamlit_chat.WAIT_KEY}")
+    assert hide_chat_input.startswith("[data-testid='stApp']:is(")
+    wait_then_chat = (
+        f":has(.st-key-{streamlit_chat.WAIT_KEY}) .st-key-{streamlit_chat.QUESTION_KEY}"
+    )
+    assert hide_chat_input.endswith(wait_then_chat)
+    assert all(state in rule for state in running for rule in (hide_wait, hide_chat_input))
+    assert "display: none;" in css

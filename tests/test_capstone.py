@@ -796,8 +796,8 @@ def test_a_submitted_question_is_answered_with_the_input_disabled(lab, monkeypat
     lab.app.main()
 
     assert asked == ["How many copies?"]
-    st.chat_input.assert_called_once_with(
-        streamlit_chat.WAIT, key=streamlit_chat.QUESTION_KEY, disabled=True
+    st.chat_input.assert_called_with(
+        streamlit_chat.WAIT, key=streamlit_chat.WAIT_KEY, disabled=True
     )
     st.rerun.assert_called_once_with()
 

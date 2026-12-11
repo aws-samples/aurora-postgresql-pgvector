@@ -298,3 +298,15 @@ def test_the_breathing_css_is_one_static_style_block_that_stops_for_reduced_moti
     assert f".st-key-{streamlit_ui.LIVE_KEY} " in css
     assert "animation: none" in reduced
     assert "currentColor" in css
+
+
+def test_the_live_label_is_hidden_whenever_the_script_is_not_running():
+    [(selector, body)] = [
+        (s, b) for s, b in css_rules(streamlit_ui.BREATHING_CSS) if "data-test-script-state" in s
+    ]
+
+    assert selector == (
+        "[data-testid='stApp']:not([data-test-script-state='running'])"
+        f" .st-key-{streamlit_ui.LIVE_KEY}"
+    ), "after Stop no write can remove the label, so only the run state can hide it"
+    assert body.strip() == "display: none;"

@@ -25,6 +25,7 @@ _DOT_AFTER = (
 _DOT_BELOW = (
     f"{_MARKDOWN}:has(> :last-child:not(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol))::after"
 )
+_NOT_RUNNING = "[data-testid='stApp']:not([data-test-script-state='running'])"
 _DOT = """content: "";
   width: 0.55em;
   height: 0.55em;
@@ -54,6 +55,9 @@ BREATHING_CSS = f"""<style>
   {_DOT_BELOW} {{
     animation: none;
   }}
+}}
+{_NOT_RUNNING} .st-key-{LIVE_KEY} {{
+  display: none;
 }}
 </style>"""
 
