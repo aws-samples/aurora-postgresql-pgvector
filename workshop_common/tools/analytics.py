@@ -35,7 +35,7 @@ from mcp.types import JSONRPCError, JSONRPCResponse
 from strands.tools.mcp import MCPClient
 from strands.types.exceptions import MCPClientInitializationError, ToolProviderException
 
-from workshop_common.restart import restart_with
+from workshop_common.restart import REFRESH_SETTINGS, restart_with
 
 SERVER_DIR = Path(__file__).resolve().parents[2] / "04-mcp-data-agent" / "mcp-server"
 SERVER_LAUNCHER = SERVER_DIR / "start_server.py"
@@ -60,7 +60,7 @@ CLUSTER_ARN = re.compile(
 SETUP_FIX = (
     "The workshop stack creates the cluster and the read-only reader secret, and "
     "`workshop-refresh-env` writes their ARNs to ~/.workshop/pg-env.sh. "
-    + restart_with("`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`")
+    + restart_with(REFRESH_SETTINGS)
 )
 
 READER_ROLE = "mcp_reader"
@@ -311,9 +311,7 @@ def server_start_problem() -> dict[str, str]:
         'with `"longValue": 1`. An error says what failed, such as a missing permission or a '
         'secret it cannot read. "Connect timeout on endpoint URL" or "Read timeout on endpoint '
         'URL" means the Data API did not answer this host in time. Fix what either command '
-        "reports, then start the agent again. If you use the app, stop it and "
-        "start it again from a terminal where you ran `workshop-refresh-env`, because the "
-        "running app keeps the environment it started with.",
+        "reports. " + restart_with(REFRESH_SETTINGS),
     )
 
 

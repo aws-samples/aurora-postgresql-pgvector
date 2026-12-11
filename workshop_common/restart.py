@@ -5,6 +5,8 @@
 RESTART_WITH = (
     "in the terminal that started this command or app, stop it, run {command}, then start it again"
 )
+# workshop-refresh-env writes ~/.workshop/pg-env.sh; sourcing it loads the settings it wrote.
+REFRESH_SETTINGS = "`workshop-refresh-env` and `source ~/.workshop/pg-env.sh`"
 
 
 def restart_with(command: str) -> str:

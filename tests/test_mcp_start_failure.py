@@ -349,14 +349,43 @@ def test_the_message_names_both_causes_of_a_silent_start_and_the_check_for_each(
     assert "`workshop-refresh-env`" in fix and "run the command again" not in fix
     assert "so look at the next cause" in fix and "there the cause" not in fix
     assert "If it reports nothing wrong" in fix and "execute-statement" in fix
-    assert "start it again from a terminal where you ran `workshop-refresh-env`" in fix
-    assert "keeps the environment it started with" in fix
     for outcome in (
         '`"longValue": 1`',
         "An error says what failed, such as a missing permission",
         '"Connect timeout on endpoint URL" or "Read timeout on endpoint URL"',
     ):
         assert outcome in fix
+
+
+SERVER_START_FIX = (
+    "The usual causes:\n"
+    "- MCP_READER_SECRET_ARN points at an admin secret: the server refuses roles in "
+    "rds_superuser, so use the mcp_reader secret (the McpReaderSecretArn output).\n"
+    "- The secret cannot be read: check MCP_READER_SECRET_ARN and your Secrets Manager "
+    "permissions.\n"
+    "- DB_CLUSTER_ARN is wrong: check it in ~/.workshop/pg-env.sh.\n"
+    "- The server was still installing its packages on a first start, so it did not answer "
+    "within 120 seconds and printed no error line: run `uv sync --locked --project "
+    "04-mcp-data-agent/mcp-server`, then start the agent again. On the workshop's Code Editor, "
+    "setup already ran that command, so look at the next cause.\n"
+    "- The server's AWS calls had not finished by then. Before it answers, it reads the reader "
+    "secret from Secrets Manager, looks up the cluster and runs a query through the RDS Data "
+    "API, so starting the agent again may not help. Run `workshop-refresh-env`: it calls Amazon "
+    "RDS and Secrets Manager from this terminal and says which call failed and why. It does not "
+    "read the reader secret or use the Data API. If it reports nothing wrong, run a query the "
+    'way the server does: `aws rds-data execute-statement --resource-arn "$DB_CLUSTER_ARN" '
+    '--secret-arn "$MCP_READER_SECRET_ARN" --database postgres --sql "SELECT 1" --region '
+    '"$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)" --cli-connect-timeout 10 --cli-read-timeout '
+    '30`. When the query works, it prints JSON with `"longValue": 1`. An error says what failed, '
+    'such as a missing permission or a secret it cannot read. "Connect timeout on endpoint URL" '
+    'or "Read timeout on endpoint URL" means the Data API did not answer this host in time. Fix '
+    "what either command reports. In the terminal that started this command or app, stop it, "
+    "run `workshop-refresh-env` and `source ~/.workshop/pg-env.sh`, then start it again."
+)
+
+
+def test_the_whole_fix_ends_with_the_restart_wording_of_every_settings_fix():
+    assert analytics.server_start_problem()["fix"] == SERVER_START_FIX
 
 
 def data_api_check(fix: str) -> str:
