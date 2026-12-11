@@ -848,6 +848,7 @@ def test_langchain_in_the_server_pyproject_is_flagged(server_checker, tmp_path):
 
 SERVER_PYPROJECT_PATH = "04-mcp-data-agent/mcp-server/pyproject.toml"
 CI_PATH = ".github/workflows/ci.yml"
+SETUP_PYTHON = "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0"
 
 
 def python_pins():
@@ -863,7 +864,7 @@ def python_tree(tmp_path, version=None, requires="==3.14.*", ci_versions=None):
     write(tmp_path, SERVER_PYPROJECT_PATH, f'[project]\nrequires-python = "{requires}"\n')
     ci_versions = ci_versions or [version, version]
     steps = "".join(
-        f'      - uses: actions/setup-python@v5\n        with:\n          python-version: "{v}"\n'
+        f'      - uses: {SETUP_PYTHON}\n        with:\n          python-version: "{v}"\n'
         for v in ci_versions)
     write(tmp_path, CI_PATH, f"jobs:\n  a:\n    steps:\n{steps}")
 
@@ -1604,3 +1605,52 @@ def test_the_real_versions_table_has_a_row_for_every_pin_and_states_it():
     assert checker.check_versions_table() == []
     for prefix, _ in checker.versions_table_pins():
         assert any(name == prefix or name.startswith(f"{prefix} ") for name in names), prefix
+
+
+# --- GitHub Actions are pinned to commits -----------------------------------------------------
+
+@pytest.mark.parametrize("reference", [
+    "actions/checkout@v4",
+    "actions/setup-python@v5.6.0",
+    "actions/checkout@main",
+    "actions/checkout@11d5960",
+    "'actions/checkout@v4'",
+])
+def test_an_action_used_by_tag_or_branch_is_flagged(checker, tmp_path, reference):
+    write(tmp_path, CI_PATH, f"jobs:\n  a:\n    steps:\n      - uses: {reference}\n")
+    name, ref = reference.strip("'").split("@")
+
+    assert collected(checker, tmp_path) == [
+        f"{CI_PATH}:4: {name}@{ref} must be pinned to a full commit SHA, with the tag in a "
+        "comment"]
+
+
+@pytest.mark.parametrize("line", [
+    "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0",
+    f"        uses: {SETUP_PYTHON}",
+    "      - uses: ./.github/actions/local",
+    "      - run: echo uses: actions/checkout@v4",
+])
+def test_an_action_pinned_to_a_commit_or_a_local_action_passes(checker, tmp_path, line):
+    write(tmp_path, CI_PATH, f"jobs:\n  a:\n    steps:\n{line}\n")
+
+    assert collected(checker, tmp_path) == []
+
+
+def test_the_real_workflows_pin_every_action_to_a_commit_with_its_release_tag():
+    lines = [
+        line.strip()
+        for path in load_checker().workflow_files()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if re.match(r"\s*(?:-\s+)?uses:", line)
+    ]
+
+    assert lines
+    assert all(re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line) for line in lines), lines
+    assert load_checker().check_workflow_pins() == []
+
+
+def test_dependabot_watches_the_github_actions():
+    config = (REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+
+    assert "  - package-ecosystem: github-actions\n    directory: /\n" in config

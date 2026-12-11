@@ -611,6 +611,8 @@ SERVER_STATED_PIN = re.compile(r"awslabs[._-]postgres[._-]mcp[._-]server\s*==\s*
 VERSIONS_HEADING = "## Versions"
 TABLE_ROW = re.compile(r"^\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$")
 TABLE_RULE = re.compile(r"^[\s:-]+$")
+ACTION_REFERENCE = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?([^\s\"'@#]+)@([^\s\"'#]+)")
+FULL_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def pgvector_image():
@@ -636,8 +638,20 @@ def uv_pin_problems(where, line):
     ]
 
 
+def action_problems(where, line):
+    """Return a problem when the line uses a GitHub Action by tag or branch, not by commit.
+
+    A local action (``./path``) has no ``@`` and passes.
+    """
+    found = ACTION_REFERENCE.match(line)
+    if not found or FULL_COMMIT_SHA.fullmatch(found.group(2)):
+        return []
+    return [f"{where}: {found.group(1)}@{found.group(2)} must be pinned to a full commit SHA, "
+            "with the tag in a comment"]
+
+
 def check_workflow_pins():
-    """Return problems for the pgvector image and the uv version in every workflow."""
+    """Return problems for the pgvector image, uv and action references in every workflow."""
     problems = []
     for path in workflow_files():
         relative = relative_path(path)
@@ -645,6 +659,7 @@ def check_workflow_pins():
             where = f"{relative}:{number}"
             problems.extend(pgvector_image_problems(where, line))
             problems.extend(uv_pin_problems(where, line))
+            problems.extend(action_problems(where, line))
     return problems
 
 
