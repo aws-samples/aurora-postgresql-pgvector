@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import NoCredentialsError
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 from strands.models import Model
 from strands.types.exceptions import SessionException
 from valkey import Valkey
@@ -67,25 +68,36 @@ SENTENCE = {"id": 4, "content": "Trains leave every 10 minutes.", "category": "t
 SEARCH_RESULT = json.dumps({"results": [{**SENTENCE, "distance": 0.214}]})
 
 
+async def tool_hook(agent, event_type, use):
+    """Fire a Strands tool hook for ``use`` on ``agent``, as the tool executor does."""
+    extra = {"result": {"toolUseId": use["toolUseId"]}} if event_type is AfterToolCallEvent else {}
+    event = event_type(agent=agent, selected_tool=None, tool_use=use, invocation_state={}, **extra)
+    await agent.hooks.invoke_callbacks_async(event)
+
+
 class FakeAgent:
-    """Streams one tool call and an answer, like the real agent."""
+    """Streams one tool call and an answer, like the real agent, with Strands' tool hooks."""
 
     def __init__(self, result_text=SEARCH_RESULT):
         self.result_text = result_text
         self.questions = []
         self.messages = []
-        self.hooks = SimpleNamespace(invoke_callbacks_async=self.ignore_event)
+        self.hooks = HookRegistry()
 
-    async def ignore_event(self, event):
-        return None
+    async def search(self, use_id: str, query: str):
+        """Yield one search's use and result messages, firing the hooks between them."""
+        use = {"toolUseId": use_id, "name": "search_travel_knowledge", "input": {"query": query}}
+        yield {"message": {"content": [{"toolUse": use}]}}
+        await tool_hook(self, BeforeToolCallEvent, use)
+        await tool_hook(self, AfterToolCallEvent, use)
+        done = {"toolUseId": use_id, "content": [{"text": self.result_text}]}
+        yield {"message": {"content": [{"toolResult": done}]}}
 
     async def stream_async(self, question):
         self.questions.append(question)
         yield {"data": "Take the train."}
-        use = {"toolUseId": "1", "name": "search_travel_knowledge", "input": {"query": "airport"}}
-        yield {"message": {"content": [{"toolUse": use}]}}
-        done = {"toolUseId": "1", "content": [{"text": self.result_text}]}
-        yield {"message": {"content": [{"toolResult": done}]}}
+        async for event in self.search("1", "airport"):
+            yield event
 
 
 @pytest.fixture
@@ -561,10 +573,8 @@ class TwoSearchesAgent(FakeAgent):
     async def stream_async(self, question):
         self.questions.append(question)
         for use_id in ("1", "2"):
-            use = {"toolUseId": use_id, "name": "search_travel_knowledge", "input": {"query": "q"}}
-            yield {"message": {"content": [{"toolUse": use}]}}
-            done = {"toolUseId": use_id, "content": [{"text": self.result_text}]}
-            yield {"message": {"content": [{"toolResult": done}]}}
+            async for event in self.search(use_id, "q"):
+                yield event
         yield {"data": "Take the train."}
 
 

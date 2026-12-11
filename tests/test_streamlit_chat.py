@@ -5,42 +5,86 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 
 from workshop_common import streamlit_chat
 from workshop_common.streamlit_ui import ASSISTANT_AVATAR, USER_AVATAR
 
 
+class Clock:
+    """Stands in for ``time.perf_counter``; the fake agents move it as Strands' time passes."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+async def tool_hook(agent, event_type, use):
+    """Fire a Strands tool hook for ``use`` on ``agent``, as the tool executor does."""
+    extra = {"result": {"toolUseId": use["toolUseId"]}} if event_type is AfterToolCallEvent else {}
+    event = event_type(agent=agent, selected_tool=None, tool_use=use, invocation_state={}, **extra)
+    await agent.hooks.invoke_callbacks_async(event)
+
+
 class FakeAgent:
     """Streams a text chunk, a tool use, then its result and a final chunk."""
 
-    def __init__(self, result_text='{"results": [1]}'):
+    def __init__(self, result_text='{"results": [1]}', clock=None):
         self.messages = []
+        self.hooks = HookRegistry()
         self.result_text = result_text
+        self.clock = clock or Clock()
 
     async def stream_async(self, question):
         yield {"data": "Looking"}
-        yield {"message": {"content": [{"toolUse": {"toolUseId": "1", "name": "t", "input": {}}}]}}
+        use = {"toolUseId": "1", "name": "t", "input": {}}
+        yield {"message": {"content": [{"toolUse": use}]}}
+        await tool_hook(self, BeforeToolCallEvent, use)
+        self.clock.now += 0.038
+        await tool_hook(self, AfterToolCallEvent, use)
         done = {"toolUseId": "1", "content": [{"text": self.result_text}]}
         yield {"message": {"content": [{"toolResult": done}]}}
         yield {"data": " done"}
 
 
 class TwoToolsAgent:
-    """Uses two tools in one step; the message with both uses arrives twice, as Strands may."""
+    """Calls two tools from one model message, as Strands 1.48 does.
 
-    def __init__(self):
+    The tool executor runs both calls concurrently and adds one message that holds both results
+    once the slower call ends. The message with both uses arrives twice, as Strands may send it.
+    """
+
+    def __init__(self, clock=None):
         self.messages = []
+        self.hooks = HookRegistry()
+        self.clock = clock or Clock()
 
     async def stream_async(self, question):
         uses = [
-            {"toolUse": {"toolUseId": "a", "name": "first", "input": {}}},
-            {"toolUse": {"toolUseId": "b", "name": "second", "input": {}}},
+            {"toolUseId": "a", "name": "first", "input": {}},
+            {"toolUseId": "b", "name": "second", "input": {}},
         ]
-        yield {"message": {"content": uses}}
-        yield {"message": {"content": uses}}
-        for use_id in ("a", "b"):
-            done = {"toolUseId": use_id, "content": [{"text": '{"results": []}'}]}
-            yield {"message": {"content": [{"toolResult": done}]}}
+        self.clock.now = 10.0
+        yield {"message": {"content": [{"toolUse": use} for use in uses]}}
+        yield {"message": {"content": [{"toolUse": use} for use in uses]}}
+        for use in uses:
+            await tool_hook(self, BeforeToolCallEvent, use)
+        self.clock.now = 10.038
+        await tool_hook(self, AfterToolCallEvent, uses[0])
+        self.clock.now = 11.2
+        await tool_hook(self, AfterToolCallEvent, uses[1])
+        results = [
+            {
+                "toolResult": {
+                    "toolUseId": use["toolUseId"],
+                    "content": [{"text": '{"results": []}'}],
+                }
+            }
+            for use in uses
+        ]
+        yield {"message": {"content": results}}
 
 
 class Shown:
@@ -51,12 +95,6 @@ class Shown:
 
     def __call__(self, calls, first=1, live=False):
         self.steps.extend((first + offset, live, found) for offset, found in enumerate(calls))
-
-
-def clock(monkeypatch, *readings):
-    """Make ``time.perf_counter`` in the chat loop return ``readings`` in turn."""
-    ticks = iter(readings)
-    monkeypatch.setattr(streamlit_chat.time, "perf_counter", lambda: next(ticks))
 
 
 class Box:
@@ -95,17 +133,33 @@ def test_the_stream_collects_the_text_and_each_tool_call():
     assert answer_box.markdowns[-1] == "Looking done"
 
 
-def test_each_call_records_its_duration_from_the_first_sight_of_its_tool_use(monkeypatch):
-    clock(monkeypatch, 10.0, 10.5, 10.038, 11.7)
+def test_each_call_is_timed_from_its_own_start_to_its_own_end(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(streamlit_chat.time, "perf_counter", clock)
 
     _, calls = asyncio.run(
         streamlit_chat.stream_answer(
-            TwoToolsAgent(), "q", Box(), Box(), streamlit_chat.ToolCallView(Shown())
+            TwoToolsAgent(clock), "q", Box(), Box(), streamlit_chat.ToolCallView(Shown())
         )
     )
 
     assert [(found["name"], found["ms"]) for found in calls] == [("first", 38), ("second", 1200)]
     assert all(type(found["ms"]) is int for found in calls)
+
+
+def test_the_tool_hooks_are_added_once_to_an_agent_that_answers_many_turns():
+    agent = FakeAgent()
+
+    for _ in range(3):
+        asyncio.run(
+            streamlit_chat.stream_answer(
+                agent, "q", Box(), Box(), streamlit_chat.ToolCallView(Shown())
+            )
+        )
+
+    use = {"toolUseId": "x", "name": "t", "input": {}}
+    event = BeforeToolCallEvent(agent=agent, selected_tool=None, tool_use=use, invocation_state={})
+    assert len(list(agent.hooks.get_callbacks_for(event))) == 1
 
 
 def test_the_steps_are_numbered_in_order_from_one():

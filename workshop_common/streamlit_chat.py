@@ -10,6 +10,9 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
+from weakref import WeakKeyDictionary
+
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookProvider, HookRegistry
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
 from workshop_common.streamlit_ui import ASSISTANT_AVATAR, USER_AVATAR
@@ -43,17 +46,62 @@ class ToolCallView:
     describe: Callable[[dict], str] = describe_result
 
 
-def _finished_call(use: dict, started: float, found: dict, view: ToolCallView) -> dict:
+class ToolWatch(HookProvider):
+    """Times an agent's tool calls through Strands' tool hooks.
+
+    Strands 1.48 runs the tool calls of one model message concurrently and adds their results
+    in one message once the slowest ends, so the time that message arrives would give every
+    call the slowest call's duration. The hooks fire as each call starts and as it ends.
+    """
+
+    def __init__(self) -> None:
+        self.started: dict[str, float] = {}
+        self.ms: dict[str, int] = {}
+
+    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+        """Listen for each tool call's start and end."""
+        registry.add_callback(BeforeToolCallEvent, self.tool_started)
+        registry.add_callback(AfterToolCallEvent, self.tool_ended)
+
+    def tool_started(self, event: BeforeToolCallEvent) -> None:
+        """Note when the call starts."""
+        self.started[event.tool_use["toolUseId"]] = time.perf_counter()
+
+    def tool_ended(self, event: AfterToolCallEvent) -> None:
+        """Keep the call's duration in whole milliseconds until its result is shown."""
+        started = self.started.pop(event.tool_use["toolUseId"], None)
+        if started is not None:
+            self.ms[event.tool_use["toolUseId"]] = round((time.perf_counter() - started) * 1000)
+
+
+_WATCHES: WeakKeyDictionary[Any, ToolWatch] = WeakKeyDictionary()
+
+
+def tool_watch(agent) -> ToolWatch:
+    """Return the agent's ``ToolWatch``, adding its hooks the first time the agent answers.
+
+    An agent lives for a whole session and Strands cannot remove a hook, so each agent gets
+    one watch for all its turns.
+    """
+    watch = _WATCHES.get(agent)
+    if watch is None:
+        watch = _WATCHES[agent] = ToolWatch()
+        agent.hooks.add_hook(watch)
+    return watch
+
+
+def _finished_call(use: dict, ms: int | None, found: dict, view: ToolCallView) -> dict:
     """Return the call dict for a tool use whose ``toolResult`` just arrived."""
-    ms = round((time.perf_counter() - started) * 1000)
     result = view.parse(found)
-    return {
+    call = {
         "name": use["name"],
         "input": use["input"],
         "result": result,
         "outcome": view.describe(result),
-        "ms": ms,
     }
+    if ms is not None:
+        call["ms"] = ms
+    return call
 
 
 async def stream_answer(
@@ -69,11 +117,11 @@ async def stream_answer(
         view: How the lab reads and shows a tool call.
 
     Returns:
-        The answer text and the list of tool calls. Each call's ``ms`` is the time from the
-        first sight of its ``toolUse`` to its ``toolResult``, in whole milliseconds.
+        The answer text and the list of tool calls. Each call's ``ms`` is its own run time, from
+        Strands' hook before the call to the one after it, in whole milliseconds.
     """
+    watch = tool_watch(agent)
     pending: dict[str, dict] = {}
-    started: dict[str, float] = {}
     calls: list[dict] = []
     text = ""
     async for event in agent.stream_async(question):
@@ -83,11 +131,9 @@ async def stream_answer(
         message = event.get("message", {})
         for use in tool_uses(message):
             pending[use["toolUseId"]] = use
-            if use["toolUseId"] not in started:
-                started[use["toolUseId"]] = time.perf_counter()
         for found in tool_results(message):
             use_id = found["toolUseId"]
-            calls.append(_finished_call(pending[use_id], started[use_id], found, view))
+            calls.append(_finished_call(pending[use_id], watch.ms.pop(use_id, None), found, view))
             with calls_box:
                 view.show(calls[-1:], first=len(calls), live=True)
     answer_box.markdown(text)

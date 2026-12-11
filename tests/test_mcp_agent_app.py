@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, call
 import pytest
 from botocore.exceptions import ClientError
 from strands import Agent, tool
+from strands.hooks import HookRegistry
 
 from workshop_common.pins import CLAUDE_SONNET
 
@@ -297,6 +298,9 @@ def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_cap
 
 class RowsAgent:
     """Streams one ``run_query`` call whose result is two rows, then the answer."""
+
+    def __init__(self):
+        self.hooks = HookRegistry()
 
     async def stream_async(self, question):
         use = {"toolUseId": "1", "name": "run_query", "input": {"sql": "SELECT region"}}
