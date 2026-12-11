@@ -208,8 +208,9 @@ When a prerequisite is missing, a tool returns `{"error": ..., "fix": ...}` and 
 Lab 3. The cases are: `PGHOST` unset, the database unreachable, a blank query, no `movie`
 schema or table, no `aws_bedrock` functions (the `aws_ml` extension is not installed), no
 embeddings yet, and, for `summarize_reviews`, an id that no movie has. Other errors raise. That
-includes an error from Bedrock through the cluster, such as missing model access or a cluster
-role without `bedrock:InvokeModel`. The agent reports the message to the user.
+includes an error from Bedrock through the cluster, such as an Anthropic use case form the
+account has not submitted or a cluster role without `bedrock:InvokeModel`. The agent reports the
+message to the user.
 
 ### Check it on a cluster
 

@@ -57,8 +57,18 @@ CREDENTIALS_FIX = (
     "AWS_PROFILE` so the instance role is used. On your own computer, refresh your AWS "
     "credentials. Then run this again."
 )
-MODEL_ACCESS_FIX = (
-    "In the Amazon Bedrock console for {region}, enable access to {model}. Then run this again."
+# Serverless models need no access request any more, but an account must submit Anthropic's
+# use case form once before it can call an Anthropic model.
+USE_CASE_FORM_FIX = (
+    "Anthropic models need a one-time use case form for the account: in the Amazon Bedrock "
+    "console, open {model} from the model catalog in the playground and submit the form, wait a "
+    "few minutes, then run this again. If the form was already submitted, the IAM role may not "
+    "be allowed to invoke {model}."
+)
+REGION_FIX = "Check AWS_REGION and the model ID, then run this again."
+INFERENCE_PROFILE_FIX = (
+    "Call it with its inference profile ID, which starts with `global.` or a Regional prefix "
+    "such as `us.`, not {model}. Then run this again."
 )
 WAIT_FIX = (
     "Wait a minute, then run this again. If it keeps failing, ask for a higher Amazon Bedrock "
@@ -69,14 +79,14 @@ OTHER_FIX = "Correct what the AWS message names, then run this again."
 NETWORK_FIX = "Check this machine's network connection, then run this again."
 UNKNOWN_REGION = "your Region"
 UNKNOWN_MODEL = "the model"
-# Bedrock refuses a model this account cannot use with a ValidationException that says one of
-# these. Strands 1.48.0 matches the first two; the apostrophe in the second is U+2019.
-MODEL_ACCESS_MESSAGES = (
-    "The provided model identifier is invalid",
-    "with on-demand throughput isn’t supported",
-    "access to the model",
-)
-# An AccessDeniedException with this text is IAM refusing the identity, not missing model access.
+# What a ValidationException says when the model cannot be called as asked. Bedrock writes
+# "isn't" in the on-demand message with U+2019, so only the words before it are matched.
+UNKNOWN_MODEL_ID = "The provided model identifier is invalid"
+ON_DEMAND = "with on-demand throughput isn"
+NO_MODEL_ACCESS = "access to the model"
+# Only Anthropic models need the use case form; any other refused model is an IAM matter.
+ANTHROPIC = "anthropic."
+# An AccessDeniedException with this text is IAM refusing the identity, not a missing form.
 NOT_AUTHORIZED = "is not authorized to perform"
 PERMISSION_FIX = (
     "Allow the IAM role or user in use to invoke {model} in {region}. Then run this again."
@@ -84,8 +94,10 @@ PERMISSION_FIX = (
 # What each ClientError code means for the participant: (reason, fix).
 _REFUSALS = {
     "credentials": ("the AWS credentials in use have expired or are not valid", CREDENTIALS_FIX),
-    "access": ("the account has no access to the model", MODEL_ACCESS_FIX),
+    "access": ("the account has no access to the model", USE_CASE_FORM_FIX),
     "permission": ("the AWS identity in use is not allowed to call it", PERMISSION_FIX),
+    "unavailable": ("the model is not available in {region}", REGION_FIX),
+    "profile": ("the model can be called only through an inference profile", INFERENCE_PROFILE_FIX),
     "throttled": ("requests were still throttled after retries", WAIT_FIX),
     "quota": ("a service quota is used up", WAIT_FIX),
     "busy": ("the model was busy, even after retries", BUSY_FIX),
@@ -95,7 +107,6 @@ _REFUSAL_BY_CODE = {
     "ExpiredToken": "credentials",
     "ExpiredTokenException": "credentials",
     "UnrecognizedClientException": "credentials",
-    "AccessDeniedException": "access",
     "ThrottlingException": "throttled",
     "throttlingException": "throttled",
     "ServiceQuotaExceededException": "quota",
@@ -264,19 +275,35 @@ def _refusal(error: ClientError, where: str, model: str) -> str:
     code = str(details.get("Code") or "no error code")
     text = str(details.get("Message") or "").strip().rstrip(".")
     detail = f"{code}: {text}" if text else code
-    return _message(where, model, _refusal_kind(code, text), detail)
+    return _message(where, model, _refusal_kind(code, text, model), detail)
 
 
-def _refusal_kind(code: str, text: str) -> str:
-    if code == "AccessDeniedException" and NOT_AUTHORIZED in text:
-        return "permission"
-    if code == "ValidationException" and any(part in text for part in MODEL_ACCESS_MESSAGES):
-        return "access"
+def _refusal_kind(code: str, text: str, model: str) -> str:
+    if code == "AccessDeniedException":
+        return "permission" if NOT_AUTHORIZED in text else _access_kind(model)
+    if code == "ValidationException":
+        return _validation_kind(text, model)
     return _REFUSAL_BY_CODE.get(code, "other")
+
+
+def _validation_kind(text: str, model: str) -> str:
+    if UNKNOWN_MODEL_ID in text:
+        return "unavailable"
+    if ON_DEMAND in text:
+        return "profile"
+    if NO_MODEL_ACCESS in text:
+        return _access_kind(model)
+    return "other"
+
+
+def _access_kind(model: str) -> str:
+    """Return "access" for a model that needs Anthropic's use case form, else "permission"."""
+    return "access" if ANTHROPIC in model or model == UNKNOWN_MODEL else "permission"
 
 
 def _message(where: str, model: str, kind: str, detail: str) -> str:
     reason, fix = _REFUSALS[kind]
+    reason = reason.format(region=where)
     because = f": {reason}" if reason else ""
     return (
         f"Amazon Bedrock in {where} refused the call to {model}{because} ({detail}). "

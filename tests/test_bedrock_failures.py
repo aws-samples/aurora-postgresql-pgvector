@@ -22,8 +22,10 @@ from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET, EMBEDDING_MODEL
 
 REPO = Path(__file__).resolve().parent.parent
 SONNET_ACCESS = (
-    "Fix: In the Amazon Bedrock console for us-west-2, enable access to "
-    f"{CLAUDE_SONNET}. Then run this again."
+    "Fix: Anthropic models need a one-time use case form for the account: in the Amazon Bedrock "
+    f"console, open {CLAUDE_SONNET} from the model catalog in the playground and submit the form, "
+    "wait a few minutes, then run this again. If the form was already submitted, the IAM role "
+    f"may not be allowed to invoke {CLAUDE_SONNET}."
 )
 CREDENTIALS = (
     "Fix: On the workshop box, run `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY "
@@ -48,7 +50,7 @@ def refused(code, message="refused"):
 # --- the message for each failure ---------------------------------------------------------------
 
 
-def test_no_access_to_the_model_names_the_region_the_model_and_the_console():
+def test_no_access_to_an_anthropic_model_names_the_use_case_form_and_the_iam_role():
     error = refused(
         "AccessDeniedException", "You don't have access to the model with the specified model ID."
     )
@@ -80,15 +82,49 @@ def test_an_identity_without_permission_is_told_to_get_the_permission_not_model_
     assert "console" not in problem
 
 
-@pytest.mark.parametrize("message", [
-    "The provided model identifier is invalid.",
-    "Invocation of model ID x with on-demand throughput isn’t supported.",
-    "You don't have access to the model with the specified model ID.",
-])
-def test_a_validation_error_about_model_access_gets_the_console_fix(message):
+def test_no_access_to_a_model_that_needs_no_form_gets_the_iam_fix():
+    error = refused("AccessDeniedException", "You don't have access to the model.")
+
+    assert bedrock.bedrock_problem(error, EMBEDDING_MODEL) == (
+        f"Amazon Bedrock in us-west-2 refused the call to {EMBEDDING_MODEL}: the AWS identity in "
+        "use is not allowed to call it (AccessDeniedException: You don't have access to the "
+        f"model). Fix: Allow the IAM role or user in use to invoke {EMBEDDING_MODEL} in us-west-2. "
+        "Then run this again."
+    )
+
+
+def test_a_validation_error_about_model_access_gets_the_use_case_form_fix():
+    message = "You don't have access to the model with the specified model ID."
+
     problem = bedrock.bedrock_problem(refused("ValidationException", message), CLAUDE_SONNET)
 
     assert problem.endswith(SONNET_ACCESS)
+
+
+def test_a_model_id_the_region_does_not_know_says_check_the_region_and_the_id():
+    error = refused("ValidationException", "The provided model identifier is invalid.")
+
+    assert bedrock.bedrock_problem(error, CLAUDE_SONNET) == (
+        f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_SONNET}: the model is not "
+        "available in us-west-2 (ValidationException: The provided model identifier is invalid). "
+        "Fix: Check AWS_REGION and the model ID, then run this again."
+    )
+
+
+@pytest.mark.parametrize("apostrophe", ["\u2019", "'"])
+def test_a_model_without_on_demand_throughput_needs_its_inference_profile_id(apostrophe):
+    message = (
+        f"Invocation of model ID anthropic.x with on-demand throughput isn{apostrophe}t supported."
+    )
+
+    problem = bedrock.bedrock_problem(refused("ValidationException", message), "anthropic.x")
+
+    assert problem == (
+        "Amazon Bedrock in us-west-2 refused the call to anthropic.x: the model can be called "
+        f"only through an inference profile (ValidationException: {message.rstrip('.')}). Fix: "
+        "Call it with its inference profile ID, which starts with `global.` or a Regional prefix "
+        "such as `us.`, not anthropic.x. Then run this again."
+    )
 
 
 def test_any_other_validation_error_names_the_code_and_the_aws_message():
@@ -188,8 +224,10 @@ def test_without_a_region_or_a_model_the_message_still_reads(monkeypatch, tmp_pa
 
     assert problem.startswith("Amazon Bedrock in your Region refused the call to the model: ")
     assert problem.endswith(
-        "Fix: In the Amazon Bedrock console for your Region, enable access to the model. Then "
-        "run this again."
+        "Fix: Anthropic models need a one-time use case form for the account: in the Amazon "
+        "Bedrock console, open the model from the model catalog in the playground and submit the "
+        "form, wait a few minutes, then run this again. If the form was already submitted, the "
+        "IAM role may not be allowed to invoke the model."
     )
 
 

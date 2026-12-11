@@ -22,7 +22,7 @@ The three nested templates and the setup script load from the public workshop as
 
 Deploy in US West (Oregon) `us-west-2` or US East (N. Virginia) `us-east-1`. The template's
 `PinnedRegion` rule stops the stack in any other Region before it creates anything. Use the same
-Region for the stack, Amazon Bedrock model access and every lab.
+Region for the stack and every lab: the labs call Amazon Bedrock in that Region.
 
 ## Deploy
 

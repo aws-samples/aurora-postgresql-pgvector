@@ -660,6 +660,9 @@ def test_a_refused_model_stops_the_command_with_the_bedrock_fix_and_code_1(
     assert stopped.value.code == 1
     assert capsys.readouterr().err == (
         f"Amazon Bedrock in us-west-2 refused the call to {CLAUDE_HAIKU}: the account has no "
-        "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
-        f"Bedrock console for us-west-2, enable access to {CLAUDE_HAIKU}. Then run this again.\n"
+        "access to the model (AccessDeniedException: No access to the model). Fix: Anthropic "
+        "models need a one-time use case form for the account: in the Amazon Bedrock console, "
+        f"open {CLAUDE_HAIKU} from the model catalog in the playground and submit the form, wait a "
+        "few minutes, then run this again. If the form was already submitted, the IAM role may "
+        f"not be allowed to invoke {CLAUDE_HAIKU}.\n"
     )
