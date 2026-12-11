@@ -49,22 +49,19 @@ def answering_page(stop_while_answering: bool):
 def chat_page(fail_with: str):
     """A page that answers through the shared ``ask``, with a scripted stream that can fail."""
     import streamlit as st
+    from conftest import ChatAgent, add_message, said
 
     from workshop_common import streamlit_chat
 
-    class Agent:
-        def __init__(self):
-            self.messages = []
-
     async def stream(agent, question, calls_box, answer_box):
-        agent.messages.append({"role": "user", "content": [{"text": question}]})
+        await add_message(agent, said(question))
         if fail_with:
             raise RuntimeError(fail_with)
         answer_box.stream("It is")
-        agent.messages.append({"role": "assistant", "content": [{"text": "It is six."}]})
+        await add_message(agent, said("It is six.", "assistant"))
         return "It is six.", []
 
-    agent = st.session_state.setdefault("agent", Agent())
+    agent = st.session_state.setdefault("agent", ChatAgent())
     transcript = st.session_state.setdefault("transcript", [])
     streamlit_chat.replay_transcript(st, transcript, lambda calls, live: None)
 
@@ -77,12 +74,9 @@ def chat_page(fail_with: str):
 def streaming_page(stop_while_streaming: bool):
     """A page that asks once through the shared ``ask``; it can stop while the answer streams."""
     import streamlit as st
+    from conftest import ChatAgent
 
     from workshop_common import streamlit_chat
-
-    class Agent:
-        def __init__(self):
-            self.messages = []
 
     async def stream(agent, question, calls_box, answer_box):
         answer_box.stream("It is")
@@ -92,7 +86,7 @@ def streaming_page(stop_while_streaming: bool):
         return "It is six.", []
 
     transcript = st.session_state.setdefault("transcript", [])
-    streamlit_chat.ask(st, Agent(), "How many copies?", transcript, stream)
+    streamlit_chat.ask(st, ChatAgent(), "How many copies?", transcript, stream)
 
 
 def keyed_blocks(node, key: str) -> list[Block]:

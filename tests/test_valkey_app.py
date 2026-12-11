@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, call
 import pytest
 from botocore.exceptions import NoCredentialsError
 from conftest import tool_hook
-from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry, MessageAddedEvent
 from strands.models import Model
 from strands.types.exceptions import SessionException
 from valkey import Valkey
@@ -338,12 +338,15 @@ def endpoint(monkeypatch):
 
 
 def fail_memory_write(lab, error):
-    """Ask through the app with a memory that raises ``error`` and return what is shown."""
-    async def refuse(event):
+    """Ask through the app with a memory that raises ``error`` and return what is shown.
+
+    The memory saves each message from a hook on the agent, as Strands' session manager does.
+    """
+    def refuse(event):
         raise error
 
     agent = FakeAgent()
-    agent.hooks = SimpleNamespace(invoke_callbacks_async=refuse)
+    agent.hooks.add_callback(MessageAddedEvent, refuse)
     lab.app.st.session_state["cache"] = FakeCache(lab.hit)
     transcript = []
 

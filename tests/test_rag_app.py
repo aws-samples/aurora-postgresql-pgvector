@@ -2,7 +2,9 @@
 
 import asyncio
 import io
+import json
 import sys
+import threading
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +12,10 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from conftest import ChatAgent, ScriptedModel, add_message, said
 from pypdf import PdfReader, PdfWriter
+from strands import Agent, tool
+from streamlit.runtime.scriptrunner import StopException
 
 from workshop_common import streamlit_chat
 from workshop_common.db import connect
@@ -144,7 +149,7 @@ def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(app):
         raise RuntimeError("throttled after retries")
 
     app.stream_answer = boom
-    agent = SimpleNamespace(messages=[{"role": "user", "content": [{"text": "earlier"}]}])
+    agent = ChatAgent(said("earlier"))
     transcript = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"}]
 
     app.ask(agent, "new question", transcript)
@@ -156,10 +161,10 @@ def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(app):
 
 
 def test_a_failed_answer_also_drops_messages_the_agent_added_before_failing(app):
-    agent = SimpleNamespace(messages=[])
+    agent = ChatAgent()
 
     async def fail_after_adding(agent_arg, question, calls_box, answer_box):
-        agent_arg.messages.append({"role": "user", "content": [{"text": question}]})
+        await add_message(agent_arg, said(question))
         raise RuntimeError("model unavailable")
 
     app.stream_answer = fail_after_adding
@@ -178,7 +183,7 @@ def test_a_successful_answer_is_appended_to_the_transcript(app):
     app.stream_answer = answer
     transcript: list[dict] = []
 
-    app.ask(SimpleNamespace(messages=[]), "q", transcript)
+    app.ask(ChatAgent(), "q", transcript)
 
     assert [turn["role"] for turn in transcript] == ["user", "assistant"]
     assert transcript[1]["content"] == "the answer"
@@ -196,6 +201,62 @@ def test_switching_the_toggle_keeps_messages_and_the_conversation_manager_state(
     assert second.messages == first.messages
     assert second.conversation_manager.removed_message_count == 7
     assert second.tool_names == ["search_documents", "retrieve_from_knowledge_base"]
+
+
+def test_a_turn_stopped_after_the_toggle_started_a_new_one_drops_only_itself(app, monkeypatch):
+    """Toggle the Knowledge Base while a tool runs, ask again, then let the first turn stop.
+
+    This is the order Streamlit's fast reruns allowed: the toggle started a second run at once,
+    with an agent rebuilt on the same messages, while the first run still waited on its tool.
+    The first run's stop then arrives at its next write. The config now makes the rerun wait;
+    either way the stopped turn must take out its own question and messages, not the newest.
+    """
+    transcript: list[dict] = []
+    first_run = threading.get_ident()
+    stopped_runs: set[int] = set()
+
+    @tool(name="search_documents")
+    def toggle_and_ask_again(query: str) -> str:
+        """Stand in for the search while the participant toggles the KB and asks again."""
+        stopped_runs.add(first_run)
+        second_run = threading.Thread(
+            target=app.ask, args=(app.current_agent(True), "second", transcript)
+        )
+        second_run.start()
+        second_run.join()
+        return json.dumps({"results": []})
+
+    class StoppedAnswer(streamlit_chat.LiveAnswer):
+        def working(self, label):
+            if threading.get_ident() in stopped_runs:
+                raise StopException()
+            super().working(label)
+
+    models = {
+        False: ScriptedModel(("tool", "search_documents", {"query": "q"}), ("text", "unused")),
+        True: ScriptedModel(("text", "The second answer.")),
+    }
+    monkeypatch.setattr(
+        app,
+        "build_agent",
+        lambda *, with_kb: Agent(
+            model=models[with_kb], tools=[toggle_and_ask_again], callback_handler=None
+        ),
+    )
+    monkeypatch.setattr(streamlit_chat, "LiveAnswer", StoppedAnswer)
+
+    with pytest.raises(StopException):
+        app.ask(app.current_agent(False), "first", transcript)
+
+    assert [(turn["role"], turn["content"]) for turn in transcript] == [
+        ("user", "second"),
+        ("assistant", "The second answer."),
+    ]
+    messages = app.st.session_state["agent"].messages
+    assert [block.get("text") for message in messages for block in message["content"]] == [
+        "second",
+        "The second answer.",
+    ]
 
 
 # --- the look: header, sidebar and one step per tool call ----------------------------------------

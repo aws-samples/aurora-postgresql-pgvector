@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import pytest
-from conftest import ScriptedModel, tool_hook
+from conftest import ChatAgent, ScriptedModel, add_message, said, tool_hook
 from strands import Agent, tool
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 from streamlit.runtime.scriptrunner import RerunData, RerunException, StopException
@@ -334,17 +334,18 @@ def test_a_stop_in_the_answer_drops_the_turn_and_draws_nothing_more(stop):
     drawn = []
 
     async def stopped(agent, question, calls_box, answer_box):
-        agent.messages.extend(["the question", "half a turn"])
+        await add_message(agent, said("the question"))
+        await add_message(agent, said("half a turn", "assistant"))
         drawn.append(len(page.st.mock_calls))
         raise stop()
 
-    agent = SimpleNamespace(messages=["earlier"])
+    agent = ChatAgent(said("earlier"))
     transcript = [{"role": "user", "content": "earlier"}]
 
     with pytest.raises((StopException, RerunException)):
         streamlit_chat.ask(page.st, agent, "new", transcript, stopped)
 
-    assert agent.messages == ["earlier"]
+    assert agent.messages == [said("earlier")]
     assert [turn["content"] for turn in transcript] == ["earlier"]
     after_stop = [name for name, _, _ in page.st.mock_calls[drawn[0] :]]
     assert after_stop == ["chat_message().__exit__"], "Streamlit refuses writes after a stop"
@@ -394,17 +395,17 @@ def test_a_failed_answer_shows_the_error_restores_the_history_and_leaves_no_dot(
     page = Page()
 
     async def fail(agent, question, calls_box, answer_box):
-        agent.messages.append("half a turn")
+        await add_message(agent, said("half a turn"))
         if streamed:
             answer_box.stream(streamed)
         raise RuntimeError("throttled")
 
-    agent = SimpleNamespace(messages=["earlier"])
+    agent = ChatAgent(said("earlier"))
     transcript = [{"role": "user", "content": "earlier"}]
 
     streamlit_chat.ask(page.st, agent, "new", transcript, fail)
 
-    assert agent.messages == ["earlier"]
+    assert agent.messages == [said("earlier")]
     assert [turn["content"] for turn in transcript] == ["earlier"]
     assert "throttled" in page.st.error.call_args.args[0]
     assert page.answer_area() == (None, None)
@@ -421,7 +422,7 @@ def test_the_dot_shows_at_once_and_a_successful_answer_ends_as_plain_text():
 
     transcript: list[dict] = []
 
-    streamlit_chat.ask(page.st, SimpleNamespace(messages=[]), "q", transcript, answer)
+    streamlit_chat.ask(page.st, ChatAgent(), "q", transcript, answer)
 
     assert seen_at_start == [(None, (LIVE_KEY, "Thinking"))]
     assert page.answer_area() == ("yes", None)

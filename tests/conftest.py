@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import fakeredis
 import psycopg
 import pytest
-from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry, MessageAddedEvent
 from strands.models import Model
 from valkey.exceptions import ResponseError, ValkeyClusterException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
@@ -221,6 +221,25 @@ async def tool_hook(agent, event_type, use: dict) -> None:
     [outcome] = await asyncio.gather(task, return_exceptions=True)
     if isinstance(outcome, Exception):
         raise outcome
+
+
+class ChatAgent:
+    """The parts of a Strands agent the chat loop relies on: its history and its hooks."""
+
+    def __init__(self, *messages: dict) -> None:
+        self.messages = list(messages)
+        self.hooks = HookRegistry()
+
+
+def said(text: str, role: str = "user") -> dict:
+    """Return a message holding ``text``, as Strands keeps one in an agent's history."""
+    return {"role": role, "content": [{"text": text}]}
+
+
+async def add_message(agent, message: dict) -> None:
+    """Add ``message`` to the agent's history and announce it, as Strands' agent does."""
+    agent.messages.append(message)
+    await agent.hooks.invoke_callbacks_async(MessageAddedEvent(agent=agent, message=message))
 
 
 class ToolAgent:

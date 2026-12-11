@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from conftest import ChatAgent, add_message, said
 
 from workshop_common import streamlit_chat
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
@@ -196,11 +197,11 @@ def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab_mod
     app = lab_modules.app
 
     async def fail_after_adding(agent_arg, question, calls_box, answer_box):
-        agent_arg.messages.append({"role": "user", "content": [{"text": question}]})
+        await add_message(agent_arg, said(question))
         raise RuntimeError("throttled after retries")
 
     app.stream_answer = fail_after_adding
-    agent = SimpleNamespace(messages=[{"role": "user", "content": [{"text": "earlier"}]}])
+    agent = ChatAgent(said("earlier"))
     transcript = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"}]
 
     app.ask(agent, "new question", transcript)
@@ -220,7 +221,7 @@ def test_a_successful_answer_is_appended_to_the_transcript(lab_modules):
     app.stream_answer = answer
     transcript: list[dict] = []
 
-    app.ask(SimpleNamespace(messages=[]), "q", transcript)
+    app.ask(ChatAgent(), "q", transcript)
 
     assert [turn["role"] for turn in transcript] == ["user", "assistant"]
     assert transcript[1]["content"] == "the answer"

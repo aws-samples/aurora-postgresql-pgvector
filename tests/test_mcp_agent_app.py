@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 from botocore.exceptions import ClientError
+from conftest import ChatAgent, add_message, said
 from strands import Agent, tool
 from strands.hooks import HookRegistry
 
@@ -339,11 +340,11 @@ def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):
     app = lab.app
 
     async def fail_after_adding(agent_arg, question, calls_box, answer_box):
-        agent_arg.messages.append({"role": "user", "content": [{"text": question}]})
+        await add_message(agent_arg, said(question))
         raise RuntimeError("throttled after retries")
 
     app.stream_answer = fail_after_adding
-    agent = SimpleNamespace(messages=[{"role": "user", "content": [{"text": "earlier"}]}])
+    agent = ChatAgent(said("earlier"))
     transcript = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"}]
 
     app.ask(agent, "new question", transcript)

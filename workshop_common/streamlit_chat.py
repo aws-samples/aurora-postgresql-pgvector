@@ -19,11 +19,19 @@ that CSS (``CHAT_CSS``) on every run, so it is in place before a turn draws its 
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
-from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookProvider, HookRegistry
+from strands.hooks import (
+    AfterToolCallEvent,
+    BeforeToolCallEvent,
+    HookOrder,
+    HookProvider,
+    HookRegistry,
+    MessageAddedEvent,
+)
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
 from workshop_common.streamlit_ui import (
@@ -139,6 +147,17 @@ class LiveAnswer:
         self._show_final("")
 
 
+_TURN_MESSAGES: ContextVar[list[dict] | None] = ContextVar("pgv_turn_messages", default=None)
+"""The messages the agent added during the turn ``ask`` runs in this script thread."""
+
+
+def _note_turn_message(event: MessageAddedEvent) -> None:
+    """Keep a message the agent added as the running turn's, so a dropped turn knows its own."""
+    added = _TURN_MESSAGES.get()
+    if added is not None:
+        added.append(event.message)
+
+
 class ToolWatch(HookProvider):
     """Times an agent's tool calls through Strands' tool hooks.
 
@@ -151,6 +170,9 @@ class ToolWatch(HookProvider):
     which lets such an exception end the task, drops the call's result and loses the stop. So
     ``_changed`` keeps the exception in ``stopped``, writes nothing more, and returns;
     ``stream_answer`` raises it once every tool use has its result.
+
+    It also notes each message the agent adds, for the turn ``ask`` is running (see
+    ``_TURN_MESSAGES``).
     """
 
     def __init__(self) -> None:
@@ -168,9 +190,12 @@ class ToolWatch(HookProvider):
         self.stopped = None
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
-        """Listen for each tool call's start and end."""
+        """Listen for each tool call's start and end, and for each message the agent adds."""
         registry.add_callback(BeforeToolCallEvent, self.tool_started)
         registry.add_callback(AfterToolCallEvent, self.tool_ended)
+        # First, so a callback that fails after it, such as a session manager that cannot save
+        # the message to Valkey, cannot hide the message from the turn that added it.
+        registry.add_callback(MessageAddedEvent, _note_turn_message, order=HookOrder.SDK_FIRST)
 
     def tool_started(self, event: BeforeToolCallEvent) -> None:
         """Note when the call starts and pass on the calls now running."""
@@ -331,8 +356,10 @@ def ask(
     conversation. A stop or rerun from Streamlit drops the turn the same way and draws nothing,
     since Streamlit refuses every write after a stop.
     """
-    history_length = len(agent.messages)
-    transcript.append({"role": "user", "content": question})
+    tool_watch(agent)  # its hooks note the turn's messages, even a Lab 5 hit's, from the first
+    asked = {"role": "user", "content": question}
+    transcript.append(asked)
+    added: list[dict] = []
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(question)
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
@@ -340,26 +367,49 @@ def ask(
         answer = LiveAnswer(st)
         if first_label is not None:
             answer.working(first_label)
+        turn = _TURN_MESSAGES.set(added)
         try:
             text, calls = asyncio.run(stream(agent, question, calls_box, answer))
         except Exception as error:  # any model or tool failure must leave the session usable
-            _forget_turn(agent, history_length, transcript)
+            _forget_turn(agent, added, asked, transcript)
             answer.clear()
             message = f"The answer failed: {error}. Ask the question again in a moment."
             st.error(message)
             st.session_state[FAILED_KEY] = {"question": question, "error": message}
             return
         except BaseException:  # Streamlit's stop or rerun ends the script run here
-            _forget_turn(agent, history_length, transcript)
+            _forget_turn(agent, added, asked, transcript)
             raise
+        finally:
+            _TURN_MESSAGES.reset(turn)
         answer.markdown(text)
     transcript.append({"role": "assistant", "content": text, "calls": calls})
 
 
-def _forget_turn(agent, history_length: int, transcript: list[dict]) -> None:
-    """Drop an unfinished turn: the agent's messages since it began and the asked question."""
-    del agent.messages[history_length:]
-    transcript.pop()
+def _forget_turn(agent, added: list[dict], asked: dict, transcript: list[dict]) -> None:
+    """Drop an unfinished turn: its question, the messages the agent added for it, and results.
+
+    All go by identity, not by position, so a turn that another script run answered in the
+    meantime (sharing the transcript and, after Lab 2's toggle, the message list) stays. Such a
+    run's agent answers this turn's open tool uses itself before asking the model (Strands
+    does, so the history it sends is valid); those results go with the turn they answer.
+    """
+    own = {id(message) for message in added}
+    uses = {use["toolUseId"] for message in added for use in tool_uses(message)}
+    agent.messages[:] = [
+        message
+        for message in agent.messages
+        if id(message) not in own and not _only_answers(message, uses)
+    ]
+    transcript[:] = [turn for turn in transcript if turn is not asked]
+
+
+def _only_answers(message: dict, uses: set[str]) -> bool:
+    """Return whether every block of ``message`` is a result for one of the tool ``uses``."""
+    content = message.get("content", [])
+    return bool(content) and all(
+        block.get("toolResult", {}).get("toolUseId") in uses for block in content
+    )
 
 
 def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
