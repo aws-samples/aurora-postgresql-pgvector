@@ -310,11 +310,20 @@ def replay_transcript(st, transcript: list[dict], show_tool_calls: ShowToolCalls
             st.markdown(turn["content"])
 
 
-def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) -> None:
+def ask(
+    st,
+    agent,
+    question: str,
+    transcript: list[dict],
+    stream: StreamAnswer,
+    *,
+    first_label: str | None = THINKING,
+) -> None:
     """Show the question, stream the agent's answer and record both in the transcript.
 
-    The breathing dot and ``Thinking`` show as soon as the question does, and the turn ends with
-    the answer text alone. When the answer fails (for example throttling after the retries),
+    The breathing dot and ``first_label`` show as soon as the question does, and the turn ends
+    with the answer text alone. A lab whose stream draws its own first label, such as Lab 5's
+    cache check, passes None. When the answer fails (for example throttling after the retries),
     remove the dot and any partial answer, show the error, drop the unanswered turn from the
     transcript and restore the agent's history, so the next question starts from a consistent
     conversation. A stop or rerun from Streamlit drops the turn the same way and draws nothing,
@@ -328,7 +337,8 @@ def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) 
         st.html(BREATHING_CSS)
         calls_box = st.container()
         answer = LiveAnswer(st)
-        answer.working(THINKING)
+        if first_label is not None:
+            answer.working(first_label)
         try:
             text, calls = asyncio.run(stream(agent, question, calls_box, answer))
         except Exception as error:  # any model or tool failure must leave the session usable

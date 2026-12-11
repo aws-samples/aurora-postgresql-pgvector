@@ -351,8 +351,11 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
 
 
 def ask(agent, question: str, transcript: list[dict]) -> None:
-    """Show the question, answer it through the cache and record both in the transcript."""
-    streamlit_chat.ask(st, agent, question, transcript, stream_answer)
+    """Show the question, answer it through the cache and record both in the transcript.
+
+    The turn opens on the cache check's label, which ``stream_answer`` draws, not on Thinking.
+    """
+    streamlit_chat.ask(st, agent, question, transcript, stream_answer, first_label=None)
 
 
 def main() -> None:

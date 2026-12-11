@@ -155,6 +155,45 @@ def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
     assert outcome.calls[2]["outcome"].startswith("answered in ")
 
 
+class LabelsSeen:
+    """Stands in for the turn's answer area and records every live label it is given."""
+
+    seen: list[str] = []
+
+    def __init__(self, st):
+        LabelsSeen.seen = []
+
+    def working(self, label):
+        self.seen.append(label)
+
+    def stream(self, text):
+        return None
+
+    def markdown(self, text):
+        return None
+
+    def clear(self):
+        return None
+
+
+def labels_of_a_turn(lab, monkeypatch, found) -> list[str]:
+    """Ask through the lab's ``ask`` and return every live label the turn showed."""
+    monkeypatch.setattr(streamlit_chat, "LiveAnswer", LabelsSeen)
+    lab.app.st.session_state["cache"] = FakeCache(found)
+    lab.app.ask(FakeAgent(), QUESTION, [])
+    return LabelsSeen.seen
+
+
+def test_a_hit_shows_only_the_cache_check_and_never_thinking(lab, monkeypatch):
+    assert labels_of_a_turn(lab, monkeypatch, lab.hit) == ["Checking the semantic cache"]
+
+
+def test_a_miss_says_thinking_only_after_the_cache_check(lab, monkeypatch):
+    labels = labels_of_a_turn(lab, monkeypatch, lab.far_miss)
+
+    assert labels[:2] == ["Checking the semantic cache", "Thinking"]
+
+
 def test_a_failed_cache_check_hands_the_label_back_to_thinking(lab, live_labels):
     outcome = run(lab, FakeCache(lab.far_miss, lookup_error=ValkeyConnectionError("refused")))
 
