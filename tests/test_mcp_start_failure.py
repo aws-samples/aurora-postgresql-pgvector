@@ -225,6 +225,44 @@ sys.argv = ["agent.py", "How many orders are there?"]
 runpy.run_path(%(agent)r, run_name="__main__")
 """
 
+REFUSED_AFTER_THE_SERVER_STARTS = """
+import runpy
+import sys
+
+from botocore.exceptions import ClientError
+from strands.models import Model
+
+from workshop_common import bedrock
+from workshop_common.tools import analytics
+
+
+class RefusedModel(Model):
+    '''Refuses every call, as Amazon Bedrock does for a model the account cannot use.'''
+
+    def update_config(self, **model_config):
+        return None
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, output_model, prompt, system_prompt=None, **kwargs):
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        error = {"Code": "AccessDeniedException", "Message": "No access to the model."}
+        raise ClientError({"Error": error}, "ConverseStream")
+        yield
+
+
+PIDFILE = sys.argv[1]
+analytics.server_command = lambda arguments: [sys.executable, "-c", %(server)r, PIDFILE]
+analytics.connection_details = lambda rds_client=None: %(connection)r
+bedrock.agent_model = RefusedModel
+sys.argv = ["agent.py", "How many orders are there?"]
+runpy.run_path(%(agent)r, run_name="__main__")
+"""
+
 CTRL_C_INSIDE_STOP = ["during its join", "while it closes the loop", "during Strands' own stop"]
 STOP_AND_PRESS_CTRL_C_INSIDE = """
 import os
@@ -650,3 +688,45 @@ def test_ctrl_c_with_a_stderr_nobody_reads_still_stops_the_server_and_exits_130(
     assert process.returncode == 130, output
     assert pidfile.exists() and not survived, output
     assert "the Ctrl-C handler returned" not in output, output
+
+
+# A server that outlives the end of its stdin, so only the client's own stop ends it.
+OUTLIVING_SERVER = ANSWERING_SERVER.replace(
+    "server.run()",
+    "import threading, time\nthreading.Thread(target=time.sleep, args=(3600,)).start()\n"
+    "server.run()",
+)
+
+
+def test_a_refused_model_call_stops_the_server_and_exits_1_with_the_bedrock_fix(
+    tmp_path, monkeypatch
+):
+    pidfile, runner = tmp_path / "server.pid", tmp_path / "cli.py"
+    runner.write_text(
+        REFUSED_AFTER_THE_SERVER_STARTS
+        % {"server": OUTLIVING_SERVER, "connection": CONNECTION, "agent": str(LAB_DIR / "agent.py")}
+    )
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", READER_SECRET)
+    monkeypatch.setenv("PYTHONPATH", f"{ROOT}:{LAB_DIR}")
+    stdout, stderr = tmp_path / "stdout", tmp_path / "stderr"
+    with stdout.open("w") as out, stderr.open("w") as err:
+        process = subprocess.Popen(
+            [sys.executable, str(runner), str(pidfile)], stdout=out, stderr=err, cwd=ROOT
+        )
+        try:
+            process.wait(timeout=CTRL_C_SECONDS * 2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            pytest.fail(f"still running after the refused call:\n{stderr.read_text()}")
+        finally:
+            survived = kill_if_running(pidfile)
+
+    output = stdout.read_text() + stderr.read_text()
+    assert process.returncode == 1, output
+    assert pidfile.exists() and not survived, output
+    refused = "Amazon Bedrock in us-west-2 refused the call to global.anthropic.claude-sonnet-5-5: "
+    assert [line for line in stderr.read_text().splitlines() if line.startswith(refused)], output
+    for noise in NOISE:
+        assert noise not in output, output

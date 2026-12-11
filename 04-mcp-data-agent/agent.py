@@ -72,10 +72,25 @@ def start_agent() -> Agent | dict[str, str]:
         return server_start_problem()
 
 
+def print_tool_calls(agent: Agent) -> None:
+    """Print one ``tool:`` line per tool call: the SQL or table it was given and what it got."""
+    results_by_id = {
+        found["toolUseId"]: found for message in agent.messages for found in tool_results(message)
+    }
+    for message in agent.messages:
+        for use in tool_uses(message):
+            found = results_by_id.get(use["toolUseId"])
+            outcome = describe_rows(parse_rows(found)) if found else "no result"
+            shown = use["input"].get("sql") or use["input"].get("table_name", "")
+            print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
+
+
 def main() -> None:
     """Ask one question and print the SQL the agent ran and the answer.
 
-    Ctrl-C stops the MCP server and exits with status 130 (see ``stopping_on_ctrl_c``).
+    Ctrl-C stops the MCP server and exits with status 130 (see ``stopping_on_ctrl_c``). However
+    else the question ends, an Amazon Bedrock failure included, the agent's ``cleanup`` stops
+    the MCP server before the command exits, so the server never outlives it.
     """
     parser = argparse.ArgumentParser(description="Ask the lab 4 agent one question.")
     parser.add_argument("question")
@@ -84,19 +99,12 @@ def main() -> None:
         agent = start_agent()
         if isinstance(agent, dict):
             raise SystemExit(f"{agent['error']}\n{agent['fix']}")
-        with stopping_on_bedrock_failure(CLAUDE_SONNET):
-            result = agent(arguments.question)
-        results_by_id = {
-            found["toolUseId"]: found
-            for message in agent.messages
-            for found in tool_results(message)
-        }
-        for message in agent.messages:
-            for use in tool_uses(message):
-                found = results_by_id.get(use["toolUseId"])
-                outcome = describe_rows(parse_rows(found)) if found else "no result"
-                shown = use["input"].get("sql") or use["input"].get("table_name", "")
-                print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
+        try:
+            with stopping_on_bedrock_failure(CLAUDE_SONNET):
+                result = agent(arguments.question)
+        finally:
+            agent.cleanup()
+        print_tool_calls(agent)
         print()
         print(result)
 
