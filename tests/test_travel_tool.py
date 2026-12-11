@@ -50,17 +50,38 @@ NAMES_WITH_ORDINALS = (
     "First Fleet", "First Opium War", "First World War", "Second World War", "First Nations",
     "Fifth Avenue", "Seventh Avenue", "twelfth arrondissement",
 )
-CENTRE = re.compile(r"\b(?:central|city centre|downtown|the city)\b", re.IGNORECASE)
-# The central station or district that a city's airport rows name instead of its centre.
-CENTRES_BY_NAME = {
-    "Tokyo": "Tokyo Station", "New York": "Manhattan", "Amsterdam": "Amsterdam Centraal",
-    "Rome": "Termini", "Zurich": "Hauptbahnhof", "Seoul": "Seoul Station",
-    "Kuala Lumpur": "KL Sentral", "Madrid": "Atocha",
+# Each city's main airport as its rows name it. Tokyo has two primary airports.
+MAIN_AIRPORTS = {
+    "Sydney": ("Sydney Airport",), "Tokyo": ("Haneda Airport", "Narita Airport"),
+    "London": ("Heathrow Airport",), "Paris": ("Charles de Gaulle Airport",),
+    "New York": ("JFK Airport", "John F. Kennedy International Airport"),
+    "Singapore": ("Changi Airport",),
+    "Hong Kong": ("Hong Kong International Airport",), "Amsterdam": ("Schiphol Airport",),
+    "Barcelona": ("Barcelona-El Prat Airport",), "Rome": ("Fiumicino Airport",),
+    "Munich": ("Munich Airport",), "Zurich": ("Zurich Airport",),
+    "Copenhagen": ("Copenhagen Airport",), "Oslo": ("Oslo Airport",),
+    "Seoul": ("Incheon International Airport",), "Bangkok": ("Suvarnabhumi Airport",),
+    "Kuala Lumpur": ("Kuala Lumpur International Airport",),
+    "Vancouver": ("Vancouver International Airport",), "Lisbon": ("Lisbon Airport",),
+    "Madrid": ("Madrid-Barajas Airport",),
 }
+# The central stations and districts where a city's airport rows end.
+CENTRAL_STOPS = {
+    "Sydney": ("Central Station",), "Tokyo": ("Tokyo Station",), "London": ("Paddington",),
+    "Paris": ("Gare du Nord", "Châtelet-Les Halles"), "New York": ("Manhattan",),
+    "Hong Kong": ("Hong Kong Station",), "Amsterdam": ("Amsterdam Centraal",),
+    "Rome": ("Termini",), "Munich": ("Hauptbahnhof",), "Zurich": ("Hauptbahnhof",),
+    "Copenhagen": ("Copenhagen Central Station",), "Oslo": ("Oslo Central Station",),
+    "Seoul": ("Seoul Station",), "Kuala Lumpur": ("KL Sentral",), "Vancouver": ("Waterfront",),
+    "Lisbon": ("Saldanha",), "Madrid": ("Atocha", "Nuevos Ministerios"),
+}
+RAIL = (
+    r"trains?|rail|railway|railroad|metro|métro|subway|underground|mrt|rer|monorail|s-bahn"
+    r"|airtrain|skytrain|trams?"
+)
+RAIL_SERVICE = re.compile(rf"\b(?:{RAIL})\b", re.IGNORECASE)
 SERVICE = re.compile(
-    r"\b(?:trains?|metro|subway|mrt|monorail|skytrain|s-bahn|airtrain|railway|lines?|express"
-    r"|trams?|bus(?:es)?|coach(?:es)?|taxis?)\b",
-    re.IGNORECASE,
+    rf"\b(?:{RAIL}|lines?|express|bus(?:es)?|coach(?:es)?|shuttle|taxis?)\b", re.IGNORECASE
 )
 
 
@@ -218,22 +239,55 @@ def test_the_facts_hold_no_number_words_except_centuries_and_names(facts):
     assert [s for s, rest in remainders.items() if NUMBER_WORD.search(rest)] == []
 
 
+def arrives_in_the_centre(city, sentence):
+    """Say whether the sentence ends a trip at a named central stop or in the city's centre."""
+    centre = rf"\b(?:to|into|in) (?:central {city}|downtown|the city centre|the city\b(?!'s))"
+    named_stop = any(stop in sentence for stop in CENTRAL_STOPS.get(city, ()))
+    return named_stop or re.search(centre, sentence) is not None
+
+
 def takes_riders_from_the_airport_to_the_centre(city, sentence):
-    named_centre = CENTRES_BY_NAME.get(city)
-    reaches_centre = CENTRE.search(sentence) or (named_centre and named_centre in sentence)
-    return bool("Airport" in sentence and SERVICE.search(sentence) and reaches_centre)
+    """Say whether the sentence names the main airport, a way to travel and a central arrival."""
+    names_airport = any(airport in sentence for airport in MAIN_AIRPORTS[city])
+    return bool(
+        names_airport and SERVICE.search(sentence) and arrives_in_the_centre(city, sentence)
+    )
+
+
+@pytest.mark.parametrize(
+    "city, sentence",
+    [
+        ("Rome", "Rome Fiumicino Airport lies beside a railway line west of the city."),
+        (
+            "Hong Kong",
+            "Hong Kong Station, the Airport Express terminus in Central, is linked by walkway "
+            "to Central station on the MTR.",
+        ),
+        (
+            "Singapore",
+            "Changi Airport MRT station links Singapore Changi Airport to the city's rail "
+            "network.",
+        ),
+        ("Rome", "The Leonardo Express train runs non-stop between Rome and Roma Termini station."),
+    ],
+    ids=["trivia", "airport-express", "the-citys", "no-airport-name"],
+)
+def test_a_row_that_stops_short_of_the_airport_or_the_centre_does_not_count(city, sentence):
+    assert not takes_riders_from_the_airport_to_the_centre(city, sentence)
 
 
 def test_every_city_has_two_facts_on_getting_from_its_airport_to_the_centre(facts):
-    airport_links = collections.Counter(
-        city
-        for _, content, category in facts
-        if category == "Transportation"
-        for city in cities_named(content)
-        if takes_riders_from_the_airport_to_the_centre(city, content)
-    )
+    airport_links = collections.defaultdict(list)
+    for _, content, category in facts:
+        for city in cities_named(content):
+            if category == "Transportation" and takes_riders_from_the_airport_to_the_centre(
+                city, content
+            ):
+                airport_links[city].append(content)
+    by_rail = {city for city, rows in airport_links.items() if any(map(RAIL_SERVICE.search, rows))}
 
-    assert [city for city in CITIES if airport_links[city] < 2] == []
+    assert [city for city in CITIES if len(airport_links[city]) < 2] == []
+    assert [city for city in CITIES if city not in by_rail] == []
 
 
 def test_the_sydney_facts_answer_the_questions_on_the_lab_pages(facts):

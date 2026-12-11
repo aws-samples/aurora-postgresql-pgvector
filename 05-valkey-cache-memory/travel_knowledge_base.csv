@@ -94,7 +94,7 @@
 94,The Hôtel Ritz Paris stands on the Place Vendôme.,Accommodation
 95,RER B trains run from Paris Charles de Gaulle Airport to Gare du Nord and Châtelet-Les Halles in central Paris.,Transportation
 96,Paris Métro Line 14 runs driverless trains from Orly Airport through central Paris.,Transportation
-97,Navigo is a contactless smart card used to travel on public transport in Paris and the surrounding Île-de-France region.,Transportation
+97,"At Châtelet-Les Halles in central Paris, RER B riders from Paris Charles de Gaulle Airport can change to the RER A, the RER D and the Paris Métro.",Transportation
 98,Eurostar trains depart Paris from the Gare du Nord.,Transportation
 99,"In France, including Paris, restaurants must by law include service in menu prices, so tips are neither required nor expected.",Travel Tips
 100,"Paris is divided into arrondissements, numbered in a clockwise spiral that starts from the middle of the city.",Travel Tips
@@ -142,8 +142,8 @@
 142,Raffles Hotel Singapore opened in the late nineteenth century and is named after Stamford Raffles.,Accommodation
 143,"Singapore's Fullerton Building, once known as the General Post Office Building, now houses a hotel.",Accommodation
 144,Short-term accommodation in private residential properties is illegal in Singapore.,Accommodation
-145,"Changi Airport MRT station, an underground station, links Singapore Changi Airport with the city's rail network.",Transportation
-146,"MRT trains from Singapore Changi Airport run as a shuttle to Tanah Merah, where riders change to the East-West Line into central Singapore.",Transportation
+145,"Singapore Changi Airport is served by a branch of the East-West Line, the MRT line that runs into central Singapore from the east and west of the island.",Transportation
+146,"MRT trains from Singapore Changi Airport run as a shuttle to Tanah Merah, where riders change to trains on the main East-West Line route into central Singapore.",Transportation
 147,The North East Line of Singapore's MRT is a fully automated underground line with driverless trains.,Transportation
 148,Singapore's MRT stations have platform screen doors.,Transportation
 149,"Selling chewing gum is banned in Singapore, apart from some therapeutic gums sold by pharmacies.",Travel Tips
@@ -168,7 +168,7 @@
 168,"Chungking Mansions in Tsim Sha Tsui, Hong Kong, contains guesthouses, shops and restaurants.",Accommodation
 169,"The Murray Building in Central, Hong Kong, a former government office building, now houses a hotel.",Accommodation
 170,"The Airport Express train runs from Hong Kong International Airport to Hong Kong Station in Central, stopping at Tsing Yi and Kowloon.",Transportation
-171,"Hong Kong Station, the Airport Express terminus in Central, is linked by walkway to Central station on the MTR.",Transportation
+171,"Hong Kong Station in Central, where Airport Express trains from Hong Kong International Airport end, is linked to Central station on the MTR by a pedestrian subway.",Transportation
 172,The Octopus card is a stored value smart card used for public transport and retail payments in Hong Kong.,Transportation
 173,Hong Kong Tramways runs double-decker trams along the northern shore of Hong Kong Island.,Transportation
 174,"Hong Kong uses its own currency, the Hong Kong dollar.",Travel Tips
@@ -218,7 +218,7 @@
 218,"The sail-shaped hotel building known as the Hotel Vela, in La Barceloneta in Barcelona, was designed by Ricardo Bofill.",Accommodation
 219,Hotel Casa Fuster in Barcelona occupies a Modernista building by Lluís Domènech i Montaner on Passeig de Gràcia.,Accommodation
 220,Barcelona Metro line L9 Sud stops at both terminals of Barcelona-El Prat Airport and connects with other metro lines on its way into the city.,Transportation
-221,The Aerobús airport bus runs from both terminals of Barcelona-El Prat Airport to Plaça de Catalunya in the city centre.,Transportation
+221,Rodalies commuter trains from Barcelona-El Prat Airport serve Barcelona Sants and Passeig de Gràcia stations in the city centre.,Transportation
 222,AVE high-speed trains serve Barcelona Sants station.,Transportation
 223,"Transports Metropolitans de Barcelona, known as TMB, runs most of the metro and local bus lines in Barcelona.",Transportation
 224,"In Barcelona, the rainiest seasons are autumn and spring.",Travel Tips
@@ -343,7 +343,7 @@
 343,"The Thief is a hotel on Tjuvholmen, a waterfront area of Oslo whose name means thief islet.",Accommodation
 344,"Cabins in Nordmarka, the forest in the north of Oslo, offer cafes and overnight accommodation.",Accommodation
 345,"Trains run from Oslo Airport, Gardermoen, to Oslo Central Station, known as Oslo S, in the city centre.",Transportation
-346,"Trains from Oslo Airport to Oslo Central Station use the Gardermoen Line, which runs through the Romerike Tunnel.",Transportation
+346,Some Airport Express Train services from Oslo Airport continue beyond Oslo Central Station to Nationaltheatret station in central Oslo.,Transportation
 347,"Ruter is the public transport authority for Oslo, covering buses, the metro, trams and ferry services.",Transportation
 348,All lines of the Oslo Metro run through a shared tunnel under the city centre.,Transportation
 349,"The Norwegian krone is the currency of Norway, including Oslo.",Travel Tips
@@ -368,7 +368,7 @@
 368,"Bongeunsa, a Buddhist temple in the Gangnam district of Seoul, runs a Templestay programme for visitors.",Accommodation
 369,"Some jjimjilbang, bathhouses in South Korea, allow customers to sleep there overnight, including in Seoul.",Accommodation
 370,"AREX, the Airport Railroad Express, runs from Incheon International Airport to Seoul Station.",Transportation
-371,AREX all-stop trains between Incheon International Airport and Seoul Station also stop at Gimpo International Airport.,Transportation
+371,"At Seoul Station, riders on AREX trains from Incheon International Airport can change to the commuter trains of the Seoul Metropolitan Subway.",Transportation
 372,"T-money, a rechargeable smart card for transport fares in South Korea, pays for bus, subway and some taxi fares, including in Seoul.",Transportation
 373,"Directional signs on the Seoul Subway are written in Korean and English, as well as in characters for Japanese and Mandarin Chinese.",Transportation
 374,"The South Korean won is the official currency of South Korea, including Seoul.",Travel Tips
@@ -393,7 +393,7 @@
 393,Khao San Road in Bangkok is a backpacker area that offers accommodation in hotels.,Accommodation
 394,A hotel near the Chao Phraya River in Bangkok opened as The Oriental in the nineteenth century.,Accommodation
 395,The Airport Rail Link connects Suvarnabhumi Airport to central Bangkok and meets the Sukhumvit Line of the BTS Skytrain at Phaya Thai station.,Transportation
-396,The MRT Blue Line in Bangkok forms an almost circular loop around the city.,Transportation
+396,"Airport Rail Link trains from Suvarnabhumi Airport into downtown Bangkok stop at Makkasan, which a skywalk links to Phetchaburi station on the MRT Blue Line.",Transportation
 397,"Don Mueang Airport in Bangkok has a station on the SRT Dark Red Line, which runs to Krung Thep Aphiwat Central Terminal.",Transportation
 398,The Sukhumvit Line and the Silom Line of Bangkok's BTS Skytrain interchange at Siam station.,Transportation
 399,"Sleeveless shirts, see-through tops, shorts and mini skirts are among the clothes not allowed for visitors to the Grand Palace in Bangkok.",Travel Tips
@@ -443,7 +443,7 @@
 443,The Sylvia Hotel in Vancouver is a heritage building on English Bay.,Accommodation
 444,"Canada Place in Vancouver, built as the Canada Pavilion of a world exposition, includes a hotel and a cruise ship terminal.",Accommodation
 445,The Canada Line SkyTrain runs from Vancouver International Airport to Waterfront station in downtown Vancouver.,Transportation
-446,"The Canada Line, an airport rail link between Vancouver International Airport and downtown Vancouver, opened ahead of the Winter Olympics held in the city.",Transportation
+446,"At Waterfront station in downtown Vancouver, Canada Line riders from Vancouver International Airport can change to the Expo Line of the SkyTrain.",Transportation
 447,The SeaBus is a passenger ferry across Burrard Inlet between Waterfront station in Vancouver and Lonsdale Quay in North Vancouver.,Transportation
 448,"Vancouver's buses, SkyTrain and SeaBus accept the Compass Card, and riders can also tap a contactless bank card or mobile wallet on buses and at SkyTrain gates.",Transportation
 449,"The Canadian dollar is the official currency of Canada, including Vancouver.",Travel Tips
@@ -468,7 +468,7 @@
 468,Avenida da Liberdade in Lisbon is a boulevard with hotels as well as retail stores.,Accommodation
 469,"The Pousada de Lisboa is a historic hotel on Lisbon's Praça do Comércio, in a building that formerly housed a government ministry.",Accommodation
 470,"Aeroporto station, built to serve Lisbon Airport, is a terminus of the Lisbon Metro's Red Line, which links it with the central Saldanha station.",Transportation
-471,Lisbon city taxis are available outside the arrival and departure areas of Lisbon Airport for trips to the city centre.,Transportation
+471,"At São Sebastião, riders on the Lisbon Metro's Red Line from Lisbon Airport can change to the Blue Line, which serves Baixa-Chiado in downtown Lisbon.",Transportation
 472,"Lisbon Airport, officially Humberto Delgado Airport, lies northeast of the historical city centre.",Transportation
 473,Ferries cross the Tagus from Lisbon's Cais do Sodré terminal to Cacilhas on the south bank.,Transportation
 474,"Many pavements in Lisbon are laid in calçada portuguesa, small pieces of stone arranged in patterns like a mosaic.",Travel Tips
