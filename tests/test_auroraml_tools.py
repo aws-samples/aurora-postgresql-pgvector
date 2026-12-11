@@ -228,6 +228,15 @@ def test_setup_sql_installs_aws_ml_guards_the_load_and_indexes_without_filling()
     assert "USING hnsw" in SETUP_SQL and "vector_cosine_ops" in SETUP_SQL
 
 
+def test_setup_sql_hides_notices_before_its_first_statement_and_include():
+    statements = [
+        line for line in SETUP_SQL.splitlines() if line.strip() and not line.startswith("--")
+    ]
+
+    assert statements[:2] == ["\\set ON_ERROR_STOP on", "SET client_min_messages = warning;"]
+    assert SETUP_SQL.index("SET client_min_messages") < SETUP_SQL.index("\\i ")
+
+
 def test_the_fill_procedure_takes_row_locks_that_skip_and_guards_its_update():
     assert re.search(r"FOR UPDATE OF m SKIP LOCKED", FUNCTIONS_SQL)
     assert "AND movie_embedding IS NULL" in FUNCTIONS_SQL
@@ -602,6 +611,7 @@ def test_setup_runs_twice_without_error_reload_or_a_bedrock_call(scratch, tmp_pa
 
     assert first.returncode == 0, first.stderr
     assert second.returncode == 0, second.stderr
+    assert (first.stderr, second.stderr) == ("", "")
     with connect() as db:
         assert db.execute(
             "SELECT (SELECT count(*) FROM movie.movies), (SELECT count(*) FROM movie.reviews)"
