@@ -151,8 +151,9 @@ Labs 2 to 5.
 
 The sidebar and the first lines of the command-line output say where the conversation is kept:
 
-- `Memory: Valkey at <endpoint>`: Lab 5's `ValkeySessionRepository`. The conversation survives
-  a restart and expires 24 hours after the last message.
+- `Memory: Valkey at <endpoint>`: Lab 5's `ValkeySessionRepository`. The conversation outlives
+  the process: a later `orchestrator.py` run with the same `--session` continues it, until it
+  expires 24 hours after the last message.
 - `Memory: this process only`: Valkey cannot be used, so the conversation lives in the running
   app and is lost when it restarts. The line gives the reason: `VALKEY_HOST` not set,
   `VALKEY_PORT` not a port number, or Valkey not answering.
@@ -195,8 +196,18 @@ in that specialist's answer.
 
 ### Go further
 
-- **Keep the conversation in Valkey.** Finish Lab 5, export `VALKEY_HOST`, ask a question, stop
-  the app, start it again with the same session ID and watch the conversation come back.
+- **Keep the conversation in Valkey.** The app starts a new session each time the page loads,
+  so continue a conversation from the command line. Finish Lab 5, export `VALKEY_HOST`, then ask
+  in a new session and follow up in the same one:
+
+  ```bash
+  uv run python 06-capstone-multi-agent/orchestrator.py --session kits \
+    "Which robot kits do you sell?"
+  uv run python 06-capstone-multi-agent/orchestrator.py --session kits "What did I just ask?"
+  ```
+
+  Each command is a new process. The second prints `session kits: 2 earlier messages restored`
+  or more, and the orchestrator answers from the restored conversation.
 - **Add the Knowledge Base.** Export `KB_ID` from Lab 2, task 3. The knowledge
   specialist then searches the Knowledge Base next to the documents in Aurora.
 - **Ask for numbers.** With Lab 4 done, ask "Which category earned the most in 2026, and how
