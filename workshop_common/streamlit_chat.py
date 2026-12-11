@@ -18,6 +18,7 @@ the live label and the disabled input show only while the script runs.
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
@@ -261,7 +262,8 @@ async def stream_answer(
 
     A stop or rerun that reaches a hook (see ``ToolWatch``) is raised here once no tool use
     awaits its result, so the agent's history stays one Bedrock accepts and the model is not
-    asked again. Until then nothing more is drawn.
+    asked again. Until then nothing more is drawn. The agent's stream is closed here, in the
+    task that read it, so Strands' tracing span ends in the context it began in.
 
     Args:
         agent: The Strands agent.
@@ -280,13 +282,14 @@ async def stream_answer(
     text = ""
     watch.on_change = lambda uses: answer_box.working(view.running(uses))
     try:
-        async for event in agent.stream_async(question):
-            if "data" in event and watch.stopped is None:
-                text += event["data"]
-                answer_box.stream(text)
-            calls.take(event.get("message", {}))
-            if watch.stopped is not None and not calls.awaited:
-                raise watch.stopped
+        async with aclosing(agent.stream_async(question)) as events:
+            async for event in events:
+                if "data" in event and watch.stopped is None:
+                    text += event["data"]
+                    answer_box.stream(text)
+                calls.take(event.get("message", {}))
+                if watch.stopped is not None and not calls.awaited:
+                    raise watch.stopped
     finally:
         watch.on_change = None
     if watch.stopped is not None:
