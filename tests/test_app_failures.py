@@ -206,6 +206,8 @@ def test_a_lab_5_question_bedrock_will_not_embed_names_the_embedding_model_on_a_
     monkeypatch.setattr(bedrock, "runtime_client", RefusingRuntime)
     app = run_app(lab_on_path)
     try:
+        assert not app.exception, [error.value for error in app.exception]
+        assert not app.error, [error.value for error in app.error]
         app.chat_input[0].set_value("How do I get from Sydney Airport to the city?").run()
 
         assert not app.exception, [error.value for error in app.exception]
@@ -217,4 +219,5 @@ def test_a_lab_5_question_bedrock_will_not_embed_names_the_embedding_model_on_a_
         assert "claude" not in shown and "Ask the question again" not in shown
         assert app.chat_input[0].disabled is False
     finally:
-        app.session_state["cache"].client.close()
+        if "cache" in app.session_state:
+            app.session_state["cache"].client.close()
