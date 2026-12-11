@@ -298,8 +298,9 @@ def test_a_csv_saved_with_a_byte_order_mark_loads(loader, tmp_path):
         ("1,Fine.,Destination\n-2,Fine.,Destination\n", "line 2: the id '-2' is not"),
         ('1,"",Destination\n', "line 1: the content is empty"),
         ("1,Fine.,Destination\n2,Fine.,  \n", "line 2: the category is empty"),
+        ("1,Fine.,Destination\n2,Fine.\n", "line 2: expected 3 columns, found 2"),
     ],
-    ids=["header-row", "word-id", "negative-id", "empty-content", "blank-category"],
+    ids=["header-row", "word-id", "negative-id", "empty-content", "blank-category", "two-columns"],
 )
 def test_a_bad_row_names_the_file_the_line_and_the_problem(loader, tmp_path, text, problem):
     bad = tmp_path / "travel.csv"
