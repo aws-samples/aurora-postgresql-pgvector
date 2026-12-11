@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
+
 LAB = "03-aurora-ml"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 
@@ -56,19 +58,124 @@ def test_tool_results_are_parsed_and_described(lab_modules):
     assert module.parse_result(block("not json")) == {"error": "not json"}
 
 
-def test_a_tool_call_is_labelled_with_its_query_or_movie_id(lab_modules):
+def labels(app) -> list[tuple[str, bool]]:
+    return [(c.args[0], c.kwargs["expanded"]) for c in app.st.expander.call_args_list]
+
+
+def test_each_tool_call_is_a_step_labelled_with_its_query_or_movie_id(lab_modules):
     app = lab_modules.app
     calls = [
-        {"name": "search_movies", "input": {"query": "heist", "k": 3}, "outcome": "3"},
+        {"name": "search_movies", "input": {"query": "heist", "k": 3}, "outcome": "3 results"},
         {"name": "summarize_reviews", "input": {"movie_id": 12}, "outcome": "summary"},
     ]
-    for call in calls:
-        call["result"] = {}
+    calls[0]["ms"] = 240
+    calls[0]["result"] = {"results": []}
+    calls[1]["result"] = {"movie_id": 12, "title": "Heat", "summary": "Tense."}
+
+    app.show_tool_calls(calls, first=1, live=True)
+
+    assert labels(app) == [
+        (":gray[1] `search_movies` :gray[heist] :blue-badge[3 results] :gray[240 ms]", True),
+        (":gray[2] `summarize_reviews` :gray[12] :blue-badge[summary]", False),
+    ]
+
+
+def test_a_search_shows_the_movies_with_their_distance(lab_modules):
+    app = lab_modules.app
+    movie = {"id": 7, "title": "Heat", "overview": "A heist.", "poster": "/p.jpg", "distance": 0.21}
+    found = {
+        "name": "search_movies",
+        "input": {"query": "heist"},
+        "result": {"results": [movie]},
+        "outcome": "1 results",
+    }
+
+    app.show_tool_calls([found])
+
+    rows = app.st.dataframe.call_args.args[0]
+    assert rows == [{"ID": 7, "Title": "Heat", "Distance": 0.21, "Overview": "A heist."}]
+    assert app.st.dataframe.call_args.kwargs["hide_index"] is True
+    app.st.column_config.ProgressColumn.assert_called_once_with(
+        "Distance",
+        help="Cosine distance from pgvector, lower is closer",
+        min_value=0.0,
+        max_value=1.0,
+        format="%.3f",
+    )
+    app.st.json.assert_called_once_with(
+        {"input": found["input"], "result": found["result"]}, expanded=False
+    )
+
+
+def test_a_recommendation_shows_the_movies_without_a_distance(lab_modules):
+    app = lab_modules.app
+    movie = {"id": 7, "title": "Heat", "overview": "A heist.", "poster": "/p.jpg"}
+    found = {
+        "name": "recommend_movies",
+        "input": {"query": "heist"},
+        "result": {"results": [movie]},
+        "outcome": "1 results",
+    }
+
+    app.show_tool_calls([found])
+
+    assert app.st.dataframe.call_args.args[0] == [
+        {"ID": 7, "Title": "Heat", "Overview": "A heist."}
+    ]
+    app.st.column_config.ProgressColumn.assert_not_called()
+
+
+def test_a_summary_shows_the_title_and_the_summary_text(lab_modules):
+    app = lab_modules.app
+    found = {
+        "name": "summarize_reviews",
+        "input": {"movie_id": 7},
+        "result": {"movie_id": 7, "title": "Heat [1995]", "summary": "Reviewers praise it."},
+        "outcome": "summary",
+    }
+
+    app.show_tool_calls([found])
+
+    markdowns = [c.args[0] for c in app.st.markdown.call_args_list]
+    assert markdowns == ["**Heat \\[1995\\]**", "Reviewers praise it."]
+    app.st.dataframe.assert_not_called()
+
+
+def test_zero_results_are_orange_and_an_error_is_red_with_its_fix(lab_modules):
+    app = lab_modules.app
+    calls = [
+        {"name": "recommend_movies", "input": {"query": "x"}, "result": {"results": []}},
+        {"name": "summarize_reviews", "input": {"movie_id": 9}},
+    ]
+    calls[0]["outcome"] = "0 results"
+    calls[1]["result"] = {"error": "no movie has the id 9", "fix": "Find an id first."}
+    calls[1]["outcome"] = "error: no movie has the id 9"
 
     app.show_tool_calls(calls)
 
-    labels = [call.args[0] for call in app.st.expander.call_args_list]
-    assert labels == ["search_movies: heist (3)", "summarize_reviews: 12 (summary)"]
+    assert labels(app)[0][0].endswith(":orange-badge[0 results]")
+    assert labels(app)[1][0].endswith(":red-badge[error\\: no movie has the id 9]")
+    app.st.error.assert_called_once_with("no movie has the id 9\n\nFind an id first.")
+    app.st.dataframe.assert_not_called()
+
+
+def test_the_page_and_sidebar_follow_the_shared_look(lab_modules):
+    app = lab_modules.app
+    app.st.chat_input.return_value = None
+
+    app.main()
+
+    app.st.set_page_config.assert_called_once_with(
+        page_title="In-database AI on Aurora PostgreSQL", layout="centered"
+    )
+    app.st.markdown.assert_any_call(":primary[Lab 3]")
+    app.st.title.assert_called_once_with("In-database AI on Aurora PostgreSQL")
+    captions = [c.args[0] for c in app.st.caption.call_args_list]
+    assert captions[0] == app.CAPTION and len(app.CAPTION) < 120
+    for name in ("recommend_movies", "search_movies", "summarize_reviews"):
+        app.st.markdown.assert_any_call(f"`{name}`")
+    app.st.markdown.assert_any_call("**Tools**")
+    assert CLAUDE_SONNET in captions[-1] and EMBEDDING_MODEL in captions[-1]
 
 
 def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab_modules):
