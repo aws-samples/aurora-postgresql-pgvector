@@ -108,18 +108,18 @@ def test_each_call_records_its_duration_from_the_first_sight_of_its_tool_use(mon
     assert all(type(found["ms"]) is int for found in calls)
 
 
-def test_the_steps_are_numbered_in_order_from_the_views_first_step():
+def test_the_steps_are_numbered_in_order_from_one():
     shown = Shown()
 
     asyncio.run(
         streamlit_chat.stream_answer(
-            TwoToolsAgent(), "q", Box(), Box(), streamlit_chat.ToolCallView(shown, first_step=2)
+            TwoToolsAgent(), "q", Box(), Box(), streamlit_chat.ToolCallView(shown)
         )
     )
 
     assert [(number, live, found["name"]) for number, live, found in shown.steps] == [
-        (2, True, "first"),
-        (3, True, "second"),
+        (1, True, "first"),
+        (2, True, "second"),
     ]
 
 

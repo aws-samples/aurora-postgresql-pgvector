@@ -36,14 +36,11 @@ class ToolCallView:
             ``ms``) as steps numbered from ``first``.
         parse: Turns a ``toolResult`` block into the dict stored as the call's ``result``.
         describe: Turns that dict into the one-line ``outcome``.
-        first_step: The number of the turn's first tool call, 2 when the lab shows a step of its
-            own before the agent's calls.
     """
 
     show: ShowToolCalls
     parse: Callable[[dict], dict] = parse_result
     describe: Callable[[dict], str] = describe_result
-    first_step: int = 1
 
 
 def _finished_call(use: dict, started: float, found: dict, view: ToolCallView) -> dict:
@@ -92,7 +89,7 @@ async def stream_answer(
             use_id = found["toolUseId"]
             calls.append(_finished_call(pending[use_id], started[use_id], found, view))
             with calls_box:
-                view.show(calls[-1:], first=view.first_step + len(calls) - 1, live=True)
+                view.show(calls[-1:], first=len(calls), live=True)
     answer_box.markdown(text)
     return text, calls
 

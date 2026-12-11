@@ -204,6 +204,23 @@ def show_details(call: dict) -> None:
 show_tool_calls = streamlit_ui.tool_steps(lambda: st, step_label, show_details)
 
 
+class TurnSteps:
+    """The steps of the turn being answered: the cache check, the agent's calls, its timing.
+
+    Each step's number is its place in ``calls``, the list the transcript keeps, so the live
+    numbers are the ones a replay of the turn shows.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def show(self, calls: list[dict], first: int = 1, live: bool = False) -> None:
+        """Show each call as the turn's next step; ``first`` is unused, the place decides."""
+        for call in calls:
+            self.calls.append(call)
+            show_tool_calls([call], first=len(self.calls), live=live)
+
+
 def _milliseconds(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
 
@@ -294,22 +311,19 @@ async def remember_turn(agent, question: str, answer: str) -> None:
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
     """Answer from the cache on a hit, else stream the agent's answer and store it."""
     cache = st.session_state["cache"]
+    steps = TurnSteps()
     found, cache_call = check_cache(cache, question)
     with calls_box:
-        show_tool_calls([cache_call], live=True)
+        steps.show([cache_call], live=True)
     if found is not None and found.hit:
         answer_box.markdown(found.answer)
         with memory_errors():
             await remember_turn(agent, question, found.answer)
-        return found.answer, [cache_call]
+        return found.answer, steps.calls
     started = time.perf_counter()
     with memory_errors():
         text, calls = await streamlit_chat.stream_answer(
-            agent,
-            question,
-            calls_box,
-            answer_box,
-            streamlit_chat.ToolCallView(show_tool_calls, first_step=2),
+            agent, question, calls_box, answer_box, streamlit_chat.ToolCallView(steps.show)
         )
     stored = store_answer(cache, question, text, calls)
     timing = {
@@ -319,8 +333,8 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
         "outcome": f"answered in {_milliseconds(started) / 1000:.1f} s, {stored}",
     }
     with calls_box:
-        show_tool_calls([timing], first=len(calls) + 2, live=True)
-    return text, [cache_call, *calls, timing]
+        steps.show([timing], live=True)
+    return text, steps.calls
 
 
 def ask(agent, question: str, transcript: list[dict]) -> None:

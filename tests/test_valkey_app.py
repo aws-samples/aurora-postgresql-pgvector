@@ -555,6 +555,30 @@ def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab, expan
     assert not any(expanded for _, expanded in shown)
 
 
+class TwoSearchesAgent(FakeAgent):
+    """Streams two searches, one after the other, then an answer."""
+
+    async def stream_async(self, question):
+        self.questions.append(question)
+        for use_id in ("1", "2"):
+            use = {"toolUseId": use_id, "name": "search_travel_knowledge", "input": {"query": "q"}}
+            yield {"message": {"content": [{"toolUse": use}]}}
+            done = {"toolUseId": use_id, "content": [{"text": self.result_text}]}
+            yield {"message": {"content": [{"toolResult": done}]}}
+        yield {"data": "Take the train."}
+
+
+def test_the_live_steps_are_numbered_as_the_replayed_ones(lab, expander_labels):
+    outcome = run(lab, FakeCache(lab.far_miss), TwoSearchesAgent())
+    live = [label.split(" ")[0] for label, _ in expander_labels(lab.app.st)]
+    lab.app.st.expander.reset_mock()
+
+    lab.app.show_tool_calls(outcome.calls)
+
+    replayed = [label.split(" ")[0] for label, _ in expander_labels(lab.app.st)]
+    assert live == replayed == [":gray[1]", ":gray[2]", ":gray[3]", ":gray[4]"]
+
+
 def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_captions):
     monkeypatch.delenv("VALKEY_HOST", raising=False)
     lab.app.st.button.return_value = False
