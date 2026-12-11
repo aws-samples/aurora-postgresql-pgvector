@@ -160,24 +160,26 @@ _AFTER_RETRIES = {
     "throttled": "requests were still throttled after retries",
     "busy": "the model was busy, even after retries",
 }
+# The error codes AWS returns for expired or unknown credentials, from any service.
+CREDENTIAL_CODES = frozenset(
+    {"ExpiredToken", "ExpiredTokenException", "InvalidClientTokenId", "UnrecognizedClientException"}
+)
 _REFUSAL_BY_CODE = {
-    "ExpiredToken": "credentials",
-    "ExpiredTokenException": "credentials",
-    "InvalidClientTokenId": "credentials",
-    "UnrecognizedClientException": "credentials",
+    **dict.fromkeys(CREDENTIAL_CODES, "credentials"),
     "ThrottlingException": "throttled",
     "throttlingException": "throttled",
     "ServiceQuotaExceededException": "quota",
     **dict.fromkeys(_TRANSIENT_STREAM_ERRORS, "busy"),
 }
-_CREDENTIAL_ERRORS = (
+# The botocore errors raised when no call could be made: no credentials, or no network path.
+CREDENTIAL_ERRORS = (
     NoCredentialsError,
     PartialCredentialsError,
     CredentialRetrievalError,
     TokenRetrievalError,
     SSOError,
 )
-_NETWORK_ERRORS = (BotoConnectionError, HTTPClientError)
+NETWORK_ERRORS = (BotoConnectionError, HTTPClientError)
 
 
 class AwsFailure(RuntimeError):
@@ -448,9 +450,9 @@ def _message(where: str, model: str, kind: str, detail: str, reason: str | None 
 
 def _sdk_failure(error: BotoCoreError, where: str) -> str:
     detail = f"{type(error).__name__}: {str(error).strip().rstrip('.')}"
-    if isinstance(error, _CREDENTIAL_ERRORS):
+    if isinstance(error, CREDENTIAL_ERRORS):
         what = f"No usable AWS credentials were found, so Amazon Bedrock in {where} was not called"
         return f"{what} ({detail}). Fix: {CREDENTIALS_FIX}"
-    if isinstance(error, _NETWORK_ERRORS):
+    if isinstance(error, NETWORK_ERRORS):
         return f"Could not reach Amazon Bedrock in {where} ({detail}). Fix: {NETWORK_FIX}"
     return f"The AWS SDK could not call Amazon Bedrock in {where} ({detail}). Fix: {OTHER_FIX}"

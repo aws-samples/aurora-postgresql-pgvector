@@ -11,11 +11,10 @@ the tools say the same thing.
 
 The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
 an hourglass does not fail it. It reads the environment and opens one database connection, and
-for Labs 5 and 6 it sends the Valkey cache one PING. For Lab 2 with ``KB_ID`` not set, it lists
-the Region's Knowledge Bases, because ``KB_ID`` lives only in the terminal that set it: a
+for Labs 5 and 6 it sends the Valkey cache one PING. For Labs 2 and 6 with ``KB_ID`` not set, it
+lists the Region's Knowledge Bases, because ``KB_ID`` lives only in the terminal that set it: a
 Knowledge Base that exists is not waiting to be created, and only this terminal's setting is
-missing. It calls no other AWS service and starts
-no MCP server.
+missing. It calls no other AWS service and starts no MCP server.
 """
 
 import argparse
@@ -30,7 +29,7 @@ from workshop_common import lake
 from workshop_common.bedrock import NO_REGION_ERROR, NO_REGION_FIX, region
 from workshop_common.db import checked_connect
 from workshop_common.tools import analytics
-from workshop_common.tools.kb import NO_KB_ID, kb_problem, knowledge_base_exists
+from workshop_common.tools.kb import NO_KB_ID, kb_problem, knowledge_base_exists, listing_problem
 from workshop_common.tools.products import products_problem
 from workshop_common.tools.rag import NO_DOCUMENTS_TABLE, documents_problem
 from workshop_common.valkey_connection import NO_HOST as NO_VALKEY_HOST
@@ -52,7 +51,14 @@ class Unchecked:
     problem: Problem
 
 
-Outcome = Problem | Unchecked | str
+@dataclass(frozen=True)
+class NotSetHere:
+    """A prerequisite that exists, with the problem of the setting this terminal lacks."""
+
+    problem: Problem
+
+
+Outcome = Problem | Unchecked | NotSetHere | str
 
 
 @dataclass(frozen=True)
@@ -69,15 +75,11 @@ class Prerequisite:
 
     ``absent_error`` is the error the check returns when the item does not exist yet. For an
     item the lab's own task creates, only that error waits; any other problem is a real error.
-    ``absent_role`` returns the role that error shows, given the waiting role: by default it
-    waits. An item whose error can also come from a setting this terminal lacks first finds out
-    whether the item exists.
     """
 
     label: str
     check: Callable[[Connection], Outcome]
     absent_error: str = ""
-    absent_role: Callable[["Role"], "Role"] = lambda waiting: waiting
 
 
 @dataclass(frozen=True)
@@ -148,31 +150,36 @@ DOCUMENTS = Prerequisite(
     in_database(documents_problem, "loaded"),
     absent_error=NO_DOCUMENTS_TABLE,
 )
-def knowledge_base_role(waiting: Role) -> Role:
-    """Return the role of the Lab 2 Knowledge Base line while ``KB_ID`` is not set.
+
+
+def knowledge_base(_db: Connection) -> Outcome:
+    """Return what the Knowledge Base line shows: ``KB_ID``, or what the lookup found.
 
     An unset ``KB_ID`` does not show that the Knowledge Base is missing, because the variable
-    lives only in the terminal that set it, so this lists the Region's Knowledge Bases.
+    lives only in the terminal that set it. So this lists the Region's Knowledge Bases, as the
+    lookup in the fix does.
+
+    Args:
+        _db: The shared connection, which this check does not use.
 
     Returns:
-        ``waiting`` when none is named ``KB_NAME``. ``OPTIONAL`` when one is, as Lab 6 shows
-        the line: the Knowledge Base exists and only this terminal lacks ``KB_ID``. ``REQUIRED``
-        when the list call fails, which shows nothing about the Knowledge Base; the line's fix
-        runs the same lookup.
+        "KB_ID is set"; ``kb_problem``'s problem for a ``KB_ID`` that is not an ID, or when no
+        Knowledge Base has the lab's name; ``NotSetHere`` with that problem when one has; or
+        ``listing_problem``'s problem when the list call fails.
     """
+    problem = kb_problem()
+    if problem is None:
+        return "KB_ID is set"
+    if problem["error"] != NO_KB_ID:
+        return problem
     try:
         exists = knowledge_base_exists()
-    except (RuntimeError, BotoCoreError, ClientError):
-        return REQUIRED
-    return OPTIONAL if exists else waiting
+    except (RuntimeError, BotoCoreError, ClientError) as error:
+        return listing_problem(error)
+    return NotSetHere(problem) if exists else problem
 
 
-KNOWLEDGE_BASE = Prerequisite(
-    "Lab 2 Knowledge Base",
-    in_environment(kb_problem, "KB_ID is set"),
-    absent_error=NO_KB_ID,
-    absent_role=knowledge_base_role,
-)
+KNOWLEDGE_BASE = Prerequisite("Lab 2 Knowledge Base", knowledge_base, absent_error=NO_KB_ID)
 MCP_SETTINGS = Prerequisite(
     "Lab 4 MCP server settings",
     in_environment(
@@ -232,13 +239,15 @@ def shown_role(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> Role
     """Return the role the line shows: its own, or required for a real error on a lab's item.
 
     What the lab's own task creates waits only while it is absent, or while the database line
-    keeps it from being checked. Any other problem with it is a real error, so it blocks. For
-    the absent error, ``Prerequisite.absent_role`` decides.
+    keeps it from being checked. An item that exists while this terminal lacks its setting
+    warns. Any other problem with it is a real error, so it blocks.
     """
-    if not role.task or isinstance(outcome, (str, Unchecked)):
+    if isinstance(outcome, NotSetHere) and role.task:
+        return OPTIONAL
+    if not role.task or isinstance(outcome, (str, Unchecked, NotSetHere)):
         return role
     absent = sentence(outcome["error"]) == sentence(prerequisite.absent_error)
-    return prerequisite.absent_role(role) if absent else REQUIRED
+    return role if absent else REQUIRED
 
 
 def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
@@ -254,7 +263,7 @@ def line(prerequisite: Prerequisite, role: Role, outcome: Outcome) -> str:
         return f"{role.mark} {label}: not checked, because the database line failed."
     if role.task:
         return f"{role.mark} {label}: not created yet. You create this in {role.task}."
-    problem = outcome.problem if isinstance(outcome, Unchecked) else outcome
+    problem = outcome.problem if isinstance(outcome, (Unchecked, NotSetHere)) else outcome
     return f"{role.mark} {label}: {sentence(problem['error'])} Fix: {problem['fix']}"
 
 

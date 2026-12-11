@@ -11,10 +11,22 @@ import re
 from typing import Any
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from strands import tool
 
-from workshop_common.bedrock import client_config, region, region_or_unknown
+from workshop_common.bedrock import (
+    BUSY_FIX,
+    CREDENTIAL_CODES,
+    CREDENTIAL_ERRORS,
+    CREDENTIALS_FIX,
+    NETWORK_ERRORS,
+    NETWORK_FIX,
+    NO_REGION_FIX,
+    OTHER_FIX,
+    client_config,
+    region,
+    region_or_unknown,
+)
 from workshop_common.restart import RESTART_WITH
 
 MIN_RESULTS = 1
@@ -25,6 +37,16 @@ EXPORT_KB_ID = (
     "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
     f"\"knowledgeBaseSummaries[?name=='{KB_NAME}'].knowledgeBaseId | [0]\")"
 )
+LISTING_PERMISSION_FIX = (
+    "Allow the AWS identity in use to call bedrock:ListKnowledgeBases, then try again. If it "
+    "uses temporary credentials, they may have expired. " + CREDENTIALS_FIX
+)
+# The fix for each error code AWS can return when it refuses to list the Knowledge Bases.
+LISTING_FIX_BY_CODE = {
+    **dict.fromkeys(CREDENTIAL_CODES, CREDENTIALS_FIX),
+    "AccessDeniedException": LISTING_PERMISSION_FIX,
+    "ThrottlingException": BUSY_FIX,
+}
 # The lookup prints None when no Knowledge Base has that name, so KB_ID can be "None".
 NOT_SET = frozenset({"", "None"})
 # The knowledgeBaseId the Retrieve API accepts: an ID or a Knowledge Base ARN. Botocore checks
@@ -88,6 +110,51 @@ def knowledge_base_exists() -> bool:
     return any(
         summary["name"] == KB_NAME for page in pages for summary in page["knowledgeBaseSummaries"]
     )
+
+
+def listing_problem(error: RuntimeError | BotoCoreError | ClientError) -> dict[str, str]:
+    """Return the ``{"error", "fix"}`` for a failed ``knowledge_base_exists`` call.
+
+    The error names the lookup and keeps the AWS error code and message. The fix is the one for
+    that failure: the Region, the credentials, the permission, the network or a busy service. It
+    never says to create the Knowledge Base, because the lookup did not show that it is missing.
+
+    Args:
+        error: What ``knowledge_base_exists`` raised.
+
+    Returns:
+        The error and the fix.
+    """
+    if isinstance(error, RuntimeError):
+        return {
+            "error": "KB_ID is not set, and the Knowledge Bases cannot be listed without an AWS "
+            "Region",
+            "fix": NO_REGION_FIX,
+        }
+    if isinstance(error, ClientError):
+        details = error.response.get("Error", {})
+        code = str(details.get("Code") or "no error code")
+        message = str(details.get("Message") or "").strip().rstrip(".")
+        detail = f"{code}: {message}" if message else code
+        fix = LISTING_FIX_BY_CODE.get(code, OTHER_FIX)
+    else:
+        detail = f"{type(error).__name__}: {str(error).strip().rstrip('.')}"
+        fix = _sdk_fix(error)
+    where = region_or_unknown()
+    return {
+        "error": f"KB_ID is not set, and listing the Knowledge Bases in {where} to find {KB_NAME} "
+        f"failed ({detail})",
+        "fix": fix,
+    }
+
+
+def _sdk_fix(error: BotoCoreError) -> str:
+    """Return the fix for a botocore error raised before AWS answered."""
+    if isinstance(error, CREDENTIAL_ERRORS):
+        return CREDENTIALS_FIX
+    if isinstance(error, NETWORK_ERRORS):
+        return NETWORK_FIX
+    return OTHER_FIX
 
 
 def _source_uri(location: dict[str, Any]) -> str | None:

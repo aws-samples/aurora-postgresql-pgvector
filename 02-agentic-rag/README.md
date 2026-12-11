@@ -69,8 +69,9 @@ Ready for Lab 2.
 Knowledge Bases in your Region. The Knowledge Base line waits with ⏳ only when none is named
 `aurora-pg-demo-kb`. When one is, the line is the ⚠️ line that Lab 6's check prints,
 `KB_ID is not set, so no Knowledge Base is selected`, with the fix that sets it in this terminal,
-and the check still exits with 0. When the list call fails, the same line is ❌ and the check
-exits with 1.
+and the check still exits with 0. When the list call fails, the line is ❌ with the AWS error
+and the fix for it, such as the credentials, the Region or the network, and the check exits
+with 1.
 
 ## Run it
 

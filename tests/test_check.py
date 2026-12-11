@@ -11,13 +11,16 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import boto3
 import psycopg
 import pytest
+from botocore.exceptions import EndpointConnectionError, NoCredentialsError
 from botocore.stub import Stubber
 
 from workshop_common import check, valkey_connection
+from workshop_common.bedrock import BUSY_FIX, CREDENTIALS_FIX, NETWORK_FIX, NO_REGION_FIX
 from workshop_common.db import connect
 from workshop_common.tools import kb
 
@@ -153,21 +156,26 @@ def knowledge_base_summary(name: str) -> dict:
     }
 
 
+REFUSED_MESSAGE = "User is not authorized to perform: bedrock:ListKnowledgeBases"
+
+
 @pytest.fixture
 def knowledge_bases(monkeypatch):
     """Return a function that answers the check's ListKnowledgeBases call without AWS.
 
     Each argument is one page of Knowledge Base names, and no argument is one empty page. With
-    ``refused``, AWS refuses the call with that error code instead. The client is a real
-    bedrock-agent client whose Stubber checks each request and response.
+    ``refused``, AWS refuses the call with that error code and ``message`` instead. The client
+    is a real bedrock-agent client whose Stubber checks each request and response.
     """
     client = boto3.client("bedrock-agent", region_name="us-west-2")
     stubber = Stubber(client)
     monkeypatch.setattr(kb, "agent_client", lambda: client)
 
-    def listed(*pages: list[str], refused: str = "") -> Stubber:
+    def listed(*pages: list[str], refused: str = "", message: str = "") -> Stubber:
         if refused:
-            stubber.add_client_error("list_knowledge_bases", refused, http_status_code=403)
+            stubber.add_client_error(
+                "list_knowledge_bases", refused, message, http_status_code=403
+            )
             pages = ()
         elif not pages:
             pages = ([],)
@@ -257,9 +265,6 @@ def test_a_kb_id_of_none_from_the_lookup_counts_as_not_set(
     assert shown in lines
 
 
-KB_CROSS = KB_WARNING.replace(
-    f"{WARN} Lab 2 Knowledge Base (optional):", f"{FAIL} Lab 2 Knowledge Base:"
-)
 NOT_READY_FOR_LAB_2 = f"Not ready for Lab 2. Fix each {FAIL} line, then run this check again."
 READY_WITH_A_WARNING_FOR_LAB_2 = (
     f"Ready for Lab 2. What a {WARN} line names is optional: Lab 2 runs without it."
@@ -283,11 +288,12 @@ def test_a_knowledge_base_without_kb_id_in_this_terminal_says_what_lab_6_says(
 
     code, lines = run("2", capsys)
 
-    stubber.assert_no_pending_responses()
     assert code == 0
     assert lines[3] == KB_WARNING
     assert lines[-1] == READY_WITH_A_WARNING_FOR_LAB_2
+    knowledge_bases(*pages)
     assert run("6", capsys)[1][4] == KB_WARNING
+    stubber.assert_no_pending_responses()
 
 
 @pytest.mark.usefixtures("every_lab_done")
@@ -305,21 +311,75 @@ def test_no_knowledge_base_of_that_name_is_still_waiting_for_task_3(
     assert lines[-1] == ready_waiting(2)
 
 
+LISTING_FAILED = (
+    "Lab 2 Knowledge Base{suffix}: KB_ID is not set, and listing the Knowledge Bases in us-west-2 "
+    "to find aurora-pg-demo-kb failed ({detail}). Fix: {fix}"
+)
+
+
+REFUSALS = {
+    "permission": ("AccessDeniedException", REFUSED_MESSAGE, kb.LISTING_PERMISSION_FIX),
+    "credentials": (
+        "ExpiredTokenException",
+        "The security token included in the request is expired",
+        CREDENTIALS_FIX,
+    ),
+    "throttled": ("ThrottlingException", "Rate exceeded", BUSY_FIX),
+}
+
+
+@pytest.mark.parametrize("refusal", REFUSALS.values(), ids=REFUSALS)
 @pytest.mark.usefixtures("every_lab_done")
-def test_a_refused_lookup_does_not_claim_the_knowledge_base_is_missing(
-    monkeypatch, capsys, knowledge_bases
+def test_a_refused_lookup_gives_the_aws_error_and_its_fix_not_the_create_fix(
+    monkeypatch, capsys, knowledge_bases, refusal
 ):
+    """Lab 2 cannot be ready without knowing; Lab 6 runs without the Knowledge Base."""
     monkeypatch.delenv("KB_ID")
-    stubber = knowledge_bases(refused="AccessDeniedException")
+    code, message, fix = refusal
+    detail = f"{code}: {message}"
+    stubber = knowledge_bases(refused=code, message=message)
 
-    code, lines = run("2", capsys)
+    status, lines = run("2", capsys)
 
+    assert (status, lines[-1]) == (1, NOT_READY_FOR_LAB_2)
+    assert lines[3] == f"{FAIL} " + LISTING_FAILED.format(suffix="", detail=detail, fix=fix)
+    knowledge_bases(refused=code, message=message)
+    status, lines = run("6", capsys)
+    assert status == 0
+    assert lines[4] == f"{WARN} " + LISTING_FAILED.format(
+        suffix=" (optional)", detail=detail, fix=fix
+    )
+    assert "create" not in lines[4]
     stubber.assert_no_pending_responses()
-    assert (code, lines[3], lines[-1]) == (1, KB_CROSS, NOT_READY_FOR_LAB_2)
+
+
+@pytest.mark.parametrize(("error", "detail", "fix"), [
+    (NoCredentialsError(), "NoCredentialsError: Unable to locate credentials", CREDENTIALS_FIX),
+    (
+        EndpointConnectionError(endpoint_url="https://bedrock-agent.us-west-2.amazonaws.com/"),
+        "EndpointConnectionError: Could not connect to the endpoint URL: "
+        '"https://bedrock-agent.us-west-2.amazonaws.com/"',
+        NETWORK_FIX,
+    ),
+], ids=["no credentials", "no network"])
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_lookup_that_cannot_reach_aws_gives_the_credentials_or_network_fix(
+    monkeypatch, capsys, error, detail, fix
+):
+    """Botocore raises these before AWS answers, so the client itself stands in for AWS."""
+    monkeypatch.delenv("KB_ID")
+    client = MagicMock()
+    client.get_paginator.return_value.paginate.side_effect = error
+    monkeypatch.setattr(kb, "agent_client", lambda: client)
+
+    status, lines = run("2", capsys)
+
+    assert status == 1
+    assert lines[3] == f"{FAIL} " + LISTING_FAILED.format(suffix="", detail=detail, fix=fix)
 
 
 @pytest.mark.usefixtures("every_lab_done")
-def test_without_a_region_the_lookup_cannot_run_and_the_line_gives_the_kb_id_fix(
+def test_without_a_region_the_lookup_cannot_run_and_the_line_gives_the_region_fix(
     monkeypatch, capsys, tmp_path
 ):
     monkeypatch.delenv("KB_ID")
@@ -333,16 +393,18 @@ def test_without_a_region_the_lookup_cannot_run_and_the_line_gives_the_kb_id_fix
 
     assert code == 1
     assert lines[1].startswith(f"{FAIL} AWS Region: No AWS Region is set")
-    assert lines[3].startswith(
-        f"{FAIL} Lab 2 Knowledge Base: KB_ID is not set, so no Knowledge Base is selected. Fix: "
+    assert lines[3] == (
+        f"{FAIL} Lab 2 Knowledge Base: KB_ID is not set, and the Knowledge Bases cannot be listed "
+        f"without an AWS Region. Fix: {NO_REGION_FIX}"
     )
 
 
 def test_lab_6_runs_without_its_optional_parts_and_says_so(
-    catalog_db, workshop_env, monkeypatch, capsys
+    catalog_db, workshop_env, knowledge_bases, monkeypatch, capsys
 ):
     for name in ("KB_ID", "DB_CLUSTER_ARN", "MCP_READER_SECRET_ARN", "VALKEY_HOST"):
         monkeypatch.delenv(name)
+    knowledge_bases(["another-kb"])
 
     code, lines = run("6", capsys)
 
