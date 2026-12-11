@@ -6,6 +6,7 @@ Region, an Ingest that Amazon Bedrock refuses and a refused answer must each be 
 fix instead.
 """
 
+import functools
 import importlib
 import io
 import sys
@@ -16,7 +17,7 @@ from botocore.exceptions import ClientError
 from pypdf import PdfReader, PdfWriter
 from streamlit.testing.v1 import AppTest
 
-from workshop_common import bedrock
+from workshop_common import bedrock, valkey_connection
 from workshop_common.bedrock import NO_REGION
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,8 +43,12 @@ FORM_MESSAGE = (
 AGENT_MODULES = {
     "02-agentic-rag": "agent",
     "03-aurora-ml": "agent",
+    "04-mcp-data-agent": "agent",
     "06-capstone-multi-agent": "orchestrator",
 }
+# Lab 4's start runs the PostgreSQL MCP server, which a refused first model call never reaches,
+# so there the test starts the same agent without the server's tools.
+WITHOUT_THE_SERVER = {"04-mcp-data-agent"}
 
 
 @pytest.fixture
@@ -170,6 +175,8 @@ def test_a_turn_bedrock_refuses_shows_the_refusal_and_its_fix_and_no_traceback(
         "agent_model",
         lambda *args, **kwargs: bedrock_playing(ClientError(refusal, "ConverseStream")),
     )
+    if lab_on_path in WITHOUT_THE_SERVER:
+        monkeypatch.setattr(builder, "start_agent", lambda: builder.build_agent([]))
     app = run_app(lab_on_path)
 
     app.chat_input[0].set_value("Which one?").run()
@@ -184,3 +191,30 @@ def test_a_turn_bedrock_refuses_shows_the_refusal_and_its_fix_and_no_traceback(
         "submit the form. Then try again."
     ]
     assert app.chat_input[0].disabled is False
+
+
+@pytest.mark.parametrize("lab_on_path", ["05-valkey-cache-memory"], indirect=True)
+def test_a_lab_5_question_bedrock_will_not_embed_names_the_embedding_model_on_a_real_cluster(
+    lab_on_path, valkey_server, monkeypatch
+):
+    """The cache embeds the question before the agent runs, so the refusal names Titan."""
+    monkeypatch.setattr(
+        valkey_connection,
+        "valkey_client",
+        functools.partial(valkey_connection.valkey_client, tls=False),
+    )
+    monkeypatch.setattr(bedrock, "runtime_client", RefusingRuntime)
+    app = run_app(lab_on_path)
+    try:
+        app.chat_input[0].set_value("How do I get from Sydney Airport to the city?").run()
+
+        assert not app.exception, [error.value for error in app.exception]
+        [shown] = [error.value for error in app.error]
+        assert shown.startswith(
+            "The answer failed: Amazon Bedrock in us-west-2 refused the call to "
+            "amazon.titan-embed-text-v2:0: the AWS identity in use is not allowed to call it"
+        )
+        assert "claude" not in shown and "Ask the question again" not in shown
+        assert app.chat_input[0].disabled is False
+    finally:
+        app.session_state["cache"].client.close()
