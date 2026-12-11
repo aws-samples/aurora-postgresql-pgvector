@@ -101,8 +101,10 @@ the database settings and the Region.
    uv run streamlit run 02-agentic-rag/app.py
    ```
 
-   Each answer shows an expander per tool call with the tool, the query and the number of
-   results. The sidebar uploader ingests more PDFs into Aurora.
+   Each answer lists its tool calls as numbered steps. A step shows the retriever, the query,
+   what it found, such as `5 chunks, nearest 0.182` or `4 passages, best score 0.710`, and how
+   long it took. Open a step to see the chunks or passages in a table. The sidebar uploader
+   ingests more PDFs into Aurora.
 
 ### Add the Knowledge Base
 
@@ -121,7 +123,9 @@ When the Region has no Knowledge Base named `aurora-pg-demo-kb`, the lookup sets
 `None`. The tool and `python -m workshop_common.check` treat that as not set and name the
 Knowledge Base and the Region to check.
 
-In the app, `KB_ID` turns on the sidebar toggle "Add the Knowledge Base tool". The agent keeps its
+In the app, the sidebar toggle "Add the Knowledge Base tool" starts off. It can be switched on
+only when `KB_ID` holds a usable Knowledge Base ID; otherwise its help says what is wrong with
+`KB_ID` and how to fix it. Switch it on to give the agent the tool. The agent keeps its
 conversation when you switch the toggle. The tool calls the Knowledge Base in the same Region as
 the model and the embeddings: `AWS_REGION`, or the `region` in `~/.aws/config` when `AWS_REGION`
 is not set. With neither, the agent stops and says how to set one.

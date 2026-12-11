@@ -271,6 +271,23 @@ def search_call(result: dict, **extra) -> dict:
     return {**found, "result": result, "outcome": "unused", **extra}
 
 
+def test_the_readme_quotes_the_badges_the_retriever_steps_show(app):
+    chunks = search_call({"results": [chunk(d) for d in (0.25, 0.182, 0.3, 0.31, 0.4)]})
+    passages = {
+        "name": "retrieve_from_knowledge_base",
+        "input": {"query": "storage"},
+        "result": {"results": [{"content": "text", "score": s} for s in (0.71, 0.6, 0.5, 0.4)]},
+        "outcome": "unused",
+    }
+    readme = " ".join((LAB_DIR / "README.md").read_text(encoding="utf-8").split())
+
+    badges = [app.retrieval_outcome(chunks), app.retrieval_outcome(passages)]
+
+    assert badges == ["5 chunks, nearest 0.182", "4 passages, best score 0.710"]
+    assert all(f"`{badge}`" in readme for badge in badges)
+    assert "number of results" not in readme
+
+
 def test_a_search_step_shows_the_chunk_count_the_nearest_distance_and_the_duration(
     app, expander_labels
 ):
