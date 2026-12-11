@@ -508,7 +508,7 @@ def test_a_miss_is_gray_then_the_agents_steps_then_its_timing_last(lab):
         cache_label(":gray-badge[miss, nearest stored question at similarity 0.85 (needs 0.90), ")
     )
     assert search.startswith(
-        ":gray[2] `search_travel_knowledge` :gray[airport] :blue-badge[1 results] :gray["
+        ":gray[2] `search_travel_knowledge` :gray[airport] :blue-badge[1 result] :gray["
     )
     assert search.endswith(" ms]")
     assert timing.startswith(":gray[3] `agent` :blue-badge[answered in ")
@@ -553,7 +553,7 @@ def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab):
         [":gray[2]", "`search_travel_knowledge`"],
         [":gray[3]", "`agent`"],
     ]
-    assert shown[1][0].endswith(":blue-badge[1 results]")
+    assert shown[1][0].endswith(":blue-badge[1 result]")
     assert not any(expanded for _, expanded in shown)
 
 

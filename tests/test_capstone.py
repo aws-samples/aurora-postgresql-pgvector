@@ -234,7 +234,7 @@ def test_a_question_calls_the_specialists_it_needs_and_the_trace_lists_them(lab,
     assert call["name"] == "ask_catalog" and call["input"] == question
     assert call["result"]["answer"] == "id 42"
     assert call["result"]["tool_calls"] == [
-        {"name": "search_products", "input": {"query": "quiet"}, "outcome": "1 results"}
+        {"name": "search_products", "input": {"query": "quiet"}, "outcome": "1 result"}
     ]
     assert call["result"]["sources"] == ["product 42: Quiet Keyboard"]
     assert call["outcome"] == "1 tool call, 1 source"
@@ -335,7 +335,7 @@ def test_a_specialist_returns_its_answer_tool_calls_and_sources(lab, monkeypatch
     assert result == {
         "answer": "Aurora fails over [Aurora.pdf]",
         "tool_calls": [
-            {"name": "search_documents", "input": {"query": "failover"}, "outcome": "1 results"}
+            {"name": "search_documents", "input": {"query": "failover"}, "outcome": "1 result"}
         ],
         "sources": ["Aurora.pdf, chunk 3"],
     }
@@ -547,7 +547,7 @@ def test_the_command_line_prints_the_memory_the_trace_and_the_answer(lab, monkey
     assert lines[2] == "session demo: 0 earlier messages restored"
     asked = 'specialist: ask_catalog({"question": "quiet keyboards?"})'
     assert f"{asked} -> 1 tool call, 1 source" in lines
-    assert '  tool: search_products({"query": "quiet"}) -> 1 results' in lines
+    assert '  tool: search_products({"query": "quiet"}) -> 1 result' in lines
     assert "  source: product 42: Quiet Keyboard" in lines
     turn = next(line for line in lines if line.startswith("turn: "))
     assert turn.endswith("orchestrator tokens: 200 input, 40 output")

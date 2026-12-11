@@ -89,7 +89,7 @@ def test_the_stream_collects_the_text_and_each_tool_call():
     )
 
     assert text == "Looking done"
-    assert [found["outcome"] for found in calls] == ["1 results"]
+    assert [found["outcome"] for found in calls] == ["1 result"]
     assert shown.steps == [(1, True, calls[0])]
     assert answer_box.markdowns[0] == "Looking" + streamlit_chat.CURSOR
     assert answer_box.markdowns[-1] == "Looking done"

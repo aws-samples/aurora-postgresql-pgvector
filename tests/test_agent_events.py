@@ -21,6 +21,11 @@ def test_results_are_parsed_and_described():
     assert describe_result(parse_result(block('{"error": "no table"}'))) == "error: no table"
 
 
+def test_one_result_is_singular_and_none_is_plural():
+    assert describe_result({"results": [1]}) == "1 result"
+    assert describe_result({"results": []}) == "0 results"
+
+
 def test_text_that_is_not_a_json_object_becomes_an_error():
     assert parse_result(block("not json")) == {"error": "not json"}
     assert parse_result(block("[1, 2]")) == {"error": "[1, 2]"}

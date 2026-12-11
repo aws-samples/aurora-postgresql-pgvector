@@ -29,12 +29,13 @@ def parse_result(tool_result: dict[str, Any]) -> dict[str, Any]:
 
 
 def describe_result(payload: dict[str, Any]) -> str:
-    """Return ``"error: ..."``, ``"summary"`` or ``"N results"`` for a tool result."""
+    """Return ``"error: ..."``, ``"summary"``, ``"1 result"`` or ``"N results"`` for a result."""
     if "error" in payload:
         return f"error: {payload['error']}"
     if "summary" in payload:
         return "summary"
-    return f"{len(payload.get('results', []))} results"
+    count = len(payload.get("results", []))
+    return "1 result" if count == 1 else f"{count} results"
 
 
 def parse_rows(tool_result: dict[str, Any]) -> dict[str, Any]:

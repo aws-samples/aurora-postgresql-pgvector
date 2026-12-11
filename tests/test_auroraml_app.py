@@ -87,7 +87,7 @@ def test_a_search_shows_the_movies_with_their_distance(lab_modules):
         "name": "search_movies",
         "input": {"query": "heist"},
         "result": {"results": [movie]},
-        "outcome": "1 results",
+        "outcome": "1 result",
     }
 
     app.show_tool_calls([found])
@@ -114,7 +114,7 @@ def test_a_recommendation_shows_the_movies_without_a_distance(lab_modules):
         "name": "recommend_movies",
         "input": {"query": "heist"},
         "result": {"results": [movie]},
-        "outcome": "1 results",
+        "outcome": "1 result",
     }
 
     app.show_tool_calls([found])
