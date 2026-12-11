@@ -308,6 +308,20 @@ def test_a_refusal_after_a_tool_call_arrives_inside_an_event_loop_exception(
     assert bedrock.bedrock_problem(error, CLAUDE_SONNET).endswith(SONNET_ACCESS)
 
 
+@pytest.mark.parametrize("readme", ["05-valkey-cache-memory", "06-capstone-multi-agent"])
+def test_the_readme_quotes_the_line_strands_logs_just_before_the_message(
+    bedrock_playing, caplog, readme
+):
+    with caplog.at_level("ERROR", logger="strands"):
+        ask(bedrock_playing(TOOL_TURN, refused("AccessDeniedException", "access to the model")))
+    [logged] = [record.getMessage() for record in caplog.records]
+    text = " ".join((REPO / readme / "README.md").read_text(encoding="utf-8").split())
+
+    assert logged == "exception=<ClientError> | event loop cycle failed"
+    assert "`exception=<...> | event loop cycle failed`" in text
+    assert "just before the message" in text
+
+
 @pytest.mark.parametrize("before", [[], [TOOL_TURN]])
 def test_throttling_after_the_retries_arrives_as_model_throttled_from_the_client_error(
     bedrock_playing, before

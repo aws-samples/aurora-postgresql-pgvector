@@ -137,6 +137,10 @@ Run every command from the repository root, in a terminal that has the database 
      AWS_SESSION_TOKEN AWS_PROFILE`, so the instance role is used. Any other error also exits
      with 1, with Python's traceback.
 
+   When Bedrock refuses a call that came after a tool call, Strands may print
+   `exception=<...> | event loop cycle failed` just before the message; the message is the line
+   to act on.
+
 3. Start the chat app:
 
    ```bash

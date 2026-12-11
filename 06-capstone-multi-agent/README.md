@@ -178,6 +178,10 @@ and appear in the trace or the sidebar; the orchestrator relays them.
 | `Memory: this process only ... Could not reach Valkey at <endpoint>: <reason>.` | The cache did not answer | Check `VALKEY_HOST` and `VALKEY_PORT`, run the lab from a host inside the cache's VPC, and check the security group allows TCP 6379 and 6380. The assistant works meanwhile, on the process memory |
 | `The answer failed: An error occurred (AccessDeniedException) ...` in the app. `orchestrator.py` prints `Amazon Bedrock in <Region> refused the call to global.anthropic.claude-sonnet-5-5: ...` with the fix instead, and exits with 1 | The account has not submitted Anthropic's use case form, or the IAM role cannot call Claude in your Region | Submit the one-time use case form: in the Amazon Bedrock console, open Claude Sonnet 5.5 from the model catalog in the playground. Wait a few minutes, then ask again. If the form was already submitted, check that the IAM role may invoke Claude Sonnet 5.5 and Claude Haiku 5.5 |
 
+When Bedrock refuses a call that came after a tool call, Strands may print
+`exception=<...> | event loop cycle failed` just before the message; the message is the line to
+act on.
+
 A specialist that returns an error does not stop the others: the orchestrator answers the parts
 that worked. A SQL error from the analytics database is not a missing prerequisite, so it stays
 in that specialist's answer.
