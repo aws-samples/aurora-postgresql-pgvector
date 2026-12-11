@@ -15,7 +15,7 @@ from botocore.exceptions import ClientError
 from strands import tool
 
 from workshop_common.bedrock import client_config, region, region_or_unknown
-from workshop_common.db import AGENT_TERMINAL
+from workshop_common.restart import RESTART_WITH
 
 MIN_RESULTS = 1
 MAX_RESULTS = 10
@@ -39,9 +39,9 @@ def lookup_fix() -> str:
     """Return the fix for a missing or wrong ``KB_ID``: the lookup command, with the Region."""
     where = region_or_unknown()
     return (
-        f"In Lab 2, task 3, create the Knowledge Base {KB_NAME} in {where}, then run "
-        f"`{EXPORT_KB_ID}` in {AGENT_TERMINAL}. The command sets KB_ID to None when {where} has "
-        "no Knowledge Base of that name."
+        f"In Lab 2, task 3, create the Knowledge Base {KB_NAME} in {where}. Then, "
+        + RESTART_WITH.format(command=f"`{EXPORT_KB_ID}`")
+        + f". The lookup sets KB_ID to None when {where} has no Knowledge Base of that name."
     )
 
 

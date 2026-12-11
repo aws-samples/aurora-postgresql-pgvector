@@ -19,9 +19,9 @@ EXPORT_KB_ID = (
 )
 LAB = "02-agentic-rag"
 LOOKUP_FIX = (
-    "In Lab 2, task 3, create the Knowledge Base aurora-pg-demo-kb in us-west-2, then run "
-    f"`{EXPORT_KB_ID}` in the terminal that starts this agent. The command sets KB_ID to None "
-    "when us-west-2 has no Knowledge Base of that name."
+    "In Lab 2, task 3, create the Knowledge Base aurora-pg-demo-kb in us-west-2. Then, in the "
+    f"terminal that started this command or app, stop it, run `{EXPORT_KB_ID}`, then start it "
+    "again. The lookup sets KB_ID to None when us-west-2 has no Knowledge Base of that name."
 )
 
 
