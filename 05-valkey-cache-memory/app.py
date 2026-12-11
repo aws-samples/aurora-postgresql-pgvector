@@ -41,6 +41,8 @@ from workshop_common.valkey_connection import (
 
 CACHE_CALL = "semantic_cache"
 AGENT_CALL = "agent"
+CHECKING_CACHE = "Checking the semantic cache"
+RUNNING = {"search_travel_knowledge": ("Searching travel knowledge", "query")}
 PAGE_TITLE = "Semantic cache and agent memory"
 TITLE = "Semantic cache and agent memory with Valkey"
 CAPTION = (
@@ -309,9 +311,14 @@ async def remember_turn(agent, question: str, answer: str) -> None:
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
-    """Answer from the cache on a hit, else stream the agent's answer and store it."""
+    """Answer from the cache on a hit, else stream the agent's answer and store it.
+
+    A hit shows the stored answer at once, with no streaming: that the answer appears at once
+    is this lab's lesson. The live label names the cache check only while it runs.
+    """
     cache = st.session_state["cache"]
     steps = TurnSteps()
+    answer_box.working(CHECKING_CACHE)
     found, cache_call = check_cache(cache, question)
     with calls_box:
         steps.show([cache_call], live=True)
@@ -323,7 +330,11 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     started = time.perf_counter()
     with memory_errors():
         text, calls = await streamlit_chat.stream_answer(
-            agent, question, calls_box, answer_box, streamlit_chat.ToolCallView(steps.show)
+            agent,
+            question,
+            calls_box,
+            answer_box,
+            streamlit_chat.ToolCallView(steps.show, phrases=RUNNING),
         )
     stored = store_answer(cache, question, text, calls)
     timing = {

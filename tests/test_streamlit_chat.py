@@ -8,7 +8,12 @@ import pytest
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 
 from workshop_common import streamlit_chat
-from workshop_common.streamlit_ui import ASSISTANT_AVATAR, USER_AVATAR
+from workshop_common.streamlit_ui import (
+    ASSISTANT_AVATAR,
+    BREATHING_CSS,
+    LIVE_KEY,
+    USER_AVATAR,
+)
 
 
 class Clock:
@@ -98,16 +103,7 @@ class Shown:
 
 
 class Box:
-    """A Streamlit container or placeholder that records what it shows."""
-
-    def __init__(self):
-        self.markdowns = []
-
-    def markdown(self, text):
-        self.markdowns.append(text)
-
-    def empty(self):
-        self.markdowns.clear()
+    """A Streamlit container that the tool calls are drawn in."""
 
     def __enter__(self):
         return self
@@ -116,21 +112,110 @@ class Box:
         return False
 
 
+class Slot:
+    """An ``st.empty()`` placeholder: it shows one Markdown text or one container, or nothing."""
+
+    def __init__(self):
+        self.text = None
+        self.holder = None
+
+    def markdown(self, text):
+        self.text, self.holder = text, None
+
+    def empty(self):
+        self.text, self.holder = None, None
+
+    def container(self, key=None):
+        inner = Slot()
+        self.holder = SimpleNamespace(key=key, empty=lambda: inner, inner=inner)
+        return self.holder
+
+    def shown(self):
+        """Return what a participant sees here: the text, (key, text) of a container, or None."""
+        if self.holder is not None:
+            return (self.holder.key, self.holder.inner.text)
+        return self.text
+
+
+class Page:
+    """A recording Streamlit double whose ``st.empty()`` placeholders keep what they show."""
+
+    def __init__(self):
+        self.st = MagicMock()
+        self.slots = []
+        self.st.empty.side_effect = self.new_slot
+
+    def new_slot(self):
+        self.slots.append(Slot())
+        return self.slots[-1]
+
+    def answer_area(self):
+        """Return the finished text and the live area of the first answer drawn."""
+        final, live = self.slots[:2]
+        return final.shown(), live.shown()
+
+
+def test_the_answer_area_shows_a_label_or_the_streaming_text_with_the_dot_then_the_text():
+    page = Page()
+    answer = streamlit_chat.LiveAnswer(page.st)
+    seen = []
+
+    for step in (
+        lambda: answer.working("Thinking"),
+        lambda: answer.stream("Look"),
+        lambda: answer.working("Searching"),
+        lambda: answer.stream("Look done"),
+        lambda: answer.markdown("Look done"),
+        answer.clear,
+    ):
+        step()
+        seen.append(page.answer_area())
+
+    assert seen == [
+        (None, (LIVE_KEY, "Thinking")),
+        (None, (LIVE_KEY, "Look")),
+        ("Look", (LIVE_KEY, "Searching")),
+        (None, (LIVE_KEY, "Look done")),
+        ("Look done", None),
+        (None, None),
+    ]
+
+
 def test_the_stream_collects_the_text_and_each_tool_call():
     shown = Shown()
-    answer_box = Box()
+    answer = MagicMock()
 
     text, calls = asyncio.run(
         streamlit_chat.stream_answer(
-            FakeAgent(), "q", Box(), answer_box, streamlit_chat.ToolCallView(shown)
+            FakeAgent(), "q", Box(), answer, streamlit_chat.ToolCallView(shown)
         )
     )
 
     assert text == "Looking done"
     assert [found["outcome"] for found in calls] == ["1 result"]
     assert shown.steps == [(1, True, calls[0])]
-    assert answer_box.markdowns[0] == "Looking" + streamlit_chat.CURSOR
-    assert answer_box.markdowns[-1] == "Looking done"
+    assert answer.mock_calls == [
+        call.stream("Looking"),
+        call.working("Running t"),
+        call.working("Thinking"),
+        call.stream("Looking done"),
+        call.markdown("Looking done"),
+    ]
+
+
+def test_the_label_names_the_calls_still_running_and_says_thinking_when_none_are():
+    answer = MagicMock()
+    view = streamlit_chat.ToolCallView(Shown(), phrases={"second": ("Checking", "")})
+
+    asyncio.run(streamlit_chat.stream_answer(TwoToolsAgent(), "q", Box(), answer, view))
+
+    assert answer.mock_calls == [
+        call.working("Running first"),
+        call.working("Running first and second"),
+        call.working("Checking"),
+        call.working("Thinking"),
+        call.markdown(""),
+    ]
 
 
 def test_each_call_is_timed_from_its_own_start_to_its_own_end(monkeypatch):
@@ -139,7 +224,7 @@ def test_each_call_is_timed_from_its_own_start_to_its_own_end(monkeypatch):
 
     _, calls = asyncio.run(
         streamlit_chat.stream_answer(
-            TwoToolsAgent(clock), "q", Box(), Box(), streamlit_chat.ToolCallView(Shown())
+            TwoToolsAgent(clock), "q", Box(), MagicMock(), streamlit_chat.ToolCallView(Shown())
         )
     )
 
@@ -153,7 +238,7 @@ def test_the_tool_hooks_are_added_once_to_an_agent_that_answers_many_turns():
     for _ in range(3):
         asyncio.run(
             streamlit_chat.stream_answer(
-                agent, "q", Box(), Box(), streamlit_chat.ToolCallView(Shown())
+                agent, "q", Box(), MagicMock(), streamlit_chat.ToolCallView(Shown())
             )
         )
 
@@ -167,7 +252,7 @@ def test_the_steps_are_numbered_in_order_from_one():
 
     asyncio.run(
         streamlit_chat.stream_answer(
-            TwoToolsAgent(), "q", Box(), Box(), streamlit_chat.ToolCallView(shown)
+            TwoToolsAgent(), "q", Box(), MagicMock(), streamlit_chat.ToolCallView(shown)
         )
     )
 
@@ -183,7 +268,7 @@ def test_a_lab_can_supply_its_own_parser_and_description():
             FakeAgent("anything"),
             "q",
             Box(),
-            Box(),
+            MagicMock(),
             streamlit_chat.ToolCallView(
                 Shown(),
                 parse=lambda found: {"raw": found["content"][0]["text"]},
@@ -197,43 +282,77 @@ def test_a_lab_can_supply_its_own_parser_and_description():
 
 @pytest.fixture
 def fake_st():
-    st = MagicMock()
-    st.empty.return_value = Box()
-    return st
+    return Page().st
 
 
-def test_a_failed_answer_shows_the_error_and_restores_the_history(fake_st):
+@pytest.mark.parametrize("streamed", ["", "half an ans"], ids=["before any text", "mid-stream"])
+def test_a_failed_answer_shows_the_error_restores_the_history_and_leaves_no_dot(streamed):
+    page = Page()
+
     async def fail(agent, question, calls_box, answer_box):
         agent.messages.append("half a turn")
+        if streamed:
+            answer_box.stream(streamed)
         raise RuntimeError("throttled")
 
     agent = SimpleNamespace(messages=["earlier"])
     transcript = [{"role": "user", "content": "earlier"}]
 
-    streamlit_chat.ask(fake_st, agent, "new", transcript, fail)
+    streamlit_chat.ask(page.st, agent, "new", transcript, fail)
 
     assert agent.messages == ["earlier"]
     assert [turn["content"] for turn in transcript] == ["earlier"]
-    assert "throttled" in fake_st.error.call_args.args[0]
+    assert "throttled" in page.st.error.call_args.args[0]
+    assert page.answer_area() == (None, None)
 
 
-def test_a_successful_answer_is_recorded_with_its_calls(fake_st):
+def test_the_dot_shows_at_once_and_a_successful_answer_ends_as_plain_text():
+    page = Page()
+    seen_at_start = []
+
     async def answer(agent, question, calls_box, answer_box):
+        seen_at_start.append(page.answer_area())
+        answer_box.stream("ye")
         return "yes", [{"name": "t"}]
 
     transcript: list[dict] = []
 
-    streamlit_chat.ask(fake_st, SimpleNamespace(messages=[]), "q", transcript, answer)
+    streamlit_chat.ask(page.st, SimpleNamespace(messages=[]), "q", transcript, answer)
 
+    assert seen_at_start == [(None, (LIVE_KEY, "Thinking"))]
+    assert page.answer_area() == ("yes", None)
     assert transcript == [
         {"role": "user", "content": "q"},
         {"role": "assistant", "content": "yes", "calls": [{"name": "t"}]},
     ]
-    fake_st.error.assert_not_called()
-    assert fake_st.chat_message.call_args_list == [
+    page.st.error.assert_not_called()
+    assert page.st.chat_message.call_args_list == [
         call("user", avatar=USER_AVATAR),
         call("assistant", avatar=ASSISTANT_AVATAR),
     ]
+
+
+def test_only_the_static_css_goes_through_st_html_never_the_question_or_the_answer():
+    page = Page()
+
+    class MarkupAgent(FakeAgent):
+        async def stream_async(self, question):
+            yield {"data": "<b>model</b> <script>x</script>"}
+            use = {"toolUseId": "1", "name": "t", "input": {"query": "<img src=x>"}}
+            yield {"message": {"content": [{"toolUse": use}]}}
+            await tool_hook(self, BeforeToolCallEvent, use)
+            await tool_hook(self, AfterToolCallEvent, use)
+            done = {"toolUseId": "1", "content": [{"text": '{"results": []}'}]}
+            yield {"message": {"content": [{"toolResult": done}]}}
+
+    def stream(agent, question, calls_box, answer_box):
+        view = streamlit_chat.ToolCallView(Shown(), phrases={"t": ("Searching", "query")})
+        return streamlit_chat.stream_answer(agent, question, calls_box, answer_box, view)
+
+    streamlit_chat.ask(page.st, MarkupAgent(), "<i>user</i>", [], stream)
+
+    assert page.st.html.call_args_list == [call(BREATHING_CSS)]
+    assert page.answer_area() == ("<b>model</b> <script>x</script>", None)
 
 
 def test_replay_draws_each_turns_calls_then_its_text(fake_st):
@@ -247,6 +366,8 @@ def test_replay_draws_each_turns_calls_then_its_text(fake_st):
 
     assert shown == [[], [{"name": "t"}]]
     assert [drawn.args[0] for drawn in fake_st.markdown.call_args_list] == ["q", "a"]
+    fake_st.html.assert_not_called()
+    fake_st.empty.assert_not_called()
     assert fake_st.chat_message.call_args_list == [
         call("user", avatar=USER_AVATAR),
         call("assistant", avatar=ASSISTANT_AVATAR),

@@ -382,3 +382,19 @@ def test_the_cli_stops_with_the_bedrock_fix_when_the_model_is_refused(
         "access to the model (AccessDeniedException: No access to the model). Fix: In the Amazon "
         f"Bedrock console for us-west-2, enable access to {CLAUDE_SONNET}. Then run this again.\n"
     )
+
+
+def test_a_running_query_is_named_with_its_sql_while_it_runs(lab, tool_agent, live_labels):
+    agent = tool_agent(
+        ("get_table_schema", {"table_name": "orders_by_region"}),
+        ("run_query", {"sql": "SELECT region FROM orders_by_region"}),
+        result_text='{"region": "west"}',
+    )
+    answer = MagicMock()
+
+    asyncio.run(lab.app.stream_answer(agent, "q", MagicMock(), answer))
+
+    assert live_labels(answer)[::2] == [
+        "Reading table schema\\: orders\\_by\\_region",
+        "Running SQL\\: SELECT region FROM orders\\_by\\_region",
+    ]

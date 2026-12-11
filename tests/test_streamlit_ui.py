@@ -226,3 +226,52 @@ def test_an_outcome_step_label_shows_the_first_input_that_has_a_value():
     assert by_query == ":gray[1] `t` :gray[heist] :blue-badge[2 results]"
     assert by_id == ":gray[2] `t` :gray[0] :blue-badge[summary]"
     assert neither == ":gray[3] `t` :red-badge[error\\: x]"
+
+
+PHRASES = {"search_documents": ("Searching documents", "query")}
+
+
+def test_a_running_tool_reads_as_its_phrase_and_main_argument_with_markdown_escaped():
+    use = {"name": "search_documents", "input": {"query": "Aurora *copies* of data"}}
+
+    assert streamlit_ui.running_label([use], PHRASES) == (
+        "Searching documents\\: Aurora \\*copies\\* of data"
+    )
+
+
+def test_a_running_tool_with_no_phrase_or_argument_reads_as_its_name():
+    assert (
+        streamlit_ui.running_label([{"name": "get_x", "input": {}}], PHRASES) == "Running get\\_x"
+    )
+    assert streamlit_ui.running_label([{"name": "search_documents", "input": {}}], PHRASES) == (
+        "Searching documents"
+    )
+
+
+def test_a_long_argument_in_the_running_label_is_shortened():
+    use = {"name": "search_documents", "input": {"query": "word " * 40}}
+
+    label = streamlit_ui.running_label([use], PHRASES)
+
+    assert label.endswith("...") and len(label) < 100
+
+
+def test_several_running_tools_read_as_the_verb_and_their_distinct_names():
+    specialists = [{"name": name, "input": {"question": "q"}} for name in ("ask_a", "ask_b")]
+    three = [*specialists, {"name": "ask_c", "input": {}}]
+    twice = [{"name": "run_query", "input": {"sql": s}} for s in ("SELECT 1", "SELECT 2")]
+
+    assert streamlit_ui.running_label(specialists, {}, "Asking") == "Asking ask\\_a and ask\\_b"
+    assert streamlit_ui.running_label(three, {}, "Asking") == "Asking ask\\_a, ask\\_b and ask\\_c"
+    assert streamlit_ui.running_label(twice, {}) == "Running run\\_query"
+
+
+def test_the_breathing_css_is_one_static_style_block_that_stops_for_reduced_motion():
+    css = streamlit_ui.BREATHING_CSS
+    reduced = css[css.index("@media (prefers-reduced-motion: reduce)") :]
+
+    assert css.startswith("<style>") and css.endswith("</style>") and css.count("<") == 2
+    assert "animation: pgv-breathe 1.6s ease-in-out infinite" in css
+    assert f".st-key-{streamlit_ui.LIVE_KEY} " in css
+    assert "animation: none" in reduced
+    assert "currentColor" in css

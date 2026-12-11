@@ -1,5 +1,6 @@
 """Tests for the lab 3 agent and Streamlit app, with Streamlit replaced by a recording double."""
 
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -213,3 +214,22 @@ def test_the_agent_is_built_once_per_session(lab_modules):
     first = lab_modules.app.current_agent()
 
     assert lab_modules.app.current_agent() is first
+
+
+def test_a_running_tool_is_named_with_its_main_argument_while_it_runs(
+    lab_modules, tool_agent, live_labels
+):
+    agent = tool_agent(
+        ("recommend_movies", {"query": "space heist"}),
+        ("search_movies", {"query": "heist", "k": 5}),
+        ("summarize_reviews", {"movie_id": 42}),
+    )
+    answer = MagicMock()
+
+    asyncio.run(lab_modules.app.stream_answer(agent, "q", MagicMock(), answer))
+
+    assert live_labels(answer)[::2] == [
+        "Recommending movies\\: space heist",
+        "Searching movies\\: heist",
+        "Summarizing movie reviews\\: 42",
+    ]

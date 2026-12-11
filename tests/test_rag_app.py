@@ -1,5 +1,6 @@
 """Tests for the lab 2 Streamlit app's handlers, with Streamlit replaced by a recording double."""
 
+import asyncio
 import io
 from pathlib import Path
 from types import SimpleNamespace
@@ -338,3 +339,20 @@ def test_the_sidebar_lists_the_retrievers_the_upload_and_the_models_last(app):
     model_line = written[-1][1][0]
     assert model_line == f":gray[:small[{app.MODEL_LINE}]]"
     assert CLAUDE_SONNET in model_line and EMBEDDING_MODEL in model_line
+
+
+def test_a_running_search_is_named_with_its_query_while_it_runs(app, tool_agent, live_labels):
+    agent = tool_agent(
+        ("search_documents", {"query": "Aurora copies of data"}),
+        ("retrieve_from_knowledge_base", {"query": "storage"}),
+    )
+    answer = MagicMock()
+
+    asyncio.run(app.stream_answer(agent, "q", MagicMock(), answer))
+
+    assert live_labels(answer) == [
+        "Searching documents\\: Aurora copies of data",
+        "Thinking",
+        "Searching the Knowledge Base\\: storage",
+        "Thinking",
+    ]

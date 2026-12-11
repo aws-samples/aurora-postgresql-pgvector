@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from botocore.exceptions import NoCredentialsError
@@ -129,7 +129,7 @@ def lab(load_lab_module, monkeypatch):
 def run(lab, cache, agent=None):
     lab.app.st.session_state["cache"] = cache
     agent = agent or FakeAgent()
-    answer_box, calls_box = Box(), Box()
+    answer_box, calls_box = MagicMock(), Box()
     text, calls = asyncio.run(lab.app.stream_answer(agent, QUESTION, calls_box, answer_box))
     return SimpleNamespace(text=text, calls=calls, agent=agent, box=answer_box)
 
@@ -139,7 +139,10 @@ def test_a_hit_answers_from_the_cache_without_calling_the_agent(lab):
 
     assert outcome.text == "Take the airport train."
     assert outcome.agent.questions == []
-    assert outcome.box.markdowns[-1] == "Take the airport train."
+    assert outcome.box.mock_calls == [
+        call.working("Checking the semantic cache"),
+        call.markdown("Take the airport train."),
+    ]
     assert [call["name"] for call in outcome.calls] == ["semantic_cache"]
     label = outcome.calls[0]["outcome"]
     assert label.startswith("hit, similarity 0.97, ") and label.endswith(" ms")
@@ -156,6 +159,17 @@ def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
     assert [call["name"] for call in outcome.calls] == [
         "semantic_cache", "search_travel_knowledge", "agent"]
     assert outcome.calls[2]["outcome"].startswith("answered in ")
+
+
+def test_a_miss_names_the_cache_check_then_the_search_while_each_runs(lab, live_labels):
+    outcome = run(lab, FakeCache(lab.far_miss))
+
+    assert live_labels(outcome.box) == [
+        "Checking the semantic cache",
+        "Searching travel knowledge\\: airport",
+        "Thinking",
+    ]
+    assert outcome.box.mock_calls[-1] == call.markdown("Take the train.")
 
 
 def test_a_miss_shows_the_nearest_similarity_and_the_threshold(lab):

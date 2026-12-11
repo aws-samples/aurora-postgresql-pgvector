@@ -602,6 +602,27 @@ def test_the_app_says_which_memory_it_uses(lab):
     assert any(text.startswith("Memory: this process only") for text in written)
 
 
+def test_the_live_label_names_the_specialists_that_run_at_once(lab, monkeypatch, live_labels):
+    catalog = ("ask_catalog", {"question": "Which keyboard is quiet?"})
+    orchestrator = ScriptedModel(
+        ("tools", [catalog, ("ask_knowledge", {"question": "What is Aurora?"})]),
+        ("tool", *catalog),
+        ("text", "done"),
+    )
+    specialist = ScriptedModel(("text", "id 42"), ("text", "chunk 3"), ("text", "id 42"))
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    agent = lab.orchestrator.build_orchestrator("s1")
+    answer = MagicMock()
+
+    asyncio.run(lab.app.stream_answer(agent, "q", MagicMock(), answer))
+
+    labels = live_labels(answer)
+    asking_catalog = "Asking ask\\_catalog\\: Which keyboard is quiet?"
+    assert labels[:2] == [asking_catalog, "Asking ask\\_catalog and ask\\_knowledge"]
+    assert labels[2] in (asking_catalog, "Asking ask\\_knowledge\\: What is Aurora?")
+    assert labels[3:] == ["Thinking", asking_catalog, "Thinking"]
+
+
 def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
     lab, monkeypatch, shown_captions, expander_labels
 ):
@@ -611,7 +632,7 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
     monkeypatch.setattr(lab.specialists, "search_products", search_products)
     agent = lab.orchestrator.build_orchestrator("s1")
 
-    text, calls = asyncio.run(lab.app.stream_answer(agent, "q", Box(), Box()))
+    text, calls = asyncio.run(lab.app.stream_answer(agent, "q", Box(), MagicMock()))
 
     assert text == "done"
     assert [call["name"] for call in calls] == ["ask_catalog", "turn"]

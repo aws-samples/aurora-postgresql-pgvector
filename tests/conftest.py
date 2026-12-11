@@ -11,6 +11,7 @@ from pathlib import Path
 import fakeredis
 import psycopg
 import pytest
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 from valkey.exceptions import ResponseError, ValkeyClusterException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
@@ -147,6 +148,60 @@ def load_lab_module():
         return module
 
     return load
+
+
+class ToolAgent:
+    """A fake Strands agent that calls each tool in turn, firing Strands' tool hooks, then answers.
+
+    Each tool's result is ``result_text``. The hooks fire between the message with the tool use
+    and the message with its result, as Strands' tool executor fires them.
+    """
+
+    def __init__(self, uses: list[tuple[str, dict]], result_text: str) -> None:
+        self.messages: list[dict] = []
+        self.hooks = HookRegistry()
+        self.uses = [
+            {"toolUseId": str(number), "name": name, "input": arguments}
+            for number, (name, arguments) in enumerate(uses)
+        ]
+        self.result_text = result_text
+
+    async def _hook(self, event_type, use: dict) -> None:
+        extra = (
+            {"result": {"toolUseId": use["toolUseId"]}} if event_type is AfterToolCallEvent else {}
+        )
+        await self.hooks.invoke_callbacks_async(
+            event_type(agent=self, selected_tool=None, tool_use=use, invocation_state={}, **extra)
+        )
+
+    async def stream_async(self, question: str):
+        for use in self.uses:
+            yield {"message": {"content": [{"toolUse": use}]}}
+            await self._hook(BeforeToolCallEvent, use)
+            await self._hook(AfterToolCallEvent, use)
+            done = {"toolUseId": use["toolUseId"], "content": [{"text": self.result_text}]}
+            yield {"message": {"content": [{"toolResult": done}]}}
+        yield {"data": "Done."}
+
+
+@pytest.fixture
+def tool_agent():
+    """Return a maker of fake agents that call the given ``(name, input)`` tools in turn."""
+
+    def make(*uses: tuple[str, dict], result_text: str = '{"results": []}') -> ToolAgent:
+        return ToolAgent(list(uses), result_text)
+
+    return make
+
+
+@pytest.fixture
+def live_labels():
+    """Return a reader of the live labels a lab's stream wrote to a recording answer area."""
+
+    def labels(answer) -> list[str]:
+        return [c.args[0] for c in answer.mock_calls if c[0] == "working"]
+
+    return labels
 
 
 @pytest.fixture

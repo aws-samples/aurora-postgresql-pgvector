@@ -75,11 +75,17 @@ def show_details(call: dict) -> None:
 
 
 show_tool_calls = streamlit_ui.tool_steps(lambda: st, step_label, show_details)
+RUNNING = {
+    "run_query": ("Running SQL", "sql"),
+    "get_table_schema": ("Reading table schema", "table_name"),
+}
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and collect the tool calls."""
-    view = streamlit_chat.ToolCallView(show_tool_calls, parse=parse_rows, describe=describe_rows)
+    view = streamlit_chat.ToolCallView(
+        show_tool_calls, parse=parse_rows, describe=describe_rows, phrases=RUNNING
+    )
     return await streamlit_chat.stream_answer(agent, question, calls_box, answer_box, view)
 
 

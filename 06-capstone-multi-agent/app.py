@@ -46,6 +46,7 @@ SPECIALISTS = (
     ("ask_knowledge", "documents and the Knowledge Base (Lab 2)"),
     ("ask_analytics", "orders through the MCP server (Lab 4)"),
 )
+RUNNING = {name: (f"Asking {name}", "question") for name, _ in SPECIALISTS}
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +176,9 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
             question,
             calls_box,
             answer_box,
-            streamlit_chat.ToolCallView(show_tool_calls, describe=describe_specialist),
+            streamlit_chat.ToolCallView(
+                show_tool_calls, describe=describe_specialist, phrases=RUNNING, several="Asking"
+            ),
         )
     metrics = turn_metrics(agent.event_loop_metrics)
     turn = {"name": TURN, "input": {}, "result": asdict(metrics), "outcome": metrics.describe()}

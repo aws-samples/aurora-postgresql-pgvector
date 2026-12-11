@@ -3,21 +3,31 @@
 The functions take the ``streamlit`` module (``st``) as an argument instead of importing it, so
 each lab app keeps its own ``st`` and the app tests can replace it with a recording double.
 Lab-specific rendering (how one tool call looks) stays in each lab and is passed in.
+
+While a turn is answered, a breathing dot follows either a short label naming what runs
+(``Thinking``, a tool and its argument) or the answer text as it streams. The dot is drawn by
+the static ``BREATHING_CSS``; model and participant text only ever go through ``st.markdown``.
 """
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 from weakref import WeakKeyDictionary
 
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookProvider, HookRegistry
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
-from workshop_common.streamlit_ui import ASSISTANT_AVATAR, USER_AVATAR
+from workshop_common.streamlit_ui import (
+    ASSISTANT_AVATAR,
+    BREATHING_CSS,
+    LIVE_KEY,
+    USER_AVATAR,
+    running_label,
+)
 
-CURSOR = "▌"
+THINKING = "Thinking"
 AVATARS = {"user": USER_AVATAR, "assistant": ASSISTANT_AVATAR}
 
 StreamAnswer = Callable[[Any, str, Any, Any], Awaitable[tuple[str, list[dict]]]]
@@ -39,11 +49,71 @@ class ToolCallView:
             ``ms``) as steps numbered from ``first``.
         parse: Turns a ``toolResult`` block into the dict stored as the call's ``result``.
         describe: Turns that dict into the one-line ``outcome``.
+        phrases: For each tool, what a running call is doing and the input that is its main
+            argument, for the live label (see ``streamlit_ui.running_label``).
+        several: The verb of the live label while several calls run at once.
     """
 
     show: ShowToolCalls
     parse: Callable[[dict], dict] = parse_result
     describe: Callable[[dict], str] = describe_result
+    phrases: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    several: str = "Running"
+
+    def running(self, uses: list[dict]) -> str:
+        """Return the live label for the calls running now, or ``Thinking`` when none is."""
+        return running_label(uses, self.phrases, self.several) if uses else THINKING
+
+
+class LiveAnswer:
+    """The answer area of the turn being answered.
+
+    It shows a live label or the streaming text, each followed by the breathing dot, and at the
+    end the finished text alone. The label or streaming text sits in a container keyed
+    ``LIVE_KEY``, the only place ``BREATHING_CSS`` draws the dot. That container is created
+    once per turn, so ``markdown`` and ``clear`` end the turn's live writes.
+    """
+
+    def __init__(self, st) -> None:
+        self.final = st.empty()
+        self.live_slot = st.empty()
+        self.live = None
+        self.final_text = ""
+        self.streamed = ""
+
+    def _show_final(self, text: str) -> None:
+        if text != self.final_text:
+            if text:
+                self.final.markdown(text)
+            else:
+                self.final.empty()
+            self.final_text = text
+
+    def _show_live(self, text: str) -> None:
+        if self.live is None:
+            self.live = self.live_slot.container(key=LIVE_KEY).empty()
+        self.live.markdown(text)
+
+    def working(self, label: str) -> None:
+        """Show the text streamed so far without the dot, then ``label`` with the dot."""
+        self._show_final(self.streamed)
+        self._show_live(label)
+
+    def stream(self, text: str) -> None:
+        """Show the answer so far with the dot right after its last word."""
+        self.streamed = text
+        self._show_final("")
+        self._show_live(text)
+
+    def markdown(self, text: str) -> None:
+        """Show the finished answer and remove the label and the dot."""
+        self.live_slot.empty()
+        self._show_final(text)
+
+    def clear(self) -> None:
+        """Remove everything, for a turn that failed."""
+        self.live_slot.empty()
+        self._show_final("")
 
 
 class ToolWatch(HookProvider):
@@ -57,6 +127,8 @@ class ToolWatch(HookProvider):
     def __init__(self) -> None:
         self.started: dict[str, float] = {}
         self.ms: dict[str, int] = {}
+        self.running: dict[str, dict] = {}
+        self.on_change: Callable[[list[dict]], None] | None = None
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         """Listen for each tool call's start and end."""
@@ -64,14 +136,24 @@ class ToolWatch(HookProvider):
         registry.add_callback(AfterToolCallEvent, self.tool_ended)
 
     def tool_started(self, event: BeforeToolCallEvent) -> None:
-        """Note when the call starts."""
-        self.started[event.tool_use["toolUseId"]] = time.perf_counter()
+        """Note when the call starts and pass on the calls now running."""
+        use_id = event.tool_use["toolUseId"]
+        self.started[use_id] = time.perf_counter()
+        self.running[use_id] = event.tool_use
+        self._changed()
 
     def tool_ended(self, event: AfterToolCallEvent) -> None:
-        """Keep the call's duration in whole milliseconds until its result is shown."""
-        started = self.started.pop(event.tool_use["toolUseId"], None)
+        """Keep the call's duration in whole milliseconds and pass on the calls still running."""
+        use_id = event.tool_use["toolUseId"]
+        started = self.started.pop(use_id, None)
         if started is not None:
-            self.ms[event.tool_use["toolUseId"]] = round((time.perf_counter() - started) * 1000)
+            self.ms[use_id] = round((time.perf_counter() - started) * 1000)
+        self.running.pop(use_id, None)
+        self._changed()
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            self.on_change(list(self.running.values()))
 
 
 _WATCHES: WeakKeyDictionary[Any, ToolWatch] = WeakKeyDictionary()
@@ -109,12 +191,16 @@ async def stream_answer(
 ) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and render each tool call as it finishes.
 
+    The answer streams token by token with the breathing dot after it. While tools run, the
+    live label names them, from Strands' hooks as each call starts and ends, so calls that run
+    at once are named together; when none runs and no new text has come, it reads Thinking.
+
     Args:
         agent: The Strands agent.
         question: The participant's question.
         calls_box: A Streamlit container that receives one rendered tool call at a time.
-        answer_box: A Streamlit placeholder that receives the growing answer text.
-        view: How the lab reads and shows a tool call.
+        answer_box: The turn's ``LiveAnswer``.
+        view: How the lab reads, labels and shows a tool call.
 
     Returns:
         The answer text and the list of tool calls. Each call's ``ms`` is its own run time, from
@@ -124,18 +210,23 @@ async def stream_answer(
     pending: dict[str, dict] = {}
     calls: list[dict] = []
     text = ""
-    async for event in agent.stream_async(question):
-        if "data" in event:
-            text += event["data"]
-            answer_box.markdown(text + CURSOR)
-        message = event.get("message", {})
-        for use in tool_uses(message):
-            pending[use["toolUseId"]] = use
-        for found in tool_results(message):
-            use_id = found["toolUseId"]
-            calls.append(_finished_call(pending[use_id], watch.ms.pop(use_id, None), found, view))
-            with calls_box:
-                view.show(calls[-1:], first=len(calls), live=True)
+    watch.on_change = lambda uses: answer_box.working(view.running(uses))
+    try:
+        async for event in agent.stream_async(question):
+            if "data" in event:
+                text += event["data"]
+                answer_box.stream(text)
+            message = event.get("message", {})
+            for use in tool_uses(message):
+                pending[use["toolUseId"]] = use
+            for found in tool_results(message):
+                use_id = found["toolUseId"]
+                ms = watch.ms.pop(use_id, None)
+                calls.append(_finished_call(pending[use_id], ms, found, view))
+                with calls_box:
+                    view.show(calls[-1:], first=len(calls), live=True)
+    finally:
+        watch.on_change = None
     answer_box.markdown(text)
     return text, calls
 
@@ -151,22 +242,28 @@ def replay_transcript(st, transcript: list[dict], show_tool_calls: ShowToolCalls
 def ask(st, agent, question: str, transcript: list[dict], stream: StreamAnswer) -> None:
     """Show the question, stream the agent's answer and record both in the transcript.
 
-    When the answer fails (for example throttling after the retries), show the error, drop the
-    unanswered turn from the transcript and restore the agent's history, so the next question
-    starts from a consistent conversation.
+    The breathing dot and ``Thinking`` show as soon as the question does, and the turn ends with
+    the answer text alone. When the answer fails (for example throttling after the retries),
+    remove the dot and any partial answer, show the error, drop the unanswered turn from the
+    transcript and restore the agent's history, so the next question starts from a consistent
+    conversation.
     """
     history_length = len(agent.messages)
     transcript.append({"role": "user", "content": question})
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(question)
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
-        calls_box, answer_box = st.container(), st.empty()
+        st.html(BREATHING_CSS)
+        calls_box = st.container()
+        answer = LiveAnswer(st)
+        answer.working(THINKING)
         try:
-            text, calls = asyncio.run(stream(agent, question, calls_box, answer_box))
+            text, calls = asyncio.run(stream(agent, question, calls_box, answer))
         except Exception as error:  # any model or tool failure must leave the session usable
             del agent.messages[history_length:]
             transcript.pop()
-            answer_box.empty()
+            answer.clear()
             st.error(f"The answer failed: {error}. Ask the question again in a moment.")
             return
+        answer.markdown(text)
     transcript.append({"role": "assistant", "content": text, "calls": calls})

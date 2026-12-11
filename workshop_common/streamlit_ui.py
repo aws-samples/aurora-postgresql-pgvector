@@ -7,7 +7,7 @@ in ``.streamlit/config.toml`` that is active in the browser gives its shade.
 """
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 LABEL_CHARS = 70
@@ -16,6 +16,35 @@ ASSISTANT_AVATAR = ":material/smart_toy:"
 BRAND = ":material/database: **pgvector workshop**"
 MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>!|~$:&])")
 DISTANCE_HELP = "Cosine distance from pgvector, lower is closer"
+LIVE_KEY = "pgv-live"
+_DOT_AFTER = (
+    f".st-key-{LIVE_KEY} [data-testid='stMarkdownContainer'] > "
+    ":is(p, h1, h2, h3, h4, h5, h6, blockquote):last-child::after,\n"
+    f".st-key-{LIVE_KEY} [data-testid='stMarkdownContainer'] > "
+    ":is(ul, ol):last-child > li:last-child::after"
+)
+BREATHING_CSS = f"""<style>
+@keyframes pgv-breathe {{
+  0%, 100% {{ opacity: 1; transform: scale(1); }}
+  50% {{ opacity: 0.55; transform: scale(0.7); }}
+}}
+{_DOT_AFTER} {{
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-left: 0.4em;
+  border-radius: 50%;
+  background-color: currentColor;
+  vertical-align: 0.05em;
+  animation: pgv-breathe 1.6s ease-in-out infinite;
+}}
+@media (prefers-reduced-motion: reduce) {{
+  {_DOT_AFTER} {{
+    animation: none;
+  }}
+}}
+</style>"""
 
 StepLabel = Callable[[int, dict], str]
 StepDetails = Callable[[dict], None]
@@ -95,6 +124,31 @@ def outcome_step_label(*keys: str) -> StepLabel:
         return step_label(number, call, argument, [outcome_badge(call["outcome"])])
 
     return label
+
+
+def running_label(
+    uses: Sequence[dict], phrases: Mapping[str, tuple[str, str]], several: str = "Running"
+) -> str:
+    """Return the live label for the tool calls running now, as Markdown with its text escaped.
+
+    One call reads as its phrase and main argument, ``Searching documents: Aurora copies``.
+    Several read as ``several`` and their distinct tool names, ``Asking ask_catalog and
+    ask_knowledge``.
+
+    Args:
+        uses: The running calls' ``toolUse`` dicts, with ``name`` and ``input``, in start order.
+        phrases: For each tool name, what the call is doing and the input that is its main
+            argument. A tool with no phrase reads as ``Running <name>``.
+        several: The verb for several calls at once.
+    """
+    if len(uses) == 1:
+        use = uses[0]
+        phrase, key = phrases.get(use["name"], (f"Running {use['name']}", ""))
+        argument = main_argument(use.get("input", {}), [key]) if key else ""
+        return escape(f"{phrase}: {shorten(argument)}" if argument else phrase)
+    names = list(dict.fromkeys(use["name"] for use in uses))
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return escape(f"{several} {listed}")
 
 
 def show_steps(
