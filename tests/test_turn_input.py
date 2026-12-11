@@ -3,9 +3,13 @@
 A question submitted during a turn would rerun the script and stop that turn, so the shared
 ``take_question`` keeps the question, draws a disabled input while it answers, then reruns.
 Which of the two inputs shows is CSS keyed to the script's run state, which AppTest cannot see;
-the browser run in the report covers it.
+the browser run in the report covers it, and a test here holds the installed frontend to the
+attribute and states that CSS reads.
 """
 
+from pathlib import Path
+
+import streamlit
 from streamlit.elements.lib.utils import user_key_from_element_id
 from streamlit.testing.v1 import AppTest
 from streamlit.testing.v1.element_tree import Block
@@ -16,6 +20,13 @@ from workshop_common.streamlit_ui import LIVE_KEY
 TIMEOUT = 30
 RUNNING_STATES = ("running", "rerunRequested", "stopRequested")
 """The run states of Streamlit 1.68's frontend while a script run is under way or ending."""
+RUN_STATE_NAMES = {
+    "NOT_RUNNING": "notRunning",
+    "RUNNING": "running",
+    "RERUN_REQUESTED": "rerunRequested",
+    "STOP_REQUESTED": "stopRequested",
+}
+"""The frontend's ScriptRunState enum: member name and the value the app root reports."""
 
 
 def answering_page(stop_while_answering: bool):
@@ -204,3 +215,21 @@ def test_the_css_shows_the_wait_input_only_while_the_script_runs_and_the_chat_in
     assert hide_chat_input.endswith(wait_then_chat)
     assert all(state in rule for state in running for rule in (hide_wait, hide_chat_input))
     assert "display: none;" in css
+
+
+def app_root_script() -> str:
+    """The installed Streamlit frontend's script that draws the app root, ``stApp``."""
+    scripts = Path(streamlit.__file__).parent / "static" / "static" / "js"
+    texts = [path.read_text(encoding="utf-8") for path in scripts.glob("index.*.js")]
+    [script] = [text for text in texts if '"data-testid":`stApp`' in text]
+    return script
+
+
+def test_the_installed_frontend_reports_the_run_states_the_css_reads():
+    """Without them the live label never shows and the chat input stays on during a turn."""
+    script = app_root_script()
+
+    assert '"data-testid":`stApp`,"data-test-script-state":' in script
+    for name, state in RUN_STATE_NAMES.items():
+        assert f".{name}=`{state}`" in script, f"Streamlit no longer reports {state}"
+    assert set(RUNNING_STATES) < set(RUN_STATE_NAMES.values())
