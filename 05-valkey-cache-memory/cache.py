@@ -2,8 +2,13 @@
 
 ``SemanticCache.store`` keeps a question, its answer and the question's Titan Text Embeddings V2
 vector in a hash named ``cache:<hash of the question>``. ``SemanticCache.lookup`` embeds a new
-question and asks the ``semantic_cache`` vector index for the nearest stored question. When that
-question is similar enough, its answer is a hit and no model call is needed.
+question with Titan and asks the ``semantic_cache`` vector index for the nearest stored question.
+When that question is similar enough, its answer is a hit and the agent's model, Claude, is not
+called. Every lookup of new wording still calls Titan.
+
+The cache matches by similarity alone, and everyone who can reach it shares it: this is the
+lab's teaching example, and it can return the answer to the opposite trip. The app's guards,
+which keep conversation-dependent questions out and check trips, are in ``reuse.py``.
 
 Vector search needs Amazon ElastiCache for Valkey 9.0 or later (or a Valkey with the search
 module).

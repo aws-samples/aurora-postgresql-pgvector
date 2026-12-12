@@ -1,6 +1,8 @@
 """Tests for the lab 4 data lake: the split, the Parquet files, the upload and the SQL."""
 
+import ast
 import io
+import json
 import random
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -15,7 +17,8 @@ from botocore.stub import ANY, Stubber
 
 from workshop_common import lake
 
-LAB_DIR = Path(__file__).resolve().parent.parent / "04-mcp-data-agent"
+ROOT = Path(__file__).resolve().parent.parent
+LAB_DIR = ROOT / "04-mcp-data-agent"
 BUCKET = "pgvector-lake-123456789012"
 UTC = timezone.utc
 CUTOFF = lake.HISTORY_CUTOFF
@@ -289,3 +292,123 @@ def test_a_region_with_a_quote_is_a_literal_not_sql():
 )
 def test_sql_sources_labels_the_views_a_statement_reads(sql, label):
     assert lake.sql_sources(sql) == label
+
+
+@pytest.mark.parametrize(
+    ("sql", "label"),
+    [
+        ("SELECT count(*) FROM analytics.orders -- vs analytics.order_lines_history", "live"),
+        ("/* analytics.orders */ SELECT sum(quantity) FROM analytics.order_lines_history", "lake"),
+        ("/* outer /* analytics.orders */ still a comment */ SELECT 1", ""),
+        ("SELECT 'analytics.order_lines_history' AS note FROM analytics.orders", "live"),
+        ("SELECT 'it''s analytics.orders' FROM analytics.order_lines_history", "lake"),
+        ("SELECT E'it\\'s analytics.orders' FROM analytics.order_lines_history", "lake"),
+        ("SELECT $$analytics.order_lines_history$$ FROM analytics.orders", "live"),
+        ("SELECT $note$ analytics.orders $note$ FROM analytics.order_lines_history", "lake"),
+        ('SELECT 1 AS "analytics.order_lines_history" FROM analytics.orders', "live"),
+        ('SELECT count(*) FROM "analytics"."order_lines_history"', "lake"),
+        ("SELECT count(*) FROM analytics . orders", "live"),
+        ("SELECT count(*) FROM ANALYTICS.ORDERS", "live"),
+        ("SELECT count(*) FROM analytics.orders_backup", ""),
+        ("SELECT $1::text, count(*) FROM analytics.orders", "live"),
+        ("SELECT 'unterminated FROM analytics.orders", ""),
+    ],
+)
+def test_comments_and_literals_do_not_count_as_views_a_statement_reads(sql, label):
+    assert lake.sql_sources(sql) == label
+
+
+def test_views_named_lists_each_view_once_in_order_of_first_mention():
+    sql = (
+        "SELECT * FROM analytics.order_lines_history h -- analytics.customers\n"
+        "JOIN analytics.products p ON p.id = h.product_id "
+        "UNION ALL SELECT * FROM analytics.order_lines JOIN analytics.products USING (id)"
+    )
+
+    assert lake.views_named(sql) == [
+        "analytics.order_lines_history",
+        "analytics.products",
+        "analytics.order_lines",
+    ]
+
+
+def test_a_view_named_in_the_sql_is_a_hint_not_proof_that_its_rows_were_used():
+    """The label reads the text: a branch that cannot return rows still names its view."""
+    sql = (
+        "SELECT sum(line_revenue) FROM analytics.order_lines "
+        "UNION ALL SELECT sum(line_revenue) FROM analytics.order_lines_history WHERE false"
+    )
+
+    assert lake.sql_sources(sql) == "live + lake"
+
+
+# Folders that hold no file of this repository: environments, worktrees and caches.
+NOT_SOURCE = {".venv", ".local", ".git", "node_modules", "__pycache__", ".ipynb_checkpoints"}
+# A collection with at least this many of the view names is a list of the views, not a mention.
+# Three is too few: the shop table counts name customers, orders and order_items.
+LISTED_VIEWS = 4
+
+
+def notebook_code(path: Path) -> list[tuple[str, str]]:
+    """Return a notebook's code cells, with magic and shell lines blanked as CI compiles them."""
+    cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+    found = []
+    for number, cell in enumerate(cells):
+        if cell["cell_type"] == "code":
+            lines = "".join(cell["source"]).splitlines()
+            code = [("" if line.lstrip().startswith(("%", "!")) else line) for line in lines]
+            found.append((f"{path.relative_to(ROOT)} cell {number}", "\n".join(code)))
+    return found
+
+
+def repository_code() -> list[tuple[str, str]]:
+    """Return each Python file and notebook code cell of the repository as (where, source)."""
+    found = []
+    for path in sorted(ROOT.rglob("*.py")) + sorted(ROOT.rglob("*.ipynb")):
+        relative = path.relative_to(ROOT)
+        if not NOT_SOURCE.isdisjoint(relative.parts):
+            continue
+        if path.suffix == ".py":
+            found.append((str(relative), path.read_text(encoding="utf-8")))
+        else:
+            found.extend(notebook_code(path))
+    return found
+
+
+def view_lists(source: str) -> list[int]:
+    """Return the line of each list, tuple, set or dict literal that spells out the views."""
+    views, lines = set(lake.ANALYTICS_VIEWS), []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            items = node.elts
+        elif isinstance(node, ast.Dict):
+            items = [key for key in node.keys if key is not None]
+        else:
+            continue
+        named = {item.value for item in items if isinstance(item, ast.Constant)} & views
+        if len(named) >= LISTED_VIEWS:
+            lines.append(node.lineno)
+    return lines
+
+
+def test_the_six_analytics_views_are_one_list():
+    """Setup, reseeding, the checks and the labels all read ``lake.ANALYTICS_VIEWS``."""
+    assert len(lake.ANALYTICS_VIEWS) == 6
+    assert len(set(lake.ANALYTICS_VIEWS)) == 6
+    assert lake.ANALYTICS_VIEWS[-1] == lake.LAKE_VIEW
+
+
+def test_no_other_file_spells_out_the_list_of_views():
+    found = [
+        f"{where}:{line}" for where, source in repository_code() for line in view_lists(source)
+    ]
+
+    assert [place.split(":")[0] for place in found] == ["workshop_common/lake.py"], found
+
+
+def test_the_agents_prompt_names_the_six_views_in_the_lists_order():
+    from workshop_common.tools.analytics_prompt import SYSTEM_PROMPT
+
+    *first, last = lake.ANALYTICS_VIEWS
+
+    assert f"The views are {', '.join(first)} and {last}." in " ".join(SYSTEM_PROMPT.split())

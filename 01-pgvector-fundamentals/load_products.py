@@ -10,9 +10,10 @@ is missing. Otherwise it embeds every product with Titan Text Embeddings V2 and 
 through the same functions the Lab 1 notebook calls (``workshop_common/catalog.py``), then adds
 the full-text column that the ``search_products`` tool reads. Embedding the 10,002 products takes
 a few minutes. A load removes the two HNSW indexes that Lab 1, tasks 2 and 3 build, and says so.
-A ``products`` table with no ``embedding`` column is not Lab 1's, so the script stops before
-it embeds anything and changes nothing. When Amazon Bedrock refuses an embedding call, the
-script stops with the fix before it changes ``products``.
+The load is one transaction: when it fails, the script says so and ``products`` keeps its rows,
+its indexes and its full-text column. A ``products`` table with no ``embedding`` column is not
+Lab 1's, so the script stops before it embeds anything and changes nothing. When Amazon Bedrock
+refuses an embedding call, the script stops with the fix before it changes ``products``.
 """
 
 import sys
@@ -44,6 +45,10 @@ INDEXES_NOT_BUILT = (
     "5). Until then, a vector search reads every row."
 )
 PRODUCTS_UNCHANGED = "The products table was not changed."
+LOAD_FAILED = (
+    "The load failed: {error}. " + PRODUCTS_UNCHANGED + " Fix the cause, then run this script "
+    "again."
+)
 
 
 def keep_loaded(conn: psycopg.Connection, state: ProductsState) -> str:
@@ -80,7 +85,11 @@ def main() -> None:
             return
         with stopping_on_bedrock_failure(EMBEDDING_MODEL, PRODUCTS_UNCHANGED):
             embeddings = embed_all(catalog["text"].tolist())
-        loaded = load_products(conn, catalog, embeddings)
+        try:
+            loaded = load_products(conn, catalog, embeddings)
+        except psycopg.Error as error:
+            print(LOAD_FAILED.format(error=error.diag.message_primary or str(error).strip()))
+            sys.exit(1)
         add_search_column(conn)
     seconds = time.perf_counter() - started
     print(

@@ -689,3 +689,32 @@ def test_a_refused_model_stops_the_command_with_the_bedrock_fix_and_code_1(
         "AWS_SESSION_TOKEN AWS_PROFILE`, then start it again. On your own computer, refresh your "
         "AWS credentials, then start it again the same way.\n"
     )
+
+
+# --- the command line keeps memory apart from the app's shared cache --------------------------
+
+def test_the_command_line_memory_exercise_never_touches_the_semantic_cache(
+    lab_agent, monkeypatch, capsys, valkey_server
+):
+    use_model(
+        lab_agent, monkeypatch, text_turn("Sydney has thermal spas."), text_turn("Dumplings.")
+    )
+    monkeypatch.setattr(lab_agent, "valkey_client", lambda: valkey_server)
+    sent = []
+    original = valkey_server.execute_command
+
+    def record(*args, **options):
+        sent.append(str(args[0]))
+        return original(*args, **options)
+
+    monkeypatch.setattr(valkey_server, "execute_command", record)
+
+    for question in ("What is Sydney known for?", "What food should I try there?"):
+        monkeypatch.setattr(sys, "argv", ["agent.py", "--session", "trip", question])
+        lab_agent.main()
+
+    assert "session trip: 2 earlier messages restored" in capsys.readouterr().out
+    assert not any(name.upper().startswith("FT.") for name in sent)
+    assert list(valkey_server.scan_iter("cache:*")) == []
+    assert valkey_server.execute_command("FT._LIST") == []
+    assert "cache" not in vars(lab_agent) and "SemanticCache" not in vars(lab_agent)

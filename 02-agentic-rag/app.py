@@ -21,6 +21,7 @@ from workshop_common.bedrock import aws_failure
 from workshop_common.streamlit_ui import DISTANCE_HELP
 from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
+from workshop_common.redaction import redacted_error
 from workshop_common.tools.kb import kb_problem
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -93,7 +94,7 @@ def ingest_uploads(uploads: list) -> None:
             for upload in uploads:
                 ingest_upload(conn, upload)
     except (RuntimeError, psycopg.OperationalError) as error:
-        st.sidebar.error(str(error))
+        st.sidebar.error(redacted_error(error))
     except (ClientError, BotoCoreError) as error:
         st.sidebar.error(f"{aws_failure(error, EMBEDDING_MODEL)} {INGEST_STOPPED}")
 

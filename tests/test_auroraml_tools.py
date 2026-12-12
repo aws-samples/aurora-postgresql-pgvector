@@ -15,9 +15,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 import pytest
+from conftest import LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN, assert_no_login_details
 
 from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_MODEL
@@ -833,3 +835,46 @@ def test_summary_rewrites_out_of_ten_ratings_only(embedded, written, sent):
     prompt = _prompt_for_new_reviews(embedded, [written])
 
     assert prompt.endswith(sent)
+
+
+def test_the_runner_hides_the_host_its_address_and_the_user_of_a_failed_connection(
+    runner, monkeypatch, capsys
+):
+    def refuse():
+        raise psycopg.OperationalError(LIBPQ_FAILURE)
+
+    monkeypatch.setattr(runner, "connect", refuse)
+
+    assert runner.main(["--workers", "1"]) == 1
+    assert capsys.readouterr().err == f"could not fill the embeddings: {LIBPQ_FAILURE_SHOWN}\n"
+
+
+class ProgressConnection:
+    """A connection that says the fill procedure exists and that 0 of 40 movies have embeddings."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, sql, *args):
+        row = (True,) if "generate_movie_embeddings" in sql else (0, 40)
+        return SimpleNamespace(fetchone=lambda: row)
+
+
+def test_a_worker_that_cannot_connect_hides_the_host_its_address_and_the_user(
+    runner, monkeypatch, capsys
+):
+    def connect_in_main_thread_only():
+        if threading.current_thread() is not threading.main_thread():
+            raise psycopg.OperationalError(LIBPQ_FAILURE)
+        return ProgressConnection()
+
+    monkeypatch.setattr(runner, "connect", connect_in_main_thread_only)
+
+    assert runner.main(["--workers", "1"]) == 1
+    err = capsys.readouterr().err
+    assert f"worker failed: {LIBPQ_FAILURE_SHOWN}\n" in err
+    assert f"progress stopped, but the fill goes on: {LIBPQ_FAILURE_SHOWN}\n" in err
+    assert_no_login_details(err)

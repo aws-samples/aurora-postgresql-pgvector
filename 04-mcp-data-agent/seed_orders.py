@@ -48,8 +48,10 @@ Orders before 2026-01-01 are history: they go to Amazon S3 as Parquet files (one
 2025, in the bucket named by ``LAKE_BUCKET``), and Aurora reads them in place through the
 ``aurora_analytics`` extension as ``analytics.order_lines_history``. Orders from 2026-01-01 stay
 in ``shop``. Running the script again drops and recreates ``shop`` and the ``lake`` schema and,
-when the ``mcp_reader`` role exists, grants it the views again. Before it writes anything it
-checks its prerequisites and exits 1 with the fix for each one that is missing.
+when the ``mcp_reader`` role exists, grants it the six views again (``lake.ANALYTICS_VIEWS``,
+never another view in ``analytics``). Before it writes anything it checks its prerequisites,
+including that an existing ``mcp_reader`` holds no right beyond Lab 4's grants, and exits 1 with
+the fix for each one that is missing.
 
 The ``analytics`` views are the only tables the read-only agent can see. They leave out the
 ``embedding`` and ``search_vector`` columns of ``products``.
@@ -62,18 +64,25 @@ import math
 import os
 import random
 import sys
+import textwrap
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, NamedTuple
 
 import boto3
 import psycopg
-from setup_reader import ROLE, grant_view_access, reader_views
+from setup_reader import REMOVE_AND_RERUN, ROLE, bullet, grant_view_access, unsafe_message
 
 from workshop_common import lake
 from workshop_common.bedrock import region
 from workshop_common.db import connect, table_exists
+from workshop_common.redaction import redacted_error
 from workshop_common.restart import REFRESH_SETTINGS, RESTART_WITH, restart_with
-from workshop_common.tools.analytics import cluster_region
+from workshop_common.tools.analytics import (
+    cluster_region,
+    missing_views,
+    reader_exists,
+    reader_rights_problems,
+)
 
 SEED = 20261416
 CUSTOMERS = 2000
@@ -151,6 +160,13 @@ MISSING_PRODUCTS_FIX = (
     "`uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or run "
     "the Lab 1 notebook. Then run this script again."
 )
+REGRANT_UNSAFE = (
+    f"The orders are seeded, but {ROLE} did not get its grants back, because it has rights that "
+    "Lab 4 does not give it:"
+)
+RERUN_SETUP = "`uv run python 04-mcp-data-agent/setup_reader.py`"
+RERUN_SEED = "this script again"
+VIEWS_NOT_CREATED = "The seed did not create {views}. Run this script again."
 
 SCHEMA_SQL = """
     DROP SCHEMA IF EXISTS shop CASCADE;
@@ -725,8 +741,12 @@ def lake_region() -> str | None:
     return cluster_region(os.environ.get("DB_CLUSTER_ARN", ""))
 
 
-def check_prerequisites(conn: psycopg.Connection, bucket: str) -> list[str]:
-    """Return what is missing, each with its fix, without writing anything."""
+def check_prerequisites(conn: psycopg.Connection, bucket: str) -> tuple[list[str], list[str]]:
+    """Return what is missing and the reader's rights beyond Lab 4's grants, each with its fix.
+
+    Nothing is written. The rights come from ``reader_rights_problems``; a reseed that went ahead
+    would grant an existing ``mcp_reader`` the new views, so they stop it too.
+    """
     problems = []
     if not table_exists(conn, "public.products"):
         problems.append(MISSING_PRODUCTS_FIX)
@@ -747,21 +767,41 @@ def check_prerequisites(conn: psycopg.Connection, bucket: str) -> list[str]:
         problems.append(f"The aurora_analytics extension is not available here. {ANALYTICS_FIX}")
     elif enabled[0] != "on":
         problems.append(f"aurora_analytics.enabled is not on. {ANALYTICS_FIX}")
-    return problems
+    return problems, reader_rights_problems(conn)
+
+
+def refuse(missing: list[str], rights: list[str]) -> None:
+    """Print each problem with its fix, and how to remove the reader's rights; exit 1."""
+    print("Nothing was changed. Fix this first:")
+    for problem in [*missing, *rights]:
+        print(bullet(problem))
+    if rights:
+        print(REMOVE_AND_RERUN.format(rerun=RERUN_SEED))
+    sys.exit(1)
 
 
 def regrant_reader(conn: psycopg.Connection) -> list[str] | None:
     """Give an existing ``mcp_reader`` its view grants back; return None when it does not exist.
 
     Recreating ``shop`` drops the ``analytics`` views and with them the role's grants. Only
-    ``USAGE`` on ``analytics`` and ``SELECT`` on its views are granted; the password and the
-    role's other settings are left to ``setup_reader.py``.
+    ``USAGE`` on ``analytics`` and ``SELECT`` on the six ``lake.ANALYTICS_VIEWS`` are granted; the
+    password and the role's other settings are left to ``setup_reader.py``. The role is checked
+    again first, because the new tables may carry grants it should not have: when it holds a
+    right beyond Lab 4's grants, nothing is granted and the script prints each right with its fix
+    and exits 1.
     """
-    exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ROLE,)).fetchone()
-    if not exists:
+    if not reader_exists(conn):
         return None
+    problems = reader_rights_problems(conn)
+    if problems:
+        print(unsafe_message(REGRANT_UNSAFE, problems, RERUN_SETUP))
+        sys.exit(1)
+    missing = missing_views(conn)
+    if missing:
+        print(VIEWS_NOT_CREATED.format(views=", ".join(missing)))
+        sys.exit(1)
     with conn.transaction():
-        return grant_view_access(conn, reader_views(conn))
+        return grant_view_access(conn)
 
 
 def report(
@@ -774,8 +814,8 @@ def report(
     print(f"  lake.order_lines: {lake_lines:,} rows from {lake_orders:,} orders before 2026-01-01")
     print("    Parquet files in Amazon S3, read in place by aurora_analytics")
     print("    proof: SELECT count(*) FROM lake.order_lines ->", f"{lake_lines:,}")
-    print("  analytics views: customers, orders, order_items, products, order_lines,")
-    print("    order_lines_history")
+    views = f"analytics views: {', '.join(lake.ANALYTICS_VIEWS)}"
+    print(textwrap.fill(views, width=78, initial_indent="  ", subsequent_indent="    "))
     if grants is None:
         print(f"The role {ROLE} does not exist yet: setup_reader.py is the next step.")
     else:
@@ -798,16 +838,13 @@ def main(s3_client=None) -> None:
     try:
         conn = connect()
     except (RuntimeError, psycopg.OperationalError) as error:
-        print(f"Could not connect to the database: {error}")
+        print(f"Could not connect to the database: {redacted_error(error)}")
         sys.exit(1)
     bucket = os.environ.get("LAKE_BUCKET", "")
     with conn:
-        problems = check_prerequisites(conn, bucket)
-        if problems:
-            print("Nothing was changed. Fix this first:")
-            for problem in problems:
-                print(f"- {problem}")
-            sys.exit(1)
+        missing, rights = check_prerequisites(conn, bucket)
+        if missing or rights:
+            refuse(missing, rights)
         counts, lake_lines = seed(conn)
         files = lake.parquet_files(lake_lines)
         client = s3_client or boto3.client("s3", region_name=aws_region)

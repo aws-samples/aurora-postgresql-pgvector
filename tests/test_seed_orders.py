@@ -6,8 +6,10 @@ from datetime import timezone
 from pathlib import Path
 
 import boto3
+import psycopg
 import pytest
 from botocore.stub import ANY, Stubber
+from conftest import LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN
 
 from workshop_common import lake
 from workshop_common.db import connect
@@ -189,7 +191,7 @@ def test_the_analytics_views_omit_the_embedding_and_the_search_vector(seed, cata
             "WHERE status <> 'cancelled' AND ordered_at >= '2026-01-01' GROUP BY 1"
         ).fetchall()
 
-    assert {"orders", "order_items", "customers", "products", "order_lines"} <= views
+    assert set(lake.ANALYTICS_VIEWS) - {lake.LAKE_VIEW} <= views
     assert "embedding" not in product_columns and "search_vector" not in product_columns
     assert "product_name" in product_columns
     assert len(lines) == 4
@@ -423,7 +425,7 @@ def pipeline(seed, catalog_db, monkeypatch):
         written.append(len(lines))
         return counts, lines
 
-    monkeypatch.setattr(seed, "check_prerequisites", lambda conn, bucket: [])
+    monkeypatch.setattr(seed, "check_prerequisites", lambda conn, bucket: ([], []))
     monkeypatch.setattr(seed, "seed", traced("seed", seed_and_note))
     monkeypatch.setattr(lake, "upload_history", traced("upload", lake.upload_history))
     monkeypatch.setattr(seed, "attach_lake", traced("attach", lambda *args: None))
@@ -510,3 +512,16 @@ def test_a_matching_lake_count_raises_no_problem_and_a_mismatch_names_both_numbe
     assert seed.lake_count_problem(27000, 27000) is None
     message = seed.lake_count_problem(27000, 54000)
     assert "expected 27,000" in message and "read 54,000" in message
+
+
+def test_a_failed_connection_hides_the_host_its_address_and_the_user(seed, monkeypatch, capsys):
+    def refuse():
+        raise psycopg.OperationalError(LIBPQ_FAILURE)
+
+    monkeypatch.setattr(seed, "connect", refuse)
+
+    with pytest.raises(SystemExit) as stop:
+        seed.main()
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out == f"Could not connect to the database: {LIBPQ_FAILURE_SHOWN}\n"

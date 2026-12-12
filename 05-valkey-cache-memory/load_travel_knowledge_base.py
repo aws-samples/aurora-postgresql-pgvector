@@ -14,6 +14,7 @@ a minute or two.
 import argparse
 import csv
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from tqdm import tqdm
 
 from workshop_common.bedrock import embed
 from workshop_common.db import connect
+from workshop_common.redaction import redacted_error
 
 DEFAULT_CSV = Path(__file__).resolve().parent / "travel_knowledge_base.csv"
 COLUMNS = 3
@@ -129,12 +131,24 @@ def load_rows(
 
 
 def main() -> None:
-    """Load the CSV into Aurora and print how many rows were stored."""
+    """Load the CSV into Aurora and print how many rows were stored.
+
+    Without the database settings, or when the database cannot be reached, it prints why and
+    exits with status 1, with the host, its address and the user hidden (``redacted_error``).
+    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="the travel CSV")
     parser.add_argument("--truncate", action="store_true", help="delete existing rows first")
     arguments = parser.parse_args()
-    with connect() as conn:
+    try:
+        conn = connect()
+    except psycopg.OperationalError as error:
+        print(f"Could not reach the database: {redacted_error(error)}", file=sys.stderr)
+        raise SystemExit(1) from None
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(1) from None
+    with conn:
         count = load_rows(conn, read_rows(arguments.csv), truncate=arguments.truncate)
     print(f"Stored {count} travel sentences in travel_knowledge_base.")
 

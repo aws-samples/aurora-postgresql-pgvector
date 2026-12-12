@@ -47,9 +47,8 @@ Ready for Lab 1.
 A ❌ line names what is missing and the fix. If the database settings are missing, the fix is
 "In the terminal that started this command or app, stop it, run `source ~/.workshop/pg-env.sh`,
 then start it again." If the database does not answer, the fix begins "On the workshop box,
-check that the Aurora cluster is available, and reload PGHOST, PGPORT, PGUSER and PGPASSWORD: in
-the terminal that started this command or app, stop it, run `workshop-refresh-env`, then start
-it again. ..."
+check that the Aurora cluster is available, and reload the database settings: in the terminal
+that started this command or app, stop it, run `workshop-refresh-env`, then start it again. ..."
 
 ## Run it
 
@@ -85,6 +84,11 @@ The Lab 1 vector indexes are not built: Lab 1, task 2 builds products_embedding_
 
 A load keeps the table, so Lab 4's views and foreign key stay in place. It removes the HNSW and
 `halfvec` indexes if they exist, and searches still work without them.
+
+The load is one transaction. If it fails, the script prints `The load failed: <reason>. The
+products table was not changed. Fix the cause, then run this script again.` and exits with 1.
+The rows, the indexes and the full-text column stay as they were. The notebook's load cell works
+the same way.
 
 When `products` already holds all 10,002 catalog rows with their embeddings, as it does after
 the notebook, the script embeds, loads and drops nothing, and prints:
@@ -123,6 +127,13 @@ The recall and latency numbers come from the run itself and shift a little betwe
 HNSW graph construction is not deterministic. If a run reaches a recall of 1.0 at every
 `ef_search`, the notebook says so.
 
+Sections 3 and 5 drop their index first if it exists, then time the build, so the time they print
+is always a full build. Section 3 also resets `enable_seqscan` first, so a rerun prints the same
+plans. A successful load drops both HNSW indexes and the full-text column, so after one, run
+sections 3 to 6 again in order. A failed load keeps them. Section 5 needs section 3 first: it
+compares with that index and relies on the `enable_seqscan = off` that section 3 sets for the
+session.
+
 ### The `search_products` tool
 
 `workshop_common/tools/products.py` offers the section 6 query as a Strands `@tool`:
@@ -133,13 +144,15 @@ search_products(query: str, max_results: int = 5, category: str | None = None) -
 
 - It embeds the query, ranks the catalog by cosine distance and by full-text rank (50 candidates
   each), and fuses the two rankings with reciprocal rank fusion (k = 60). Exact words such as a
-  model number and descriptions by meaning both work. A word with a leading `-` excludes the
-  products that contain it.
+  model number and descriptions by meaning both work. A word or quoted phrase with a leading `-`
+  (`toy -plastic`) excludes the products that contain it, from both lists, before each list is
+  cut to 50. Only the other words are embedded, because the embedding model does not read `-`
+  as "not". A query with only `-` words is embedded as typed.
 - `max_results` is clamped to 1 through 20.
 - In the same transaction it runs `SET LOCAL hnsw.ef_search = 100`, because HNSW returns at most
-  `ef_search` rows (40 by default) and the vector list needs 50. With `category` set, it also
-  runs `SET LOCAL hnsw.iterative_scan = relaxed_order`, so a narrow category still returns the
-  number of rows you asked for.
+  `ef_search` rows (40 by default) and the vector list needs 50. With `category` set or a
+  `-` word in the query, it also runs `SET LOCAL hnsw.iterative_scan = relaxed_order`, so a
+  narrow category or an exclusion still returns the number of rows you asked for.
 - It returns `{"query", "category", "count", "results"}`. If `category` matches no product,
   `count` is 0 and a `hint` lists the valid categories.
 - It returns `{"error", "fix"}` instead when the query is blank, the database settings are

@@ -73,8 +73,25 @@ Ready for Lab 4. A ⏳ line names what you create during Lab 4, so start without
 
 If you have run `seed_orders.py` but not yet `setup_reader.py`, that line is ❌, says
 `the mcp_reader role does not exist` and the check exits with 1. After task 1, that line reads
-`✅ Lab 4 orders and reader role: the orders are seeded and mcp_reader exists.` and the last
-line is `Ready for Lab 4.`
+`✅ Lab 4 orders and reader role: the six views exist, mcp_reader can read them with no extra
+rights, and the history view returns rows.` and the last line is `Ready for Lab 4.`
+
+To pass, the check looks for all six `analytics` views, checks that `mcp_reader` can read each one
+and has no right beyond Lab 4's grants on its schemas and tables, then reads one row of
+`analytics.order_lines_history` with a 5 second timeout. On Aurora that read reaches the 2025 files
+in Amazon S3. Each way task 1 can stop part way gives its own ❌ line with the fix:
+
+- `the seed did not finish: ... not created`: run `seed_orders.py` again until it prints both
+  counts, then `setup_reader.py`.
+- `mcp_reader cannot read ...`: run `setup_reader.py` again to grant the views.
+- `mcp_reader has ... rights that Lab 4 does not give it`: run `setup_reader.py`, which lists
+  each right and its fix.
+- `analytics.order_lines_history cannot be read` or `returns no rows`: run `seed_orders.py`
+  again. It uploads the history, attaches it and grants the reader the views again.
+- `... took longer than 5s`: run the check again. The first read of the files in Amazon S3 can
+  be slow. If it still takes too long, run `seed_orders.py` again.
+
+The Lab 6 check shows the same states with ⚠️, because Lab 4 is optional there.
 
 If you skipped Lab 1, the products line is ❌ and gives the command that loads the table:
 
@@ -101,8 +118,12 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
    It prints the local row counts and `SELECT count(*) FROM lake.order_lines`, the count Aurora
    reads from Amazon S3. Running it again drops and recreates `shop` and `lake`, and writes the
    same files. If the reader role already exists, the script grants it `USAGE` on `analytics`
-   and `SELECT` on the views again and prints each grant. If not, it tells you that
-   `setup_reader.py` is the next step.
+   and `SELECT` on the six views again and prints each grant. If not, it tells you that
+   `setup_reader.py` is the next step. Before it changes anything, it checks an existing role
+   the same way `setup_reader.py` does, and stops with `Nothing was changed` if the role has a
+   right that Lab 4 does not give it. It lists each right with a line of SQL that removes it.
+   Run those lines with `psql`, in the order shown, as step 2 below explains, then run
+   `seed_orders.py` again.
 
    The views and a foreign key depend on Lab 1's `products` table. Lab 1's load cell keeps the
    table and replaces its rows. `load_products.py` does the same, or changes nothing when the
@@ -117,9 +138,26 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
 
    It reads `username` and `password` from the secret with Secrets Manager, creates the role or
    updates it, and prints each statement it ran. The password is hashed by the client library
-   before it reaches the database, and it is never printed. Running it again sets the password
-   and the grants to the same state. Your role needs `secretsmanager:GetSecretValue` on the
-   secret.
+   before it reaches the database, and it is never printed. It grants `USAGE` on `analytics`
+   and `SELECT` on exactly six views: `customers`, `orders`, `order_items`, `products`,
+   `order_lines` and `order_lines_history`. Any other view in `analytics` stays ungranted.
+   Running it again sets the password and the same grants, also as an administrator who is not
+   a superuser, such as the Aurora master user. Your role needs
+   `secretsmanager:GetSecretValue` on the secret.
+
+   If `mcp_reader` already exists, the script first checks every right it has: its attributes,
+   the roles it belongs to, its own grants, and what it can reach through `PUBLIC` or another
+   role on the Lab 4 tables. If it finds a right that Lab 4 does not give it, it prints
+   `Nothing was changed`, lists each right, and exits with 1. It changes neither the password
+   nor any grant. Under each right is an indented line of SQL that removes it, with nothing
+   else on that line. Run those lines with `psql` as the PG* user, in the order shown, then run
+   `setup_reader.py` again. The PG* user can run each line, also as the Aurora master user,
+   who is not a superuser. The one exception is a line after `Run the next line as <role>:`,
+   which only that role can run. Only the role that made a grant can revoke it, so for a grant
+   another role made, the line acts as that role for its one `REVOKE` when the PG* user can.
+   Otherwise, if only the PG* user gave that role the right to grant it, the line takes that
+   right back with `CASCADE`, which also removes every other grant of it that role made. The
+   script never removes these rights itself, because another application may rely on them.
 
 3. Ask one question from the command line:
 
@@ -151,7 +189,12 @@ If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/
 
 The agent calls the server with the cluster's identifier and writer endpoint. It gets them from
 the system prompt, which `build_agent` fills in from `DescribeDBClusters`, because the server
-keeps its connection under those values.
+keeps its connection under those values. As in Lab 6, a step's input leaves out these connection
+values, and the database host, the cluster endpoint and ARN, and the reader's secret ARN show as
+`<PGHOST>`, `<db_endpoint>`, `<DB_CLUSTER_ARN>` and `<MCP_READER_SECRET_ARN>` in the steps, the
+answer and the error of an answer that fails. An error that stops the agent from starting hides
+the database host, the endpoint, its address and the user, and shows the ARNs as they are, so a
+wrong `DB_CLUSTER_ARN` can be read and fixed.
 
 ### What to try
 
@@ -160,8 +203,8 @@ keeps its connection under those values.
 - "How many customers are in each segment and region?"
 - "Compare revenue by product category for January to November 2026 with the same months of
   2025." The agent runs one `UNION ALL` over the live orders and the history, and says which
-  source each number came from. Each step's label shows `live`, `lake` or `live + lake` for its
-  statement.
+  source each number came from. Each step's label shows `names live views`, `names lake views`
+  or `names live + lake views` for its statement: a hint from the view names in its SQL.
 - "Which customer segment grew the most, January to November 2026 against the same months of
   2025?" The orders end on 2026-11-30, so the agent compares the same eleven months of each
   year and says so. It measures "this year" or "recent" from the latest order, not from today.
@@ -349,9 +392,11 @@ every problem with its fix and exits 1.
 Several layers each stop a write. Removing one still leaves the others.
 
 1. **The database role.** `setup_reader.py` creates `mcp_reader` with `LOGIN NOSUPERUSER
-   NOCREATEDB NOCREATEROLE`. It has `USAGE` on the `analytics` schema and `SELECT` on its views,
-   and nothing else. It cannot read `shop` or `products`, and it cannot insert into a view.
-   This layer is the real boundary.
+   NOCREATEDB NOCREATEROLE`. It has `USAGE` on the `analytics` schema and `SELECT` on its six
+   views, and nothing else. It cannot read `shop` or `products`, and it cannot insert into a
+   view. `setup_reader.py`, `seed_orders.py` and the readiness check each confirm that before
+   they pass, and the scripts stop rather than reuse a role with more. This layer is the real
+   boundary.
 2. **`default_transaction_read_only = on`** on the role, so its transactions start read-only.
    A session can switch that off for itself, so it backs up the grants and does not replace them.
 3. **A 10 second `statement_timeout`** on the role stops a runaway query.

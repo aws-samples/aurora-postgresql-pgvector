@@ -25,6 +25,7 @@ import time
 import psycopg
 
 from workshop_common.db import connect
+from workshop_common.redaction import redacted_error
 
 DEFAULT_WORKERS = 4
 MAX_WORKERS = 8
@@ -68,15 +69,23 @@ def _fill(failures: list[str]) -> None:
         with connect() as conn:
             conn.execute(FILL_SQL, (BATCH_SIZE, MAX_ATTEMPTS, BACKOFF_SECONDS))
     except psycopg.Error as error:
-        failures.append(str(error).strip() or type(error).__name__)
+        failures.append(redacted_error(error).strip() or type(error).__name__)
 
 
 def _report_progress(done: threading.Event, started: float) -> None:
-    """Print embedded/total every few seconds until ``done`` is set."""
-    with connect() as conn:
-        while not done.wait(PROGRESS_SECONDS):
-            embedded, total = conn.execute(PROGRESS_SQL).fetchone()
-            print(f"embedded {embedded}/{total}  ({time.monotonic() - started:.0f} s)", flush=True)
+    """Print embedded/total every few seconds until ``done`` is set, or say why it stopped.
+
+    Only the progress lines stop: the workers go on, and the result follows when they finish.
+    """
+    try:
+        with connect() as conn:
+            while not done.wait(PROGRESS_SECONDS):
+                embedded, total = conn.execute(PROGRESS_SQL).fetchone()
+                elapsed = time.monotonic() - started
+                print(f"embedded {embedded}/{total}  ({elapsed:.0f} s)", flush=True)
+    except psycopg.Error as error:
+        reason = redacted_error(error)
+        print(f"progress stopped, but the fill goes on: {reason}", file=sys.stderr, flush=True)
 
 
 def _run_workers(workers: int, started: float) -> list[str]:
@@ -132,7 +141,7 @@ def _fill_all(workers: int) -> int:
         with connect() as conn:
             embedded, total = conn.execute(PROGRESS_SQL).fetchone()
     except (RuntimeError, psycopg.Error) as error:
-        print(f"could not fill the embeddings: {error}", file=sys.stderr)
+        print(f"could not fill the embeddings: {redacted_error(error)}", file=sys.stderr)
         return 1
     elapsed = time.monotonic() - started
     print(f"embedded {embedded}/{total} in {elapsed:.1f} s with {workers} workers")

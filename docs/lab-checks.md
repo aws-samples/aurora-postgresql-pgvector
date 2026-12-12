@@ -35,10 +35,14 @@ The check prints one line for each thing the lab needs, and the Region line show
 ## What the check reads
 
 The check exits with 0 when no line is ❌, and with 1 otherwise. It reads your environment and
-opens one database connection, and for Labs 5 and 6 it sends the Valkey cache one PING. When
-`KB_ID` is not set, the Lab 2 and Lab 6 checks also list the Knowledge Bases in your Region,
-because `KB_ID` lives only in the terminal that set it. It changes nothing and calls no other
-AWS service.
+opens one database connection, and for Labs 5 and 6 it sends the Valkey cache one PING. For Labs
+4 and 6 it checks that the six Lab 4 views exist and that `mcp_reader` can read them with no
+extra rights, then reads one row of `analytics.order_lines_history` with a 5 second timeout. On
+Aurora that read reaches the Lab 4 history files in Amazon S3. When `KB_ID` is not set, the Lab
+2 and Lab 6 checks also list the Knowledge Bases in your Region, because `KB_ID` lives only in
+the terminal that set it. A set `KB_ID` is checked for its form only: run
+`uv run python -m workshop_common.tools.kb` after the Lab 2 sync to prove that the Knowledge
+Base answers. The check changes nothing and calls no other AWS service.
 
 Each lab's README shows what its check prints. The root README's
 [Lab checks](../README.md#lab-checks) section has the short form.

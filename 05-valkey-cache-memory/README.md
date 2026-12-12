@@ -4,9 +4,11 @@
 
 This lab puts Amazon ElastiCache for Valkey in front of and behind a travel agent:
 
-- A semantic cache answers a question that is similar to an earlier one without calling the
-  model. After "How do I get from Sydney Airport to the city?", the question "What are my options
-  for getting from Sydney Airport to the city?" finds the same stored answer.
+- A semantic cache answers a question that is similar to an earlier one without calling Claude.
+  After "How do I get from Sydney Airport to the city?", the question "What are my options for
+  getting from Sydney Airport to the city?" finds the same stored answer. Every session shares
+  the cache, so the app keeps questions that depend on the conversation out of it and reuses
+  directions only for the same trip.
 - Agent memory keeps the conversation in Valkey. Build the agent again with the same session ID,
   from another terminal or after a restart, and it continues where it stopped.
 
@@ -17,6 +19,8 @@ sentences stored in Amazon Aurora PostgreSQL with pgvector.
 
 - How a semantic cache matches a new question to a stored one by vector similarity, and how the
   threshold trades more hits against wrong answers.
+- Why a cache that every session shares needs guards: what to keep out of it, and why no
+  threshold tells two opposite trips apart.
 - How to create a vector index in Amazon ElastiCache for Valkey and run a nearest-neighbor search
   on it.
 - How to keep a Strands agent's conversation in Valkey, so that another process can continue it
@@ -169,12 +173,49 @@ Run every command from the repository root, in a terminal that has the database 
    - `miss, nearest stored question at similarity <n> (needs 0.90), <t> ms`: no stored question
      was similar enough. The agent answers and its final text is stored the same way.
    - `hit, similarity <n>, <t> ms`: a stored question matched. The stored answer appears at once
-     and the model is not called. The second question is a hit, at about 0.95.
+     and Claude is not called. Titan still embeds the new wording to search the cache. The
+     second question is a hit, at about 0.95.
 
    Then ask "Once I land in Sydney, how do I get downtown?". It means the same, but it is a miss,
    at about 0.73: Titan Text Embeddings V2 weighs the key words, the places and the airport,
    heavily. Rewording that keeps them hits, and rewording that replaces them can miss. [How the
    semantic cache works](#how-the-semantic-cache-works) lists more of what we measured.
+
+   Then test the opposite trip. Turn off **Check the trip before reusing directions** in the
+   sidebar and ask "How do I get from the city to Sydney Airport?". It scores about 0.98, so
+   similarity alone makes it a hit, and the app returns the directions from the airport to the
+   city:
+
+   - `hit, similarity <n>, trip not checked, <t> ms`: the lab's unsafe teaching example. No
+     threshold accepts the paraphrase at about 0.95 and refuses this question at about 0.98.
+
+   The wrong answer is now in the agent's memory, so choose **New conversation** in the sidebar
+   to start without it. The check keeps its setting. Then turn the check back on and ask the
+   same question again:
+
+   - `not reused, similarity <n> but the trip differs, <t> ms`: the app compared where the two
+     questions start and end. The agent answers instead.
+
+   When only one of the two questions names a trip the check can read, the step shows
+   `not reused, similarity <n> but one question names no trip, <t> ms`.
+
+   Turn the check off before you ask for the opposite trip the first time. With the check on,
+   the agent's answer is stored, and the question then finds its own answer.
+
+   Then ask "What food should I try there?". It shows `skipped, "there" depends on this
+   conversation`. A question that depends on the conversation, or that names no city from the
+   travel knowledge (`skipped, no city from the travel knowledge is named`), skips the shared
+   cache for that turn only. The cache makes no embedding for it, and the answer is not stored.
+   The agent answers from the conversation. The next question that names a city uses the cache
+   again: ask "What food should I try in Sydney?", and its step shows a cache check, not
+   `skipped`.
+
+   A question that says something about you skips the shared cache too, and so does every
+   later question in the conversation. Ask it last. "I'm vegetarian. What food should I try in
+   Sydney?" shows `skipped, "I'm" says something about you`. Then "What is Sydney known for?"
+   shows `skipped, an earlier turn was about you`, because the agent's answers can now be for a
+   vegetarian. This lasts until you choose **New conversation**.
+   [What the app shares](#what-the-app-shares) explains the rules.
 
    The sidebar shows the session ID. "New conversation" starts a new session.
 
@@ -183,11 +224,12 @@ Run every command from the repository root, in a terminal that has the database 
 The agent saves every message to Valkey as it is added, so it cannot answer while Valkey is
 unreachable:
 
-- In the app, the cache check shows `error: <reason>; asked the agent instead`, and then the
-  answer fails with `the app lost its connection to Valkey at <endpoint> (<reason>)` and what
-  to check. `<reason>` is the socket error, for example `Timeout reading from socket`. The
-  question is taken out of the chat. When Valkey answers again, ask it again: the same session
-  continues and the app does not need a restart.
+- In the app, the cache check of a question that uses the shared cache shows `error: <reason>;
+  asked the agent instead`. A question that skips the shared cache shows `skipped, ...` as
+  usual. Either way the answer then fails with `the app lost its connection to Valkey at
+  <endpoint> (<reason>)` and what to check. `<reason>` is the socket error, for example
+  `Timeout reading from socket`. The question is taken out of the chat. When Valkey answers
+  again, ask it again: the same session continues and the app does not need a restart.
 - `agent.py` stops with `Could not reach Valkey at <endpoint>: <reason>` and what to check, and
   exits with 3. Run it again with the same `--session` when Valkey answers. If Valkey stopped
   after your question was saved but before the answer was, that run restores the question
@@ -240,20 +282,80 @@ we measured these similarities with `workshop_common.bedrock.embed`:
 | What are my options for getting from Sydney Airport to the city? | 0.946 | hit |
 | Once I land in Sydney, how do I get downtown? | 0.734 | miss, though it means the same |
 | What food should I try in Sydney? | 0.279 | miss |
-| How do I get from the city to Sydney Airport? | 0.977 | hit, and a wrong one: it returns the answer for the opposite trip |
-| How do I get from Melbourne Airport to the city? | 0.749 | miss |
+| How do I get from the city to Sydney Airport? | 0.977 | hit, and a wrong one: the answer for the opposite trip, which the app's trip check refuses |
+| How do I get from Melbourne Airport to the city? | 0.749 | miss, and in the app it skips the cache for that turn: Melbourne is not in the travel knowledge |
 
 No threshold separates the two trips: the wrong hit scores higher than the right one. Choose the
 threshold by what a wrong hit costs. A lower threshold hits more rewordings and returns the
 answer to a different question more often. A higher one misses more rewordings. The lab uses
 0.90.
 
-The cache is keyed by the text of the question and is shared by every session. It suits
-self-contained questions. A follow-up such as "What food should I try there?" depends on the
-conversation, so another session that asks it in the same words would get that stored answer.
-The app does not store an answer when a tool returned an error. A cache hit skips the model, but the
-app still adds the question and the stored answer to the agent's memory, so a follow-up such as
-"And how do I get around?" sees that turn.
+`SemanticCache` on its own is that teaching example: it matches by similarity alone. The app
+puts the guards below in front of it, in `reuse.py`.
+
+### What the app shares
+
+The cache is keyed by the text of the question, and every session shares it. So the app keeps
+what belongs to one conversation out of it:
+
+- A question that depends on the conversation or on you skips the shared cache: no lookup, so
+  the cache makes no embedding, and no store. For example, it says "there", "here", "that city"
+  or "same", compares ("than", "compare", "versus"), starts with "and" or "what about", or ends
+  with "too". Or it tells the agent about you: "I'm", "I don't", "we need", "my kids", "our",
+  "for me", or a diet or access need such as "vegetarian" or "wheelchair". "Do I need a visa
+  for Tokyo?" is a question, not a statement, so it does not count, and "there" that only says
+  something exists, as in "Is there a ferry in Sydney?" or "What's there to do in Sydney?", does
+  not count either. A question that names none of the 20 cities in the travel knowledge, such as
+  "What food should I try?", skips the cache too. The agent answers it from the conversation.
+- After a turn that says something about you, every later question in the conversation skips
+  the shared cache too, lookup and store, because the agent's answers can draw on what you
+  said. After "I'm vegetarian.", "What food should I try in Sydney?" shows `skipped, an earlier
+  turn was about you`, and the agent's answer, which can be for a vegetarian, is not stored.
+  This lasts for the whole conversation, also after the agent's 20-message memory window has
+  dropped that turn. **New conversation** starts clean, and a turn that failed is taken back,
+  so it does not count. A turn that only points back at the conversation or names no city from
+  the travel knowledge skips the cache for that turn only.
+- With **Check the trip before reusing directions** on, which is the default, a hit is reused
+  only when both questions go from the same place to the same place. The check reads trips
+  written "from A to B" or "to B from A", and a trip with no start such as "get to B" or "the
+  train to B". In a question about Sydney, "Sydney Airport" and "the airport" are the same
+  place, and so are "the city", "downtown" and "the city centre". An airport with its own name
+  is its own place: "Narita Airport" and "Haneda Airport" are two places. When only one of the
+  two questions names a trip, the answer is not reused. The check does not compare how you
+  travel, so an answer about the train is reused for a question about a taxi on the same trip.
+  Turned off, the app reuses directions by similarity alone: the unsafe teaching example.
+- The app does not store an answer when a tool returned an error.
+
+The guards read words, not meaning, so they can be wrong both ways. Some mistakes cost a model
+call: "Is it far from here to Sydney Airport?" skips the cache, and so does "Is Tokyo cheaper
+than Seoul?" and any question about a city outside the travel knowledge. A question that the
+words about you catch by mistake costs the shared cache for the rest of the conversation.
+Others let something through:
+
+- A personal detail in words the lists do not hold reaches the shared cache. "Travelling solo
+  as a woman, is Bangkok safe at night?" names a city and none of the listed words, so its
+  question and answer are shared.
+- A reference to the conversation in words the lists do not hold reaches it too. A pronoun such
+  as "it" in a question that names a city, such as "Is it far from Sydney Airport?", is shared,
+  although "it" may mean a hotel from an earlier turn. A word list cannot tell that "it" from
+  the "it" of "Is it safe to drink tap water in Kuala Lumpur?".
+- Two directions questions with no trip the check can read, such as "Once I land in Sydney, how
+  do I get downtown?" and "Once downtown in Sydney, how do I reach the airport?", are compared
+  by similarity alone.
+- An answer given after earlier turns that said nothing about you is stored, and the agent saw
+  those turns when it wrote it. That includes a turn that pointed back or named no known city:
+  after "What food should I try there?", the answer to "What food should I try in Sydney?" is
+  stored, although the agent wrote it with that turn in view.
+
+Every session's cache step shows the text of the nearest stored question, so keep personal
+details out of the questions you ask the app.
+
+A cache hit skips Claude, but the app still adds the question and the stored answer to the
+agent's memory, so a follow-up such as "And how do I get around?", which skips the shared cache,
+sees that turn.
+
+The command-line agent, `agent.py`, does not use the semantic cache at all. Its exercise tests
+the conversation memory on its own.
 
 ### How the memory works
 
@@ -293,6 +395,7 @@ raising when the query is blank, `PGHOST` is not set, the database is unreachabl
 |------|---------|
 | `load_travel_knowledge_base.py` | Creates `travel_knowledge_base`, embeds the CSV sentences with Titan V2 and loads them |
 | `cache.py` | `SemanticCache`: the `semantic_cache` vector index, `lookup` and `store` |
+| `reuse.py` | When the app may use the shared cache, which answers it stores, and the trip check |
 | `agent.py` | `build_agent(session_id)` and a command-line entry point |
 | `app.py` | Streamlit chat with the cache in front of the agent |
 | `travel_knowledge_base.csv` | 500 facts, 25 for each of 20 cities: `id`, `content` and `category`, no header |
@@ -304,11 +407,13 @@ raising when the query is blank, `PGHOST` is not set, the database is unreachabl
 ### Tests
 
 ```bash
-uv run pytest tests/test_valkey_memory.py tests/test_travel_tool.py tests/test_valkey_app.py
+uv run pytest tests/test_valkey_memory.py tests/test_travel_tool.py tests/test_valkey_app.py \
+  tests/test_valkey_reuse.py
 ```
 
-These run without Valkey: the memory tests use `fakeredis`, and the travel tests need
-PostgreSQL (`PGHOST`). `tests/test_valkey_cache.py`, a few memory tests and the app tests named
+These run without Valkey: the memory tests use `fakeredis`, the guard tests in
+`test_valkey_reuse.py` need nothing, and the travel tests need PostgreSQL (`PGHOST`).
+`tests/test_valkey_cache.py`, a few memory tests and the app tests named
 "on a real cluster" also run against a real Valkey with the search module in cluster mode,
 through `ValkeyCluster`, when `VALKEY_HOST` is set; they skip without it. The app tests pause
 the server with `CLIENT PAUSE` to check that the next question works once it answers again.

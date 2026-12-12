@@ -4,6 +4,7 @@ import re
 from unittest.mock import MagicMock, call
 
 import pytest
+from conftest import LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN
 
 from workshop_common import streamlit_ui
 
@@ -127,6 +128,28 @@ def test_an_error_shows_with_its_fix_when_there_is_one():
     streamlit_ui.show_error(st, {"error": "boom"})
 
     assert st.error.call_args_list == [call("PGHOST is not set\n\nRun `pg-env.sh`."), call("boom")]
+
+
+def test_an_error_hides_the_database_host_its_address_and_the_user():
+    st = MagicMock()
+
+    streamlit_ui.show_error(st, {"error": LIBPQ_FAILURE, "fix": "Check the cluster."})
+
+    st.error.assert_called_once_with(f"{LIBPQ_FAILURE_SHOWN}\n\nCheck the cluster.")
+
+
+def test_a_start_error_can_keep_its_arns_and_still_hide_the_login_details(monkeypatch):
+    arn = "arn:aws:rds:us-west-2:123456789012:db:apg-instance-1"
+    monkeypatch.setenv("DB_CLUSTER_ARN", arn)
+    st = MagicMock()
+
+    streamlit_ui.show_error(st, {"error": f"{LIBPQ_FAILURE} {arn}"}, keep_arns=True)
+    streamlit_ui.show_error(st, {"error": f"{LIBPQ_FAILURE} {arn}"})
+
+    assert st.error.call_args_list == [
+        call(f"{LIBPQ_FAILURE_SHOWN} {arn}"),
+        call(f"{LIBPQ_FAILURE_SHOWN} <DB_CLUSTER_ARN>"),
+    ]
 
 
 def test_the_raw_input_and_result_are_collapsed_json():

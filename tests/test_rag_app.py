@@ -11,8 +11,16 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
+import psycopg
 import pytest
-from conftest import ChatAgent, ScriptedModel, add_message, said
+from conftest import (
+    LIBPQ_FAILURE,
+    LIBPQ_FAILURE_SHOWN,
+    ChatAgent,
+    ScriptedModel,
+    add_message,
+    said,
+)
 from pypdf import PdfReader, PdfWriter
 from strands import Agent, tool
 from streamlit.runtime.scriptrunner import StopException
@@ -522,3 +530,14 @@ def test_the_command_line_streams_the_answer_then_lists_the_tool_calls(
         "",
         'tool: search_documents({"query": "copies"}) -> 1 result',
     ]
+
+
+def test_an_upload_that_cannot_connect_hides_the_host_its_address_and_the_user(app, monkeypatch):
+    def refuse():
+        raise psycopg.OperationalError(LIBPQ_FAILURE)
+
+    monkeypatch.setattr(app, "connect", refuse)
+
+    app.ingest_uploads([FakeUpload("good.pdf", _pdf_bytes())])
+
+    assert _errors(app) == [LIBPQ_FAILURE_SHOWN]

@@ -24,6 +24,7 @@ from workshop_common.bedrock import aws_failure, embed
 from workshop_common.chunking import chunk_text
 from workshop_common.db import connect
 from workshop_common.pins import EMBEDDING_MODEL
+from workshop_common.redaction import redacted_error
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 DEFAULT_FILE_NAMES = ("Amazon Aurora FAQs.pdf", "Amazon Bedrock FAQs.pdf")
@@ -192,7 +193,7 @@ def main(arguments: list[str]) -> int:
             ensure_schema(conn)
             failed = ingest_all(conn, paths)
     except psycopg.OperationalError as error:
-        print(f"Could not reach the database: {error}", file=sys.stderr)
+        print(f"Could not reach the database: {redacted_error(error)}", file=sys.stderr)
         return 1
     except RuntimeError as error:
         print(error, file=sys.stderr)

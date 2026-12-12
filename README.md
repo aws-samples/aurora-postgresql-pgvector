@@ -25,7 +25,7 @@ Run it [at an AWS event](#at-an-aws-event), [in your own AWS account](#in-your-o
 
 Each lab builds one part of an assistant, and Lab 6 puts the parts together. An orchestrator agent
 reads your question, asks one or more of three specialist agents, and combines their answers with
-their sources. Each specialist is an agent with the tools from an earlier lab.
+the results each answer cites. Each specialist is an agent with the tools from an earlier lab.
 
 ```mermaid
 flowchart LR

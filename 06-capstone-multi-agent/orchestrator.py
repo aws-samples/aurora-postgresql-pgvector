@@ -71,8 +71,11 @@ How to work:
   question in full, with the product, the period and any detail from earlier turns.
 - Combine the answers into one answer. Use only what the specialists returned. Do not add
   facts about products, documents or numbers from your own knowledge.
-- Cite the sources of every claim, the way each specialist returned them in `sources`, and say
-  which specialist each fact came from.
+- Cite the sources of every claim from each specialist's `cited` list, the way it returned them,
+  and say which specialist each fact came from. `cited` lists what the specialist's answer names:
+  product IDs, passages and the SQL it showed. `candidates` lists the top results of each search,
+  up to five per search; a candidate that is not cited does not support a claim. The views a
+  query names in its SQL are a hint about the data it read, not proof.
 - When a specialist returns `error` and `fix`, that part of the question could not be answered.
   Tell the participant what is missing, give the `fix` as the instruction to follow, and answer
   the parts the other specialists could answer.
@@ -153,14 +156,21 @@ def build_orchestrator(session_id: str, *, memory: Memory | None = None) -> Agen
 
 
 def describe_specialist(payload: dict[str, Any]) -> str:
-    """Return ``error: ...`` or ``<n> tool calls, <m> sources`` for a specialist's result."""
+    """Return ``error: ...`` or ``<n> tool calls, <c> cited, <m> candidates`` for a result."""
     if "error" in payload:
         return f"error: {payload['error']}"
     calls = len(payload.get("tool_calls", []))
-    sources = len(payload.get("sources", []))
+    cited = len(payload.get("cited", []))
+    candidates = len(payload.get("candidates", []))
     call_noun = "tool call" if calls == 1 else "tool calls"
-    source_noun = "source" if sources == 1 else "sources"
-    return f"{calls} {call_noun}, {sources} {source_noun}"
+    candidate_noun = "candidate" if candidates == 1 else "candidates"
+    return f"{calls} {call_noun}, {cited} cited, {candidates} {candidate_noun}"
+
+
+def uncited(payload: dict[str, Any]) -> list[str]:
+    """Return the candidates a specialist found that its answer does not cite."""
+    cited = payload.get("cited", [])
+    return [label for label in payload.get("candidates", []) if label not in cited]
 
 
 def specialist_calls(messages: list[dict]) -> list[dict]:
@@ -231,14 +241,21 @@ def turn_metrics(metrics: EventLoopMetrics) -> TurnMetrics:
 
 
 def print_turn(agent: Agent, first_new: int) -> None:
-    """Print the turn's specialist calls with their tool calls and sources, then its cost."""
+    """Print the turn's specialist calls with their tool calls, what each cites, then the cost.
+
+    Under each specialist, ``cited:`` lines are the results its answer names, and ``retrieved,
+    not cited:`` lines are the other candidates its tools found.
+    """
     print()
     for call in specialist_calls(agent.messages[first_new:]):
         print(f"specialist: {call['name']}({json.dumps(call['input'])}) -> {call['outcome']}")
-        for inner in call["result"].get("tool_calls", []):
+        result = call["result"]
+        for inner in result.get("tool_calls", []):
             print(f"  tool: {inner['name']}({json.dumps(inner['input'])}) -> {inner['outcome']}")
-        for source in call["result"].get("sources", []):
-            print(f"  source: {source}")
+        for label in result.get("cited", []):
+            print(f"  cited: {label}")
+        for label in uncited(result):
+            print(f"  retrieved, not cited: {label}")
     print(f"turn: {turn_metrics(agent.event_loop_metrics).describe()}")
 
 

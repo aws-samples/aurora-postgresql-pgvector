@@ -61,6 +61,10 @@ NOT_LAB_1_TABLE = (
     "load stopped before it changed anything. Rename or drop that table, then load the catalog "
     "again."
 )
+EMBEDDINGS_MISMATCH = (
+    "The catalog has {rows:,} rows but there are {vectors:,} embeddings, so the load stopped "
+    "before it changed anything. Embed the catalog again, then load it."
+)
 SEARCH_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS products_search_vector_gin ON products USING gin (search_vector)"
 )
@@ -142,26 +146,42 @@ class NotLab1TableError(RuntimeError):
 def require_lab_1_table(state: ProductsState) -> None:
     """Raise ``NotLab1TableError`` when ``products`` exists but Lab 1 did not build it.
 
-    A load into that table would drop its full-text column and then fail, so the load stops
-    before it changes anything.
+    A load into that table cannot work, so the load stops before it changes anything.
     """
     if state.not_lab_1_table:
         raise NotLab1TableError(NOT_LAB_1_TABLE)
 
 
+def _stage_rows(conn: psycopg.Connection, catalog: pd.DataFrame, embeddings: np.ndarray) -> None:
+    """Copy the catalog into the temporary table ``products_load`` with binary ``COPY``."""
+    conn.execute("CREATE TEMP TABLE products_load (LIKE products) ON COMMIT DROP")
+    with conn.cursor() as cursor:
+        with cursor.copy(
+            f"COPY products_load ({', '.join(COLUMNS)}) FROM STDIN WITH (FORMAT BINARY)"
+        ) as copy:
+            copy.set_types(list(COPY_TYPES))
+            for row, vector in zip(catalog.itertuples(index=False), embeddings):
+                price = None if pd.isna(row.price) else row.price
+                copy.write_row((
+                    row.id, row.product_name, row.category, row.category_path, price,
+                    row.description, row.specification, row.image_url, row.product_url,
+                    vector,
+                ))
+
+
 def load_products(
     conn: psycopg.Connection, catalog: pd.DataFrame, embeddings: np.ndarray
 ) -> Loaded:
-    """Create ``products`` if needed and upsert one row per catalog product.
+    """Create ``products`` if needed and upsert one row per catalog product, all or nothing.
 
     The table is kept, not dropped, because Lab 4's views and foreign key depend on it. The
-    notebook's later sections add two HNSW indexes and the full-text column, so they are dropped
-    first and every load starts the same way. The rows go through binary ``COPY`` into a staging
-    table and are upserted in one transaction, so a failure leaves the rows as they were. The
-    drops run before that transaction and stay: after a failed load the table has no HNSW
-    indexes and no full-text column. Loading again restores the column (``load_products.py``
-    adds it even when the rows are already loaded); the indexes come back when Lab 1, tasks 2
-    and 3 run again.
+    notebook's later sections add two HNSW indexes and the full-text column, so a load drops them
+    and every load starts the same way. Everything runs in one transaction: the rows go through
+    binary ``COPY`` into a staging table, then the drops, the upsert, ``ANALYZE`` and the final
+    count. A failure at any point rolls all of it back, so the table keeps its rows, its HNSW and
+    GIN indexes and its full-text column. After a successful load, ``add_search_column`` restores
+    the column, and Lab 1, tasks 2 and 3 build the indexes again. The drops lock ``products`` until
+    the transaction ends, so other sessions wait for the load to finish.
 
     Args:
         conn: An autocommit connection to the workshop database.
@@ -171,32 +191,22 @@ def load_products(
     Raises:
         NotLab1TableError: If ``products`` exists without an embedding column. Nothing is
             changed.
+        ValueError: If there is not one embedding per catalog row. Nothing is changed.
     """
+    if len(embeddings) != len(catalog):
+        raise ValueError(EMBEDDINGS_MISMATCH.format(rows=len(catalog), vectors=len(embeddings)))
     require_lab_1_table(products_state(conn))
     conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
     register_vector(conn)
-    conn.execute(TABLE_SQL)
-    conn.execute("DROP INDEX IF EXISTS products_embedding_hnsw, products_embedding_halfvec")
-    conn.execute("DROP INDEX IF EXISTS products_search_vector_gin")
-    conn.execute("ALTER TABLE products DROP COLUMN IF EXISTS search_vector")
-
     column_list = ", ".join(COLUMNS)
     assignments = ", ".join(f"{name} = EXCLUDED.{name}" for name in COLUMNS[1:])
-    rows_before = conn.execute("SELECT count(*) FROM products").fetchone()[0]
     with conn.transaction():
-        conn.execute("CREATE TEMP TABLE products_load (LIKE products) ON COMMIT DROP")
-        with conn.cursor() as cursor:
-            with cursor.copy(
-                f"COPY products_load ({column_list}) FROM STDIN WITH (FORMAT BINARY)"
-            ) as copy:
-                copy.set_types(list(COPY_TYPES))
-                for row, vector in zip(catalog.itertuples(index=False), embeddings):
-                    price = None if pd.isna(row.price) else row.price
-                    copy.write_row((
-                        row.id, row.product_name, row.category, row.category_path, price,
-                        row.description, row.specification, row.image_url, row.product_url,
-                        vector,
-                    ))
+        conn.execute(TABLE_SQL)
+        _stage_rows(conn, catalog, embeddings)
+        conn.execute("DROP INDEX IF EXISTS products_embedding_hnsw, products_embedding_halfvec")
+        conn.execute("DROP INDEX IF EXISTS products_search_vector_gin")
+        conn.execute("ALTER TABLE products DROP COLUMN IF EXISTS search_vector")
+        rows_before = conn.execute("SELECT count(*) FROM products").fetchone()[0]
         conn.execute(
             f"""
             INSERT INTO products ({column_list})
@@ -204,8 +214,8 @@ def load_products(
             ON CONFLICT (id) DO UPDATE SET {assignments}
             """
         )
-    conn.execute("ANALYZE products")
-    total = conn.execute("SELECT count(*) FROM products").fetchone()[0]
+        conn.execute("ANALYZE products")
+        total = conn.execute("SELECT count(*) FROM products").fetchone()[0]
     return Loaded(rows=len(catalog), new=total - rows_before, total=total)
 
 

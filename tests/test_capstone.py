@@ -6,6 +6,7 @@ server by a stub tool provider, so the tests run offline.
 
 import asyncio
 import importlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -18,14 +19,14 @@ import psycopg
 import pytest
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
-from conftest import ScriptedModel
+from conftest import DB_HOST, LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN, ScriptedModel
 from strands import tool
 from strands.tools.tool_provider import ToolProvider
 from strands.types.exceptions import SessionException, ToolProviderException
 from streamlit.runtime.scriptrunner import StopException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
-from workshop_common import streamlit_chat
+from workshop_common import redaction, streamlit_chat
 from workshop_common.agent_events import tool_results, tool_uses
 from workshop_common.db import CONNECT_FIX, NO_SETTINGS_ERROR, SETTINGS_FIX
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
@@ -38,6 +39,7 @@ LAB = "06-capstone-multi-agent"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
 MODULES = ("orchestrator", "specialists", "app")
 UNREADABLE_PORT = "1"
+SECRET_ARN = "arn:aws:secretsmanager:us-east-2:123456789012:secret:mcp-reader-AbC123"
 
 
 class Providers(ToolProvider):
@@ -73,8 +75,14 @@ class Providers(ToolProvider):
 
 
 @tool
-def run_query(sql: str) -> list:
-    """Run SQL (a stand-in for the MCP tool of the same name)."""
+def run_query(
+    sql: str,
+    connection_method: str = "",
+    cluster_identifier: str = "",
+    db_endpoint: str = "",
+    database: str = "",
+) -> list:
+    """Run SQL (a stand-in for the MCP tool of the same name, which takes the connection too)."""
     return [{"revenue": 7}]
 
 
@@ -177,7 +185,13 @@ def test_the_prompt_tells_the_orchestrator_to_cite_and_to_relay_errors(lab):
 
     for name in ("ask_catalog", "ask_knowledge", "ask_analytics"):
         assert name in prompt
-    assert "sources" in prompt and "`error` and `fix`" in prompt
+    assert "`error` and `fix`" in prompt
+    assert "Cite the sources of every claim from each specialist's `cited` list" in prompt
+    assert "a candidate that is not cited does not support a claim" in prompt
+    assert "The views a query names in its SQL are a hint about the data it read, not proof" in (
+        " ".join(prompt.split())
+    )
+    assert "`sources`" not in prompt
 
 
 def test_a_question_calls_the_specialists_it_needs_and_the_trace_lists_them(lab, monkeypatch):
@@ -196,8 +210,9 @@ def test_a_question_calls_the_specialists_it_needs_and_the_trace_lists_them(lab,
     assert call["result"]["tool_calls"] == [
         {"name": "search_products", "input": {"query": "coding"}, "outcome": "1 result"}
     ]
-    assert call["result"]["sources"] == ["product 42: Sphero SPRK+"]
-    assert call["outcome"] == "1 tool call, 1 source"
+    assert call["result"]["cited"] == ["product 42: Sphero SPRK+"]
+    assert call["result"]["candidates"] == ["product 42: Sphero SPRK+"]
+    assert call["outcome"] == "1 tool call, 1 cited, 1 candidate"
 
 
 def test_a_specialist_error_reaches_the_orchestrator_model_whole(lab, monkeypatch):
@@ -290,6 +305,7 @@ def test_a_database_that_does_not_answer_gives_the_connection_fix(lab, monkeypat
     result = ask_knowledge_with(lab, monkeypatch)
 
     assert result["error"].startswith("could not connect to the database: ")
+    assert '"<PGHOST>"' in result["error"] and "127.0.0.1" not in result["error"]
     assert result["fix"] == CONNECT_FIX
 
 
@@ -372,7 +388,7 @@ def test_a_missing_knowledge_base_id_leaves_the_knowledge_base_tool_out(
 def test_a_specialist_returns_its_answer_tool_calls_and_sources(lab, monkeypatch):
     specialist = ScriptedModel(
         ("tool", "search_documents", {"query": "failover"}),
-        ("text", "Aurora fails over [Aurora.pdf]"),
+        ("text", "Aurora fails over [Aurora.pdf, chunk 3]"),
     )
     use_models(lab, monkeypatch, specialist=specialist)
     monkeypatch.setattr(lab.specialists, "search_documents", search_documents)
@@ -380,35 +396,33 @@ def test_a_specialist_returns_its_answer_tool_calls_and_sources(lab, monkeypatch
     result = lab.specialists.ask_knowledge("How does failover work?")
 
     assert result == {
-        "answer": "Aurora fails over [Aurora.pdf]",
+        "answer": "Aurora fails over [Aurora.pdf, chunk 3]",
         "tool_calls": [
             {"name": "search_documents", "input": {"query": "failover"}, "outcome": "1 result"}
         ],
-        "sources": ["Aurora.pdf, chunk 3"],
+        "cited": ["Aurora.pdf, chunk 3"],
+        "candidates": ["Aurora.pdf, chunk 3"],
     }
 
 
-def test_sources_come_from_each_tool_without_repeats(lab):
-    specialists = lab.specialists
+def found(name, result=None, outcome="", **arguments):
+    """Return a finished tool call as ``tool_calls_from`` gives it."""
+    return {"name": name, "input": arguments, "result": result or {}, "outcome": outcome}
 
-    def call(name, **result_and_input):
-        return {"name": name, "input": {}, "result": {}, "outcome": "", **result_and_input}
 
+def test_candidates_come_from_each_tool_without_repeats(lab):
+    one = {"results": [{"id": 1, "product_name": "A"}]}
     calls = [
-        call("search_products", result={"results": [{"id": 1, "product_name": "A"}]}),
-        call("search_products", result={"results": [{"id": 1, "product_name": "A"}]}),
-        call("retrieve_from_knowledge_base", result={"results": [{"source_uri": "s3://b/x.pdf"}]}),
-        call("run_query", input={"sql": "SELECT 1 FROM analytics.orders"}, result={"rows": []}),
-        call("run_query", input={"sql": "SELECT 1 FROM analytics.order_lines_history"}),
-        call("run_query", input={"sql": "SELECT 1 FROM analytics.orders"}, result={"error": "x"}),
+        found("search_products", one),
+        found("search_products", one),
+        found("retrieve_from_knowledge_base", {"results": [{"source_uri": "s3://b/x.pdf"}]}),
+        found("run_query", {"rows": [{"n": 3}]}, "1 row", sql="SELECT 1 FROM analytics.orders"),
     ]
 
-    assert specialists.sources_from(calls) == [
-        "product 1: A",
-        "s3://b/x.pdf",
-        "analytics: live",
-        "analytics: lake",
-    ]
+    candidates, cited = lab.specialists.evidence(calls, "Nothing named.")
+
+    assert candidates == ["product 1: A", "s3://b/x.pdf", "query 1: 1 row, names live views"]
+    assert cited == []
 
 
 def test_a_failed_sql_statement_is_not_a_missing_prerequisite(lab):
@@ -443,7 +457,8 @@ def test_the_analytics_server_starts_once_for_two_questions_and_stops_when_asked
     second = lab.specialists.ask_analytics("And in 2025?")
 
     assert first["answer"] == "7" and second["answer"] == "8"
-    assert first["sources"] == ["analytics: live"]
+    assert first["candidates"] == ["query 1: 1 row, names live views"]
+    assert first["cited"] == []
     assert specialist.requests[0].tools == ["run_query", "get_table_schema"]
     assert provider.starts == 1 and provider.stops == 0
     lab.specialists.stop_analytics()
@@ -617,9 +632,10 @@ def test_the_command_line_prints_the_memory_streams_the_answer_then_the_trace(
     assert lines[3:5] == ["The Sphero SPRK+.", ""]
     assert "id 42" not in printed
     asked = 'specialist: ask_catalog({"question": "robot kits?"})'
-    assert f"{asked} -> 1 tool call, 1 source" in lines
+    assert f"{asked} -> 1 tool call, 1 cited, 1 candidate" in lines
     assert '  tool: search_products({"query": "coding"}) -> 1 result' in lines
-    assert "  source: product 42: Sphero SPRK+" in lines
+    assert "  cited: product 42: Sphero SPRK+" in lines
+    assert not any(line.startswith("  retrieved, not cited:") for line in lines)
     assert lines[-1].startswith("turn: ")
     assert lines[-1].endswith("orchestrator tokens: 200 input, 40 output")
 
@@ -781,12 +797,14 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
 
     assert text == "done"
     assert [call["name"] for call in calls] == ["ask_catalog", "turn"]
-    assert calls[0]["outcome"] == "1 tool call, 1 source"
+    assert calls[0]["outcome"] == "1 tool call, 1 cited, 1 candidate"
     assert calls[1]["result"]["input_tokens"] == 200
     assert calls[1]["outcome"].endswith("orchestrator tokens: 200 input, 40 output")
     assert type(calls[0]["ms"]) is int and "ms" not in calls[1]
     [(label, expanded)] = expander_labels(lab.app.st)
-    assert label.startswith(":gray[1] `ask_catalog` :gray[q] :blue-badge[1 tool call, 1 source] ")
+    assert label.startswith(
+        ":gray[1] `ask_catalog` :gray[q] :blue-badge[1 tool call, 1 cited, 1 candidate] "
+    )
     assert expanded is True
     assert shown_captions(lab.app.st)[-1] == f"Orchestrator turn: {calls[1]['outcome']}"
 
@@ -812,7 +830,7 @@ def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
 ZERO = ":orange-badge[0 rows]"
 
 
-def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer(
+def test_a_specialist_step_shows_its_tool_calls_then_cited_then_the_rest_then_its_answer(
     lab, expander_labels
 ):
     result = {
@@ -829,20 +847,24 @@ def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer
                 "outcome": "0 rows",
             },
         ],
-        "sources": ["analytics: live", "analytics: live + lake"],
+        "cited": ["query 1: 3 rows, names live views"],
+        "candidates": [
+            "query 1: 3 rows, names live views",
+            "query 2: 2 rows, names live + lake views",
+        ],
     }
     calls = [
         {"name": "ask_analytics", "input": {"question": "Revenue?"}, "result": result, "ms": 2400},
         {"name": "turn", "input": {}, "result": {}, "outcome": "9.1 s including the specialists"},
     ]
-    calls[0]["outcome"] = "2 tool calls, 2 sources"
+    calls[0]["outcome"] = "2 tool calls, 1 cited, 2 candidates"
 
     lab.app.show_tool_calls(calls, first=1, live=True)
 
     assert expander_labels(lab.app.st) == [
         (
-            ":gray[1] `ask_analytics` :gray[Revenue?] :blue-badge[2 tool calls, 2 sources] "
-            ":gray[2.4 s]",
+            ":gray[1] `ask_analytics` :gray[Revenue?] "
+            ":blue-badge[2 tool calls, 1 cited, 2 candidates] :gray[2.4 s]",
             True,
         )
     ]
@@ -852,8 +874,10 @@ def test_a_specialist_step_shows_its_tool_calls_then_its_sources_then_its_answer
     assert drawn == [
         ("markdown", ("`get_table_schema` :gray[analytics.orders] :blue-badge[9 rows]",)),
         ("markdown", ("`run_query` :gray[SELECT sum(revenue) FROM analytics.orders] " + ZERO,)),
-        ("markdown", (":gray[:small[Sources]]",)),
-        ("markdown", ("- analytics\\: live\n- analytics\\: live + lake",)),
+        ("markdown", (":gray[:small[Cited in the answer]]",)),
+        ("markdown", ("- query 1\\: 3 rows, names live views",)),
+        ("markdown", (":gray[:small[Retrieved, not cited]]",)),
+        ("markdown", ("- query 2\\: 2 rows, names live + lake views",)),
         ("markdown", ("Revenue grew **12%**.",)),
         ("json", ({"input": calls[0]["input"], "result": result},)),
         ("markdown", (":gray[:small[Orchestrator turn: 9.1 s including the specialists]]",)),
@@ -864,14 +888,18 @@ def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab, shown_captions, e
     call = {
         "name": "ask_catalog",
         "input": {"question": "Desks?"},
-        "result": {"answer": "Two desks.", "tool_calls": [], "sources": []},
-        "outcome": "0 tool calls, 0 sources",
+        "result": {"answer": "Two desks.", "tool_calls": [], "cited": [], "candidates": []},
+        "outcome": "0 tool calls, 0 cited, 0 candidates",
     }
 
     lab.app.show_tool_calls([call])
 
     assert expander_labels(lab.app.st) == [
-        (":gray[1] `ask_catalog` :gray[Desks?] :orange-badge[0 tool calls, 0 sources]", False)
+        (
+            ":gray[1] `ask_catalog` :gray[Desks?] "
+            ":orange-badge[0 tool calls, 0 cited, 0 candidates]",
+            False,
+        )
     ]
     assert shown_captions(lab.app.st) == []
 
@@ -885,11 +913,14 @@ def test_cached_tokens_are_counted_apart_from_input_tokens(lab):
     )
 
 
-def test_a_search_contributes_only_its_best_results_as_sources(lab):
+def test_a_search_contributes_only_its_best_five_results_as_candidates(lab):
     results = [{"id": n, "product_name": f"P{n}"} for n in range(12)]
-    call = {"name": "search_products", "input": {}, "result": {"results": results}, "outcome": ""}
+    search = found("search_products", {"results": results})
 
-    assert lab.specialists.sources_from([call]) == [f"product {n}: P{n}" for n in range(5)]
+    candidates, cited = lab.specialists.evidence([search], "")
+
+    assert candidates == [f"product {n}: P{n}" for n in range(5)]
+    assert cited == []
 
 
 def test_the_sidebar_names_the_lab_behind_each_specialist(lab):
@@ -1007,3 +1038,550 @@ def test_a_refused_model_stops_the_command_line_with_the_bedrock_fix_and_code_1(
         "AWS_SESSION_TOKEN AWS_PROFILE`, then start it again. On your own computer, refresh your "
         "AWS credentials, then start it again the same way.\n"
     )
+
+
+# --- what the trace claims: candidates, citations and the views SQL names ----------------------
+
+
+def products_tool(*pages: dict):
+    """Return a stand-in ``search_products`` that answers with ``pages`` in turn."""
+    answers = list(pages)
+
+    @tool(name="search_products")
+    def search(query: str, max_results: int = 5) -> dict:
+        """Find products (a stand-in for lab 1's tool of the same name)."""
+        return answers.pop(0)
+
+    return search
+
+
+def twelve_products() -> dict:
+    hits = [{"id": f"B{n:02d}", "product_name": f"Robot kit {n}"} for n in range(12)]
+    return {"count": 12, "results": hits}
+
+
+def test_cited_products_come_from_any_rank_and_candidates_are_the_top_five(lab, monkeypatch):
+    answer = "Robot kit 1 (id B01) for beginners, or Robot kit 8 (id B08). Not B1, not B080."
+    specialist = ScriptedModel(
+        ("tool", "search_products", {"query": "robot kit", "max_results": 12}), ("text", answer)
+    )
+    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", products_tool(twelve_products()))
+
+    result = lab.specialists.ask_catalog("Which robot kits suit a beginner?")
+
+    assert result["candidates"] == [f"product B{n:02d}: Robot kit {n}" for n in range(5)]
+    assert result["cited"] == ["product B01: Robot kit 1", "product B08: Robot kit 8"]
+    assert result["tool_calls"] == [
+        {
+            "name": "search_products",
+            "input": {"query": "robot kit", "max_results": 12},
+            "outcome": "12 results, top 5 kept as candidates",
+        }
+    ]
+
+
+def test_a_product_id_is_cited_only_as_a_whole_token(lab):
+    hits = {"results": [{"id": 4, "product_name": "Kit"}, {"id": 42, "product_name": "Box"}]}
+
+    _, cited = lab.specialists.evidence(
+        [found("search_products", hits)], "The Box costs $42.50 and 42.0% buy it. The Kit (id 4)."
+    )
+
+    assert cited == ["product 4: Kit"]
+
+
+def test_a_passage_is_cited_only_by_its_file_and_its_chunk(lab):
+    hits = {
+        "results": [
+            {"source": "Aurora.pdf", "chunk_no": 3},
+            {"source": "Aurora.pdf", "chunk_no": 30},
+            {"source": "Other.pdf", "chunk_no": 3},
+        ]
+    }
+
+    candidates, cited = lab.specialists.evidence(
+        [found("search_documents", hits)], "Six copies [Aurora.pdf, chunk 3]."
+    )
+
+    assert candidates == ["Aurora.pdf, chunk 3", "Aurora.pdf, chunk 30", "Other.pdf, chunk 3"]
+    assert cited == ["Aurora.pdf, chunk 3"]
+
+
+def test_a_passage_or_document_is_cited_only_by_its_whole_name(lab):
+    calls = [
+        found("search_documents", {"results": [{"source": "Aurora.pdf", "chunk_no": 3}]}),
+        found("search_documents", {"results": [{"source": "A.pdf"}]}),
+        found("retrieve_from_knowledge_base", {"results": [{"source_uri": "s3://b/x.pdf"}]}),
+    ]
+
+    _, wrong = lab.specialists.evidence(
+        calls, "See [MyAurora.pdf, chunk 3], [my-Aurora.pdf, chunk 3], BA.pdf and s3://b/x.pdf2."
+    )
+    _, right = lab.specialists.evidence(
+        calls, "See (Aurora.pdf, chunk 3), A.pdf and <s3://b/x.pdf>."
+    )
+
+    assert wrong == []
+    assert right == ["Aurora.pdf, chunk 3", "A.pdf", "s3://b/x.pdf"]
+
+
+def test_missing_or_incomplete_hits_give_what_they_can_and_never_break_the_trace(lab):
+    calls = [
+        found("search_products", {"results": None}),
+        found("search_products", {"count": 0}),
+        found("search_products", {"results": ["not a hit", {"product_name": "No id"}, {"id": 7}]}),
+        found("search_documents", {"results": [{"source": "A.pdf"}, {"chunk_no": 2}]}),
+        found("retrieve_from_knowledge_base", {"results": [{"source_uri": None}, {"score": 1}]}),
+        found("search_documents", {"error": "the query is blank", "fix": "Pass a phrase."}),
+        found("run_query", {"error": "the tool returned no result"}, sql="SELECT 1"),
+    ]
+
+    candidates, cited = lab.specialists.evidence(calls, "Use product 7 (id 7) and A.pdf.")
+
+    assert candidates == ["product 7", "A.pdf"]
+    assert cited == ["product 7", "A.pdf"]
+
+
+def test_a_specialist_whose_search_returns_broken_hits_still_answers(lab, monkeypatch):
+    broken = {"results": [{"product_name": "No id"}, {"id": None}, "text"]}
+    specialist = ScriptedModel(("tool", "search_products", {"query": "kits"}), ("text", "None."))
+    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", products_tool(broken))
+
+    result = lab.specialists.ask_catalog("kits?")
+
+    assert result["answer"] == "None." and result["cited"] == result["candidates"] == []
+
+
+MISLEADING = "SELECT count(*) FROM analytics.orders -- compare with analytics.order_lines_history"
+LAKE_ONLY = (
+    "SELECT 'analytics.orders' AS label, sum(line_revenue)\nFROM analytics.order_lines_history"
+)
+
+
+def test_queries_are_candidates_only_when_they_return_rows_and_name_views_only_in_code(lab):
+    calls = [
+        found("get_table_schema", {"rows": [{"column": "id"}]}, "1 row", table_name="analytics.x"),
+        found("run_query", {"rows": [{"count": 3}]}, "1 row", sql=MISLEADING),
+        found("run_query", {"error": "syntax error"}, "error: syntax error", sql="SELEC"),
+        found("run_query", {"rows": []}, "0 rows", sql="SELECT 1 FROM analytics.customers"),
+        found("run_query", {"rows": [{"label": "x"}] * 2}, "2 rows", sql=LAKE_ONLY),
+        found("run_query", {"rows": [{"one": 1}]}, "1 row", sql="SELECT 1"),
+    ]
+    answer = (
+        "2025 revenue came from the data lake.\n```sql\nselect 'analytics.orders' as label,\n"
+        "  sum(line_revenue) from analytics.order_lines_history;\n```"
+    )
+
+    candidates, cited = lab.specialists.evidence(calls, answer)
+
+    assert candidates == [
+        "query 1: 1 row, names live views",
+        "query 4: 2 rows, names lake views",
+        "query 5: 1 row, names no analytics view",
+    ]
+    assert cited == ["query 4: 2 rows, names lake views"]
+
+
+BY_CATEGORY = (
+    "SELECT category, sum(revenue) AS revenue FROM analytics.orders GROUP BY category"
+)
+TOP_THREE = f"{BY_CATEGORY} ORDER BY revenue DESC LIMIT 3"
+
+
+def refined(lab, answer):
+    """Return the citations of two queries, the second the first with clauses appended."""
+    calls = [
+        found("run_query", {"rows": [{"n": 1}] * 12}, "12 rows", sql=BY_CATEGORY),
+        found("run_query", {"rows": [{"n": 1}] * 3}, "3 rows", sql=TOP_THREE),
+    ]
+    return lab.specialists.evidence(calls, answer)[1]
+
+
+def test_a_query_is_cited_only_when_the_answer_shows_that_exact_query(lab):
+    first, second = "query 1: 12 rows, names live views", "query 2: 3 rows, names live views"
+    both = f"```SQL\n{BY_CATEGORY.lower()};\n\n{TOP_THREE.replace(' ', '  ')}\n```"
+
+    assert refined(lab, f"Top three.\n```sql\n{TOP_THREE};\n```") == [second]
+    assert refined(lab, f"By category.\n```sql\n{BY_CATEGORY}\n```") == [first]
+    assert refined(lab, both) == [first, second]
+    assert refined(lab, f"```\n{TOP_THREE}\n```") == [second]
+    assert refined(lab, f"I ran {TOP_THREE} and got three rows.") == []
+    assert refined(lab, f"```sql\n{TOP_THREE} OFFSET 1\n```") == []
+    assert refined(lab, f"```sql\n{TOP_THREE} -- and more\n```") == [second]
+    assert refined(lab, f"```sql\n{TOP_THREE} /* best first */;\n```") == [second]
+    assert refined(lab, f"~~~sql\n{TOP_THREE}\n~~~") == []
+
+
+# Executed SQL with a comment, and the same SQL without it.
+COMMENTED = {
+    "leading": (f"-- revenue by category\n{BY_CATEGORY}", BY_CATEGORY),
+    "trailing": (f"{TOP_THREE}; -- the top three", TOP_THREE),
+    "block": (
+        BY_CATEGORY.replace(" FROM", " /* every category,\n one row each */ FROM"), BY_CATEGORY
+    ),
+}
+
+
+def cited_when_run(lab, ran, answer):
+    """Return the citations of queries whose executed SQL is ``ran``, each with rows."""
+    calls = [found("run_query", {"rows": [{"n": 1}]}, "1 row", sql=sql) for sql in ran]
+    return lab.specialists.evidence(calls, answer)[1]
+
+
+@pytest.mark.parametrize(("sql", "bare"), COMMENTED.values(), ids=COMMENTED)
+def test_a_query_whose_executed_sql_has_a_comment_is_cited_with_or_without_it(lab, sql, bare):
+    """A comment changes nothing that runs, so both sides drop it before they are compared."""
+    cited = ["query 1: 1 row, names live views"]
+    other_comments = f"```sql\n-- another note\n{bare} /* and one more */\n```"
+
+    assert cited_when_run(lab, [sql], f"```sql\n{sql}\n```") == cited
+    assert cited_when_run(lab, [sql], f"```sql\n{bare}\n```") == cited
+    assert cited_when_run(lab, [sql], other_comments) == cited
+    assert cited_when_run(lab, [sql], f"```sql\n{bare} OFFSET 1\n```") == []
+
+
+def test_two_commented_queries_split_by_a_blank_line_are_each_cited(lab):
+    ran = [COMMENTED["leading"][0], COMMENTED["trailing"][0]]
+    shown = f"```sql\n{BY_CATEGORY}\n\n{TOP_THREE};\n```"
+
+    assert cited_when_run(lab, ran, shown) == [
+        "query 1: 1 row, names live views", "query 2: 1 row, names live views"
+    ]
+
+
+def test_dashes_inside_a_string_are_not_a_comment(lab):
+    ran = "SELECT count(*) FROM analytics.orders WHERE status = 'a--b'"
+
+    assert cited_when_run(lab, [ran], f"```sql\n{ran}\n```") == ["query 1: 1 row, names live views"]
+    assert cited_when_run(lab, [ran], f"```sql\n{ran.replace('a--b', 'a--c')}\n```") == []
+
+
+def test_queries_split_by_a_blank_line_or_led_by_a_comment_line_are_each_cited(lab):
+    first, second = "query 1: 12 rows, names live views", "query 2: 3 rows, names live views"
+
+    assert refined(lab, f"```sql\n{BY_CATEGORY}\n\n{TOP_THREE}\n```") == [first, second]
+    assert refined(lab, f"```sql\n-- top three\n{TOP_THREE}\n```") == [second]
+    assert refined(lab, f"```sql\n{BY_CATEGORY}\n-- then the top three\n{TOP_THREE}\n```") == [
+        first, second
+    ]
+
+
+def test_a_blank_line_inside_the_query_shown_does_not_cite_its_first_part(lab):
+    shown = f"```sql\n{BY_CATEGORY}\n\nORDER BY revenue DESC LIMIT 3\n```"
+    commented = f"```sql\n{BY_CATEGORY}\n-- best first\nORDER BY revenue DESC LIMIT 3\n```"
+
+    assert refined(lab, shown) == ["query 2: 3 rows, names live views"]
+    assert refined(lab, commented) == ["query 2: 3 rows, names live views"]
+
+
+def test_the_analytics_trace_keeps_the_sql_and_drops_the_connection_values(lab, monkeypatch):
+    provider = Providers()
+    use_analytics(lab, monkeypatch, provider)
+    sql = "SELECT sum(revenue) FROM analytics.orders"
+    specialist = ScriptedModel(
+        ("tool", "run_query", {"sql": sql, **CONNECTION}),
+        ("text", f"Revenue was 7.\n```sql\n{sql}\n```"),
+    )
+    use_models(lab, monkeypatch, specialist=specialist)
+
+    result = lab.specialists.ask_analytics("Revenue in 2026?")
+
+    assert result["tool_calls"] == [
+        {"name": "run_query", "input": {"sql": sql}, "outcome": "1 row"}
+    ]
+    assert result["cited"] == result["candidates"] == ["query 1: 1 row, names live views"]
+    for value in CONNECTION.values():
+        if value != "postgres":
+            assert value not in json.dumps(result)
+
+
+def test_the_printed_trace_the_next_model_call_and_the_memory_hold_no_connection_values(
+    lab, monkeypatch, cluster_like_client, capsys
+):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    monkeypatch.setattr(lab.orchestrator, "valkey_client", lambda: cluster_like_client)
+    use_analytics(lab, monkeypatch, Providers())
+    sql = "SELECT sum(revenue) FROM analytics.orders"
+    endpoint_echo = f"Revenue was 7 on {CONNECTION['db_endpoint']}.\n```sql\n{sql}\n```"
+    specialist = ScriptedModel(
+        ("tool", "run_query", {"sql": sql, **CONNECTION}), ("text", endpoint_echo)
+    )
+    orchestrator = ScriptedModel(
+        ("tool", "ask_analytics", {"question": "Revenue in 2026?"}), ("text", "Revenue was 7.")
+    )
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "s1", "Revenue in 2026?"])
+
+    lab.orchestrator.main()
+
+    printed = capsys.readouterr().out
+    stored = " ".join(
+        str(cluster_like_client.get(key))
+        for key in cluster_like_client.scan_iter()
+        if cluster_like_client.type(key) == b"string"
+    )
+    assert "session:s1" in " ".join(str(key) for key in cluster_like_client.scan_iter())
+    for value in (CONNECTION["db_endpoint"], CONNECTION["cluster_identifier"]):
+        assert value not in printed
+        assert value not in stored
+        assert value not in orchestrator.requests[1].messages
+    assert f"  tool: run_query({json.dumps({'sql': sql})}) -> 1 row" in printed
+    assert "  cited: query 1: 1 row, names live views" in printed
+    assert "<db_endpoint>" in orchestrator.requests[1].messages
+
+
+def test_the_database_host_and_secret_arn_are_replaced_by_their_names(lab, monkeypatch):
+    secret = "arn:aws:secretsmanager:us-west-2:123456789012:secret:mcp-reader-AbC123"
+    monkeypatch.setenv("PGHOST", "apg.cluster-xyz.us-west-2.rds.amazonaws.com")
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", secret)
+    result = {
+        "error": 'connection to server at "apg.cluster-xyz.us-west-2.rds.amazonaws.com" failed',
+        "tool_calls": [{"outcome": f"error: AccessDenied on {secret}", "input": {"n": 1}}],
+        "answer": "Ask the postgres database.",
+    }
+
+    assert lab.specialists.redacted(result) == {
+        "error": 'connection to server at "<PGHOST>" failed',
+        "tool_calls": [
+            {"outcome": "error: AccessDenied on <MCP_READER_SECRET_ARN>", "input": {"n": 1}}
+        ],
+        "answer": "Ask the postgres database.",
+    }
+
+
+INSTANCE_ARN = "arn:aws:rds:us-east-2:123456789012:db:apgpg-instance-1"
+CLUSTER_ARN = "arn:aws:rds:us-east-2:123456789012:cluster:apgpg-cluster"
+
+
+def test_a_wrong_cluster_arn_shows_its_value_so_the_participant_can_fix_it(lab, monkeypatch):
+    """An ARN is not a login detail: a start error keeps it, as Lab 4's does."""
+    monkeypatch.setenv("DB_CLUSTER_ARN", INSTANCE_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", SECRET_ARN)
+    use_models(lab, monkeypatch)
+
+    result = lab.specialists.ask_analytics("Revenue in 2026?")
+
+    assert result["error"] == f"DB_CLUSTER_ARN is not an Aurora cluster ARN: {INSTANCE_ARN!r}."
+
+
+def test_a_start_error_hides_the_host_its_address_and_the_user_but_keeps_the_arns(
+    lab, monkeypatch
+):
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", SECRET_ARN)
+    monkeypatch.setattr(lab.specialists, "mcp_client", Providers)
+    problem = {"error": LIBPQ_FAILURE, "fix": f"Check {CLUSTER_ARN} and {SECRET_ARN}."}
+    monkeypatch.setattr(lab.specialists, "connection_details", lambda: problem)
+    use_models(lab, monkeypatch)
+
+    result = lab.specialists.ask_analytics("Revenue in 2026?")
+
+    assert result == {"error": LIBPQ_FAILURE_SHOWN, "fix": problem["fix"]}
+
+
+def test_the_app_draws_a_wrong_cluster_arn_as_it_is(lab, monkeypatch):
+    """The step shows the specialist's error as ``ask_analytics`` returned it: ARNs kept."""
+    monkeypatch.setenv("DB_CLUSTER_ARN", INSTANCE_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", SECRET_ARN)
+    use_models(lab, monkeypatch)
+    result = lab.specialists.ask_analytics("Revenue in 2026?")
+    call = {"name": "ask_analytics", "input": {"question": "Revenue?"}, "result": result}
+
+    lab.app.show_specialist(call)
+
+    assert lab.app.st.error.call_args.args[0] == f"{result['error']}\n\n{result['fix']}"
+    assert INSTANCE_ARN in result["error"]
+
+
+def test_a_prerequisite_problem_hides_the_host_and_the_endpoint_but_keeps_the_arns(
+    lab, monkeypatch
+):
+    monkeypatch.setenv("PGHOST", DB_HOST)
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    redaction.hide("db_endpoint", CONNECTION["db_endpoint"])
+    fix = f"Check {CLUSTER_ARN} on {CONNECTION['db_endpoint']} and {DB_HOST}."
+
+    @tool
+    def look_up(query: str) -> dict:
+        """Look the query up."""
+        return {"error": LIBPQ_FAILURE, "fix": fix}
+
+    specialist = ScriptedModel(("tool", "look_up", {"query": "x"}), ("text", "-"))
+    use_models(lab, monkeypatch, specialist=specialist)
+
+    result = lab.specialists.run_specialist("x?", tools=[look_up], system_prompt="-")
+
+    assert result == {
+        "error": LIBPQ_FAILURE_SHOWN,
+        "fix": f"Check {CLUSTER_ARN} on <db_endpoint> and <PGHOST>.",
+    }
+
+
+def test_a_plain_word_setting_such_as_localhost_is_left_in_the_text(lab, monkeypatch):
+    monkeypatch.setenv("PGHOST", "localhost")
+
+    assert lab.specialists.redacted({"answer": "Connect to localhost."}) == {
+        "answer": "Connect to localhost."
+    }
+
+
+def failing_then_working_search():
+    return products_tool(
+        {"error": "Amazon Bedrock throttled the embedding call"},
+        {"count": 1, "results": [{"id": 42, "product_name": "Sphero SPRK+"}]},
+    )
+
+
+def test_a_partial_specialist_answer_takes_candidates_only_from_the_search_that_worked(
+    lab, monkeypatch
+):
+    specialist = ScriptedModel(
+        ("tool", "search_products", {"query": "robot"}),
+        ("tool", "search_products", {"query": "coding robot"}),
+        ("text", "The Sphero SPRK+ (id 42). The first search failed."),
+    )
+    use_models(lab, monkeypatch, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", failing_then_working_search())
+
+    result = lab.specialists.ask_catalog("robot kits?")
+
+    assert [call["outcome"] for call in result["tool_calls"]] == [
+        "error: Amazon Bedrock throttled the embedding call",
+        "1 result",
+    ]
+    assert result["cited"] == result["candidates"] == ["product 42: Sphero SPRK+"]
+
+
+def test_a_failed_specialist_adds_nothing_and_the_other_keeps_its_citations(
+    lab, monkeypatch, capsys
+):
+    orchestrator = ScriptedModel(
+        ("tool", "ask_catalog", {"question": "Which robot kits?"}),
+        ("tool", "ask_knowledge", {"question": "How does Aurora fail over?"}),
+        ("text", "The Sphero SPRK+. The documents could not be searched: set PGHOST."),
+    )
+    specialist = ScriptedModel(
+        ("tool", "search_products", {"query": "robot"}),
+        ("text", "The Sphero SPRK+ (id 42)."),
+        ("tool", "search_documents", {"query": "failover"}),
+        ("text", "-"),
+    )
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    monkeypatch.setattr(lab.specialists, "search_products", search_products)
+    monkeypatch.setattr(rag, "embed", lambda _query: ZERO_EMBEDDING)
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    agent("Which robot kits do you sell, and how does Aurora fail over?")
+    lab.orchestrator.print_turn(agent, 1)
+
+    catalog, knowledge = lab.orchestrator.specialist_calls(agent.messages)
+    assert catalog["result"]["cited"] == ["product 42: Sphero SPRK+"]
+    assert knowledge["result"] == NO_SETTINGS
+    assert knowledge["outcome"] == f"error: {NO_SETTINGS_ERROR}"
+    lines = capsys.readouterr().out.splitlines()
+    knowledge_line = next(n for n, line in enumerate(lines) if "ask_knowledge" in line)
+    assert lines[knowledge_line + 1].startswith("turn: ")
+    assert "  cited: product 42: Sphero SPRK+" in lines[:knowledge_line]
+
+
+def test_a_specialist_whose_model_call_fails_reaches_the_trace_as_an_error(
+    lab, monkeypatch, bedrock_playing
+):
+    orchestrator = ScriptedModel(
+        ("tool", "ask_catalog", {"question": "Which robot kits?"}), ("text", "Could not ask.")
+    )
+    use_models(
+        lab,
+        monkeypatch,
+        orchestrator=orchestrator,
+        specialist=bedrock_playing(model_access_refused(), model_id=CLAUDE_HAIKU),
+    )
+    agent = lab.orchestrator.build_orchestrator("s1")
+
+    agent("Which robot kits?")
+
+    [call] = lab.orchestrator.specialist_calls(agent.messages)
+    assert call["outcome"].startswith("error: ")
+    assert "AccessDeniedException" in call["outcome"]
+    assert "cited" not in call["result"] and "candidates" not in call["result"]
+
+
+# --- restoring a removed setting ---------------------------------------------------------------
+
+UNIT_EMBEDDING = [1.0] + [0.0] * 1023
+
+
+@pytest.fixture
+def catalog_host(catalog_db):
+    """Name one catalog product a robot kit, then return PGHOST; request it before ``lab``."""
+    with psycopg.connect(autocommit=True) as db:
+        db.execute(
+            "UPDATE products SET product_name = 'Sphero robot kit', embedding = %s::vector "
+            "WHERE id = 'P004'",
+            (str(UNIT_EMBEDDING),),
+        )
+    return os.environ["PGHOST"]
+
+
+ROBOT_KITS = "Which robot kits do you sell?"
+
+
+def robot_kit_turn():
+    """Return the orchestrator's and the specialist's steps for one robot kit question."""
+    return (
+        [("tool", "ask_catalog", {"question": ROBOT_KITS}), ("text", "See the trace.")],
+        [
+            ("tool", "search_products", {"query": "robot kit"}),
+            ("text", "Sphero robot kit (id P004)"),
+        ],
+    )
+
+
+def test_restoring_pghost_and_asking_in_a_fresh_conversation_answers_from_the_catalog(
+    catalog_host, lab, monkeypatch, capsys
+):
+    (ask, answer), (search, found_kit) = robot_kit_turn()
+    orchestrator = ScriptedModel(ask, ("text", "Set PGHOST first."), ask, answer)
+    specialist = ScriptedModel(search, ("text", "-"), search, found_kit)
+    use_models(lab, monkeypatch, orchestrator=orchestrator, specialist=specialist)
+    monkeypatch.setattr(products, "embed", lambda _query: UNIT_EMBEDDING)
+
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "broken", ROBOT_KITS])
+    lab.orchestrator.main()
+    broken = capsys.readouterr().out
+    monkeypatch.setenv("PGHOST", catalog_host)
+    monkeypatch.setattr(sys, "argv", ["orchestrator.py", "--session", "fresh", ROBOT_KITS])
+    lab.orchestrator.main()
+    fresh = capsys.readouterr().out.splitlines()
+
+    assert f"-> error: {NO_SETTINGS_ERROR}" in broken
+    assert "session fresh: 0 earlier messages restored" in fresh
+    asked = f"specialist: ask_catalog({json.dumps({'question': ROBOT_KITS})})"
+    assert f"{asked} -> 1 tool call, 1 cited, 5 candidates" in fresh
+    assert "  cited: product P004: Sphero robot kit" in fresh
+    assert not any("error" in line for line in fresh)
+
+
+def test_the_same_session_brings_back_the_failed_turn_so_a_retry_needs_a_new_one(
+    lab, monkeypatch, cluster_like_client
+):
+    monkeypatch.setenv("VALKEY_HOST", "cache.example")
+    (ask, answer), (search, _) = robot_kit_turn()
+    use_models(
+        lab,
+        monkeypatch,
+        orchestrator=ScriptedModel(ask, answer),
+        specialist=ScriptedModel(search, ("text", "-")),
+    )
+    memory = lab.orchestrator.open_memory("demo", client=cluster_like_client)
+    lab.orchestrator.build_orchestrator("demo", memory=memory)(ROBOT_KITS)
+
+    again = lab.orchestrator.open_memory("demo", client=cluster_like_client)
+    restored = lab.orchestrator.build_orchestrator("demo", memory=again)
+    new = lab.orchestrator.open_memory("demo2", client=cluster_like_client)
+    fresh = lab.orchestrator.build_orchestrator("demo2", memory=new)
+
+    assert NO_SETTINGS_ERROR in json.dumps(restored.messages)
+    assert fresh.messages == []

@@ -1,8 +1,9 @@
 """The lab 4 data lake: 2025 order history as Parquet in Amazon S3, read by aurora_analytics.
 
 Pure helpers, with no database or network of their own: the split of orders at the cutoff, the
-Parquet files, the upload through a boto3 client, the foreign table SQL and the labels the app
-shows for the views a statement reads.
+Parquet files, the upload through a boto3 client, the foreign table SQL and the labels the apps
+show for the views a statement's SQL names. ``ANALYTICS_VIEWS`` is the one list of Lab 4's six
+analytics views: seeding, the reader's grants, the readiness check and the labels all read it.
 """
 
 import os
@@ -51,10 +52,27 @@ UPLOAD_FIXES = {
 }
 OTHER_UPLOAD_FIX = "Check the error above and your AWS credentials, then run this script again."
 
-LIVE_VIEWS = re.compile(
-    r"\banalytics\.(customers|orders|order_items|products|order_lines)\b", re.IGNORECASE
+# The six views in the analytics schema, the only objects mcp_reader may read. Every other
+# module imports this tuple; tests/test_lake.py fails if another file spells it out.
+LAKE_VIEW = "order_lines_history"
+ANALYTICS_VIEWS = ("customers", "orders", "order_items", "products", "order_lines", LAKE_VIEW)
+VIEW_NAME = re.compile(
+    r"(?<![\w$])analytics\s*\.\s*(" + "|".join(ANALYTICS_VIEWS) + r")(?![\w$])", re.IGNORECASE
 )
-LAKE_VIEW = re.compile(r"\banalytics\.order_lines_history\b", re.IGNORECASE)
+# What is not code in a statement: comments, string literals and double-quoted names. A block
+# comment can nest, so its end is found by ``_block_comment_end``.
+NOT_CODE = re.compile(
+    r"""
+      (?P<block>/\*)
+    | --[^\n]*
+    | (?<![\w$])[Ee]'(?:[^'\\]|\\.|'')*(?:'|\Z)
+    | '(?:[^']|'')*(?:'|\Z)
+    | \$(?P<tag>[A-Za-z_][A-Za-z0-9_]*|)\$.*?(?:\$(?P=tag)\$|\Z)
+    | "(?P<quoted>(?:[^"]|"")*)(?:"|\Z)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+SIMPLE_NAME = re.compile(r"[a-z_][a-z0-9_$]*")
 
 
 @dataclass(frozen=True)
@@ -193,8 +211,62 @@ def foreign_table_sql(bucket: str, region: str) -> sql.Composed:
     )
 
 
+def _block_comment_end(statement: str, start: int) -> int:
+    """Return where the block comment that opens at ``start`` ends, nested comments included."""
+    depth, position = 0, start
+    while position < len(statement):
+        pair = statement[position:position + 2]
+        if pair in ("/*", "*/"):
+            depth += 1 if pair == "/*" else -1
+            position += 2
+            if depth == 0:
+                return position
+        else:
+            position += 1
+    return len(statement)
+
+
+def _code_only(statement: str) -> str:
+    """Return ``statement`` with comments and literals blanked and simple quoted names unquoted.
+
+    A quoted name such as ``"orders"`` is the same as ``orders``; one that is not a plain
+    lowercase name, such as ``"analytics.orders"`` (a single name with a dot in it), is blanked.
+    """
+    parts, position = [], 0
+    while found := NOT_CODE.search(statement, position):
+        parts.append(statement[position:found.start()])
+        quoted = found["quoted"]
+        if quoted is not None and SIMPLE_NAME.fullmatch(quoted):
+            parts.append(quoted)
+        else:
+            parts.append(" ")
+        position = _block_comment_end(statement, found.start()) if found["block"] else found.end()
+    parts.append(statement[position:])
+    return "".join(parts)
+
+
+def views_named(statement: str) -> list[str]:
+    """Return the analytics views a statement's SQL names, each once, in order of first mention.
+
+    Comments and string literals are skipped. A name in the SQL is a hint about the data the
+    statement reads, not proof: a branch that returns no rows still names its view.
+    """
+    found: list[str] = []
+    for match in VIEW_NAME.finditer(_code_only(statement)):
+        name = f"analytics.{match[1].lower()}"
+        if name not in found:
+            found.append(name)
+    return found
+
+
 def sql_sources(statement: str) -> str:
-    """Label a statement by the views it reads: ``live``, ``lake``, ``live + lake`` or ``""``."""
-    live = bool(LIVE_VIEWS.search(statement))
-    in_lake = bool(LAKE_VIEW.search(statement))
+    """Label a statement by the views its SQL names: ``live``, ``lake``, ``live + lake`` or ``""``.
+
+    ``lake`` is ``analytics.order_lines_history``; ``live`` is any other analytics view. The
+    label comes from ``views_named``, so it is a hint about where the rows came from.
+    """
+    lake_view = f"analytics.{LAKE_VIEW}"
+    names = views_named(statement)
+    in_lake = lake_view in names
+    live = any(name != lake_view for name in names)
     return " + ".join(label for label, found in (("live", live), ("lake", in_lake)) if found)

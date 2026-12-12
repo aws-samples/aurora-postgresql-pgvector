@@ -11,10 +11,14 @@ tools run, so the check and the tools say the same thing.
 
 The command exits 0 when every required prerequisite is ready and 1 otherwise: a warning sign or
 an hourglass does not fail it. It reads the environment and opens one database connection, and
-for Labs 5 and 6 it sends the Valkey cache one PING. For Labs 2 and 6 with ``KB_ID`` not set, it
-lists the Region's Knowledge Bases, because ``KB_ID`` lives only in the terminal that set it: a
-Knowledge Base that exists is not waiting to be created, and only this terminal's setting is
-missing. It calls no other AWS service and starts no MCP server.
+for Labs 5 and 6 it sends the Valkey cache one PING. For Labs 4 and 6 it checks all six Lab 4
+views, the reader's grants and rights in the catalogs, then reads one row of the history view
+with a 5 second statement timeout; on Aurora that read reaches the Parquet files in Amazon S3
+through ``aurora_analytics``. For Labs 2 and 6 with ``KB_ID`` not set, it lists the Region's
+Knowledge Bases, because ``KB_ID`` lives only in the terminal that set it: a Knowledge Base that
+exists is not waiting to be created, and only this terminal's setting is missing. A set ``KB_ID``
+is checked for its form only; ``uv run python -m workshop_common.tools.kb`` is the separate step
+that proves retrieval. It calls no other AWS service, starts no MCP server and changes nothing.
 """
 
 import argparse
@@ -200,7 +204,11 @@ LAKE_BUCKET = Prerequisite(
 )
 ORDERS = Prerequisite(
     "Lab 4 orders and reader role",
-    in_database(analytics.seeded_problem, "the orders are seeded and mcp_reader exists"),
+    in_database(
+        analytics.seeded_problem,
+        "the six views exist, mcp_reader can read them with no extra rights, and the history view "
+        "returns rows",
+    ),
     absent_error=analytics.NOT_SEEDED,
 )
 VALKEY = Prerequisite(

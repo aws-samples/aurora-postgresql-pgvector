@@ -24,6 +24,7 @@ from workshop_common.agent_events import (
 )
 from workshop_common.bedrock import agent_model, region_or_exit, stopping_on_bedrock_failure
 from workshop_common.pins import CLAUDE_SONNET
+from workshop_common.redaction import hide, redacted, without_login_details
 from workshop_common.tools.analytics import (
     McpServerNotStarted,
     connection_details,
@@ -43,11 +44,13 @@ def build_agent(mcp_tools, connection: dict[str, str] | None = None) -> Agent:
     Args:
         mcp_tools: The MCP client, or a list of tools (``run_query`` and ``get_table_schema``).
         connection: The values every tool call must carry (see ``connection_details``); they
-            are added to the system prompt.
+            are added to the system prompt, and the cluster endpoint is hidden from what the
+            answer and the steps show (see ``redaction.hide``).
     """
     prompt = SYSTEM_PROMPT
     if connection:
         prompt += CONNECTION_PROMPT.format(**connection)
+        hide("db_endpoint", connection["db_endpoint"])
     tools = mcp_tools if isinstance(mcp_tools, list) else [mcp_tools]
     return Agent(
         model=agent_model(),
@@ -79,7 +82,10 @@ def start_agent() -> Agent | dict[str, str]:
 
 
 def print_tool_calls(agent: Agent) -> None:
-    """Print one ``tool:`` line per tool call: the SQL or table it was given and what it got."""
+    """Print one ``tool:`` line per tool call: the SQL or table it was given and what it got.
+
+    The line is ``redacted``, as the app's steps are, since a server error can name the cluster.
+    """
     results_by_id = {
         found["toolUseId"]: found for message in agent.messages for found in tool_results(message)
     }
@@ -88,7 +94,7 @@ def print_tool_calls(agent: Agent) -> None:
             found = results_by_id.get(use["toolUseId"])
             outcome = describe_rows(parse_rows(found)) if found else "no result"
             shown = use["input"].get("sql") or use["input"].get("table_name", "")
-            print(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}")
+            print(redacted(f"tool: {use['name']}({json.dumps(shown)}) -> {outcome}"))
 
 
 def main() -> None:
@@ -107,10 +113,11 @@ def main() -> None:
     with stopping_on_ctrl_c():
         agent = start_agent()
         if isinstance(agent, dict):
-            raise SystemExit(f"{agent['error']}\n{agent['fix']}")
+            problem = without_login_details(agent)
+            raise SystemExit(f"{problem['error']}\n{problem['fix']}")
         try:
             with stopping_on_bedrock_failure(CLAUDE_SONNET):
-                print_answer(agent, arguments.question)
+                print_answer(agent, arguments.question, redact=True)
         finally:
             agent.cleanup()
         print()

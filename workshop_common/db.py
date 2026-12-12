@@ -5,13 +5,14 @@ import os
 import psycopg
 from pgvector.psycopg import register_vector
 
+from workshop_common.redaction import redacted_error
 from workshop_common.restart import RESTART_WITH, restart_with
 
 NO_SETTINGS_ERROR = "PGHOST is not set, so the database settings are missing"
 SETTINGS_FIX = restart_with("`source ~/.workshop/pg-env.sh`")
 CONNECT_FIX = (
-    "On the workshop box, check that the Aurora cluster is available, and reload PGHOST, "
-    "PGPORT, PGUSER and PGPASSWORD: "
+    "On the workshop box, check that the Aurora cluster is available, and reload the database "
+    "settings: "
     + RESTART_WITH.format(command="`workshop-refresh-env`")
     + ". On a laptop, set PGHOST, PGPORT, PGUSER and PGPASSWORD for your database, as Set up "
     "once in the repository's README.md shows, then start it again the same way."
@@ -19,12 +20,13 @@ CONNECT_FIX = (
 
 
 def connect(*, autocommit: bool = True) -> psycopg.Connection:
-    """Open a connection from ``PGHOST``, ``PGPORT``, ``PGUSER``, ``PGPASSWORD``, ``PGDATABASE``.
+    """Open a connection from ``PGHOST``, ``PGPORT``, ``PGUSER`` and ``PGDATABASE``.
 
-    The connection uses ``sslmode=require`` unless ``PGSSLMODE`` is set (CI and local test
-    databases have no TLS). The pgvector adapter is registered when the ``vector`` extension
-    is installed; after a ``CREATE EXTENSION vector`` on this connection, call
-    ``pgvector.psycopg.register_vector`` once.
+    libpq reads the password from ``PGPASSWORD`` when it is set, as on a laptop, and otherwise
+    from ``~/.pgpass``, as on the workshop box. The connection uses ``sslmode=require`` unless
+    ``PGSSLMODE`` is set (CI and local test databases have no TLS). The pgvector adapter is
+    registered when the ``vector`` extension is installed; after a ``CREATE EXTENSION vector``
+    on this connection, call ``pgvector.psycopg.register_vector`` once.
 
     Args:
         autocommit: Commit each statement on its own.
@@ -59,7 +61,8 @@ def checked_connect() -> tuple[psycopg.Connection | None, dict[str, str] | None]
 
     Returns:
         ``(connection, None)``, or ``(None, {"error", "fix"})`` when ``PGHOST`` is not set or
-        the database cannot be reached.
+        the database cannot be reached. The error hides the host, its address and the user
+        (see ``redacted_error``).
     """
     problem = settings_problem()
     if problem:
@@ -67,7 +70,8 @@ def checked_connect() -> tuple[psycopg.Connection | None, dict[str, str] | None]
     try:
         return connect(), None
     except psycopg.OperationalError as error:
-        return None, {"error": f"could not connect to the database: {error}", "fix": CONNECT_FIX}
+        error_text = f"could not connect to the database: {redacted_error(error)}"
+        return None, {"error": error_text, "fix": CONNECT_FIX}
 
 
 def table_exists(conn: psycopg.Connection, qualified_name: str) -> bool:

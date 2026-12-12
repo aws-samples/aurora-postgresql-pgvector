@@ -22,7 +22,6 @@ HNSW_EF_SEARCH = 2 * CANDIDATES
 RRF_K = 60
 DESCRIPTION_CHARS = 300
 
-CATEGORY_FILTER = "AND category = %(category)s"
 PRODUCTS_FIX = (
     "Run `uv run python 01-pgvector-fundamentals/load_products.py` from the repository root, or "
     "run the Lab 1 notebook to the end (Lab 1, task 3)."
@@ -46,32 +45,44 @@ PRODUCTS_SQL = """
 """
 EMBEDDED_ROWS_SQL = "SELECT count(*), count(*) FILTER (WHERE embedding IS NULL) FROM products"
 
+
+def _any_word_query(parameter: str) -> str:
+    """Return SQL that parses a ``websearch`` phrase and ORs its words together."""
+    return (
+        f"replace(websearch_to_tsquery('english', %({parameter})s)::text, ' & ', ' | ')::tsquery"
+    )
+
+
+CATEGORY_FILTER = "AND category = %(category)s"
+EXCLUSION_FILTER = f"AND NOT (search_vector @@ {_any_word_query('negative')})"
+
 VECTOR_LEG_SQL = """
     SELECT id, row_number() OVER (ORDER BY distance) AS rank
     FROM (
         SELECT id, embedding <=> %(embedding)s AS distance
         FROM products
-        WHERE true {filter}
+        WHERE true {filter} {exclusion}
         ORDER BY embedding <=> %(embedding)s
         LIMIT %(candidates)s
     ) AS nearest
 """
 
-TEXT_LEG_SQL = """
+TEXT_LEG_SQL = (
+    """
     SELECT id, row_number() OVER (ORDER BY rank_score DESC, id) AS rank
     FROM (
-        SELECT id, ts_rank_cd(search_vector, tsq.include) AS rank_score
-        FROM products,
-             (SELECT replace(websearch_to_tsquery('english', %(positive)s)::text, ' & ', ' | ')
-                         ::tsquery AS include,
-                     replace(websearch_to_tsquery('english', %(negative)s)::text, ' & ', ' | ')
-                         ::tsquery AS exclude) AS tsq
-        WHERE search_vector @@ tsq.include
-          AND NOT (numnode(tsq.exclude) > 0 AND search_vector @@ tsq.exclude) {filter}
+        SELECT id, ts_rank_cd(search_vector, """
+    + _any_word_query("positive")
+    + """) AS rank_score
+        FROM products
+        WHERE search_vector @@ """
+    + _any_word_query("positive")
+    + """ {filter} {exclusion}
         ORDER BY rank_score DESC, id
         LIMIT %(candidates)s
     ) AS matching
 """
+)
 
 HYBRID_SQL = (
     "WITH vector_leg AS (" + VECTOR_LEG_SQL + "),\n"
@@ -90,7 +101,30 @@ LIMIT %(limit)s
 """
 )
 
-NEGATED_TERM = re.compile(r'(?<!\S)-("[^"]*"|\S+)')
+
+def hybrid_sql(category: bool = False, negated: bool = False) -> str:
+    """Return the hybrid query, with the category filter and the exclusion when asked for.
+
+    The exclusion (``negated``) sits in both candidate queries, before their ``LIMIT``, so a
+    negated word removes a product from the full-text list and from the vector list alike.
+
+    Args:
+        category: Add the category filter to both candidate queries.
+        negated: Add the negated-words exclusion to both candidate queries.
+
+    Returns:
+        SQL with ``%(name)s`` parameters, ready for ``psycopg``.
+    """
+    return HYBRID_SQL.format(
+        filter=CATEGORY_FILTER if category else "",
+        exclusion=EXCLUSION_FILTER if negated else "",
+    )
+
+
+# One or more leading "-" negate a word or a quoted phrase. Dashes that stand alone are no
+# word: left in the positive phrase, websearch would read them as a negation of the next word.
+NEGATED_TERM = re.compile(r'(?<!\S)-+("[^"]*"|[^\s-]\S*)')
+LONE_DASHES = re.compile(r"(?<!\S)-+(?!\S)")
 
 
 def query_terms(query: str) -> tuple[str, str]:
@@ -98,7 +132,10 @@ def query_terms(query: str) -> tuple[str, str]:
 
     ``websearch`` syntax marks a negated word or phrase with a leading ``-``. The text leg
     matches any positive word and excludes every row that contains a negated one, so the
-    negated words must be parsed on their own and never joined into the OR query.
+    negated words must be parsed on their own and never joined into the OR query. A doubled
+    ``--`` negates like a single ``-``; left on the word, ``websearch`` would read it as "rows
+    without the word" and the exclusion would keep only rows that contain it. Dashes with a
+    space on both sides are dropped, so "toy - robot" matches toy or robot.
 
     Args:
         query: The phrase as the shopper typed it.
@@ -107,23 +144,27 @@ def query_terms(query: str) -> tuple[str, str]:
         ``(positive, negative)``, each a ``websearch`` phrase that can be empty.
     """
     negative = " ".join(match.group(1) for match in NEGATED_TERM.finditer(query))
-    positive = NEGATED_TERM.sub(" ", query)
+    positive = LONE_DASHES.sub(" ", NEGATED_TERM.sub(" ", query))
     return " ".join(positive.split()), negative
 
 
-def apply_search_settings(conn: psycopg.Connection, category: str | None) -> None:
+def apply_search_settings(
+    conn: psycopg.Connection, category: str | None, negated: bool = False
+) -> None:
     """Set the HNSW options for the current transaction (call inside ``conn.transaction()``).
 
     ``hnsw.ef_search`` is raised to ``HNSW_EF_SEARCH`` so that the index can return all
     ``CANDIDATES`` rows; at the default of 40 it returns at most 40. A category filter also
-    turns on iterative scans so that a narrow category is not starved of candidates.
+    turns on iterative scans so that a narrow category is not starved of candidates, and so
+    does a negated word, which removes rows after the index scan.
 
     Args:
         conn: Connection with an open transaction.
         category: Optional category filter of the query that follows.
+        negated: Whether the query that follows excludes negated words.
     """
     conn.execute(f"SET LOCAL hnsw.ef_search = {int(HNSW_EF_SEARCH)}")
-    if category is not None:
+    if category is not None or negated:
         conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
 
 
@@ -158,9 +199,9 @@ def run_hybrid(
         "k": RRF_K,
         "limit": limit,
     }
-    sql = HYBRID_SQL.format(filter=CATEGORY_FILTER if category is not None else "")
+    sql = hybrid_sql(category is not None, bool(negative))
     with conn.transaction():
-        apply_search_settings(conn, category)
+        apply_search_settings(conn, category, bool(negative))
         return conn.execute(sql, params).fetchall()
 
 
@@ -249,11 +290,15 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
     """Search the product catalog by meaning and by exact words at the same time.
 
     Use this to find products from a description ("a robot kit for a beginner who wants to learn
-    to code") or from a name, model or other exact attribute ("Sphero SPRK+"). Pass ``category``
-    to restrict the search to one top-level category such as "Toys & Games".
+    to code") or from a name, model or other exact attribute ("Sphero SPRK+"). Put a leading
+    ``-`` before a word or a quoted phrase to leave out products that contain it ("toy -plastic",
+    'robot -"kit for kids"'). Only the other words are embedded, because the embedding model
+    does not read ``-`` as "not". Pass ``category`` to restrict the search to one top-level
+    category such as "Toys & Games".
 
     Args:
-        query: What the shopper is looking for, in plain words.
+        query: What the shopper is looking for, in plain words. A leading ``-`` excludes a word
+            or quoted phrase.
         max_results: How many products to return, clamped to 1 through 20.
         category: Optional top-level category that every result must belong to.
 
@@ -271,7 +316,8 @@ def search_products(query: str, max_results: int = 5, category: str | None = Non
     if problem:
         return problem
     limit = max(MIN_RESULTS, min(MAX_RESULTS, int(max_results)))
-    embedding = embed(query)
+    positive, negative = query_terms(query)
+    embedding = embed(positive if negative and positive else query)
     conn, problem = checked_connect()
     if problem:
         return problem

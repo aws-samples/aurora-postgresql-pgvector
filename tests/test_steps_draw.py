@@ -5,15 +5,20 @@ the lab's own ``show_tool_calls`` in a Streamlit script, so a value Streamlit ca
 a table cannot hold, for example) fails here as it would in the browser.
 """
 
+import importlib
 import sys
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from workshop_common.streamlit_ui import escape
+
 ROOT = Path(__file__).resolve().parent.parent
-LAB_MODULES = ("app", "agent", "ingest", "cache", "orchestrator", "specialists")
+LAB_MODULES = ("app", "agent", "ingest", "cache", "reuse", "orchestrator", "specialists")
 FAILED = {"error": "the server refused the call", "fix": "Check the setting, then ask again."}
+CITED_PRODUCT = "product 42: Quiet Keyboard"
+UNCITED_PRODUCT = "product 7: Loud Keyboard"
 
 
 def step(name: str, arguments: dict, result: dict, outcome: str) -> dict:
@@ -127,16 +132,17 @@ LAB_STEPS = {
                     {"name": "search_products", "input": {}, "outcome": "0 results"},
                     {"name": "run_query", "input": {"sql": "SELEC"}, "outcome": "error: syntax"},
                 ],
-                "sources": ["product 42: Quiet Keyboard"],
+                "cited": [CITED_PRODUCT],
+                "candidates": [CITED_PRODUCT, UNCITED_PRODUCT],
             },
-            "3 tool calls, 1 source",
+            "3 tool calls, 1 cited, 2 candidates",
         ),
         step("ask_knowledge", {"question": "What is Aurora?"}, FAILED, f"error: {FAILED['error']}"),
         step(
             "ask_analytics",
             {"question": "Revenue?"},
-            {"answer": "None found.", "tool_calls": [], "sources": []},
-            "0 tool calls",
+            {"answer": "None found.", "tool_calls": [], "cited": [], "candidates": []},
+            "0 tool calls, 0 cited, 0 candidates",
         ),
         {"name": "turn", "input": {}, "result": {}, "outcome": "2.0 s including the specialists"},
     ],
@@ -172,3 +178,23 @@ def test_every_kind_of_step_draws_in_real_streamlit_live_and_replayed(lab_on_pat
 
     assert not app.exception, [error.value for error in app.exception]
     assert len(app.expander) == 2 * len(steps)
+
+
+@pytest.mark.parametrize("lab_on_path", ["06-capstone-multi-agent"], indirect=True)
+def test_a_capstone_step_draws_what_the_answer_cites_apart_from_what_it_only_retrieved(
+    lab_on_path,
+):
+    calls = LAB_STEPS[lab_on_path]
+    lab_app = importlib.import_module("app")
+    orchestrator = importlib.import_module("orchestrator")
+    for call in calls[:-1]:
+        assert call["outcome"] == orchestrator.describe_specialist(call["result"])
+
+    app = AppTest.from_function(draw_twice, args=(calls,), default_timeout=30).run()
+
+    assert not app.exception, [error.value for error in app.exception]
+    shown = [element.value for element in app.markdown]
+    for title, label in ((lab_app.CITED, CITED_PRODUCT), (lab_app.UNCITED, UNCITED_PRODUCT)):
+        heading = f":gray[:small[{title}]]"
+        assert shown.count(heading) == 2, (title, shown)
+        assert shown[shown.index(heading) + 1] == f"- {escape(label)}"

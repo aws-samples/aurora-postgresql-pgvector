@@ -19,12 +19,42 @@ from strands.models import Model
 from valkey.exceptions import ResponseError, ValkeyClusterException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
+from workshop_common import redaction
 from workshop_common.db import connect
 from workshop_common.valkey_connection import valkey_client
 
 NEEDS_POSTGRES = "needs PostgreSQL: set PGHOST"
 NEEDS_VALKEY = "needs Valkey with search: set VALKEY_HOST"
 CROSSSLOT = "CROSSSLOT Keys in request don't hash to the same slot"
+DB_HOST = "apg.cluster-xyz.us-west-2.rds.amazonaws.com"
+# A failed login as psycopg reports it after trying both addresses of the host: libpq's line for
+# each attempt names the host, its address and the user.
+LIBPQ_FAILURE = (
+    f'connection failed: connection to server at "{DB_HOST}" (10.0.2.45), port 5432 failed: '
+    "timeout expired\n"
+    "Multiple connection attempts failed. All failures were:\n"
+    f"- host: '{DB_HOST}', port: '5432', hostaddr: '10.0.1.23': connection failed: connection "
+    f'to server at "{DB_HOST}" (10.0.1.23), port 5432 failed: FATAL:  password authentication '
+    'failed for user "alice"\n'
+    f"- host: '{DB_HOST}', port: '5432', hostaddr: '10.0.2.45': connection failed: connection "
+    f'to server at "{DB_HOST}" (10.0.2.45), port 5432 failed: timeout expired'
+)
+LIBPQ_FAILURE_SHOWN = (
+    'connection failed: connection to server at "<PGHOST>", port 5432 failed: timeout expired\n'
+    "Multiple connection attempts failed. All failures were:\n"
+    "- host: '<PGHOST>', port: '5432', hostaddr: '<address>': connection failed: connection to "
+    'server at "<PGHOST>", port 5432 failed: FATAL:  password authentication failed for user '
+    '"<user>"\n'
+    "- host: '<PGHOST>', port: '5432', hostaddr: '<address>': connection failed: connection to "
+    'server at "<PGHOST>", port 5432 failed: timeout expired'
+)
+LOGIN_DETAILS = (DB_HOST, "10.0.1.23", "10.0.2.45", "alice")
+
+
+def assert_no_login_details(text: str) -> None:
+    """Fail when ``text`` names the database host, one of its addresses or the user."""
+    for detail in LOGIN_DETAILS:
+        assert detail not in text
 
 
 class ClusterLikeClient(fakeredis.FakeValkey):
@@ -85,6 +115,12 @@ def workshop_region(monkeypatch):
     """
     if not os.environ.get("AWS_REGION"):
         monkeypatch.setenv("AWS_REGION", "us-west-2")
+
+
+@pytest.fixture(autouse=True)
+def nothing_hidden_yet(monkeypatch):
+    """Start each test with no cluster endpoint hidden, as a new process starts."""
+    monkeypatch.setattr(redaction, "_hidden", {})
 
 
 @pytest.fixture
@@ -514,6 +550,50 @@ def reader_role(catalog_db):
     yield
     if created:
         drop_reader_role()
+
+
+# Aurora's master user is not a superuser: it has LOGIN, CREATEROLE and CREATEDB, owns what the
+# labs create (Lab 1's products, Lab 4's schemas) and may create schemas in the lab database and
+# tables in its public schema, which it does not own (rdsadmin owns `postgres` on Aurora).
+AURORA_ADMIN = f"apgpg_test_admin_{os.getpid()}"
+AURORA_ADMIN_PASSWORD = "aurora-admin-test-password"
+
+
+@pytest.fixture
+def aurora_admin(owned_reader_role, conn):
+    """Point the PG* settings at a non-superuser admin shaped like Aurora's master user.
+
+    ``mcp_reader`` must not exist (``owned_reader_role``), so the admin's own setup run creates it
+    and the admin gets the creator's ADMIN OPTION on it, as on Aurora. Everything the admin owns
+    is given back to the test superuser and the admin is dropped afterwards.
+    """
+    conn.execute(
+        f"CREATE ROLE {AURORA_ADMIN} LOGIN NOSUPERUSER CREATEROLE CREATEDB "
+        f"PASSWORD '{AURORA_ADMIN_PASSWORD}'"
+    )
+    with connect() as superuser:
+        database = superuser.execute("SELECT current_database()").fetchone()[0]
+        superuser.execute(f"GRANT CREATE ON DATABASE {database} TO {AURORA_ADMIN}")
+        superuser.execute(f"GRANT CREATE ON SCHEMA public TO {AURORA_ADMIN}")
+        superuser.execute(f"ALTER TABLE products OWNER TO {AURORA_ADMIN}")
+    try:
+        with pytest.MonkeyPatch.context() as acting:
+            acting.setenv("PGUSER", AURORA_ADMIN)
+            acting.setenv("PGPASSWORD", AURORA_ADMIN_PASSWORD)
+            yield AURORA_ADMIN
+    finally:
+        with connect() as superuser:
+            made = superuser.execute(
+                "SELECT string_agg(quote_ident(rolname), ', ') FROM pg_roles "
+                "WHERE starts_with(rolname, %s)",
+                (f"{AURORA_ADMIN}_",),
+            ).fetchone()[0]
+            if made:
+                superuser.execute(f"DROP OWNED BY {made}")
+                superuser.execute(f"DROP ROLE {made}")
+            superuser.execute(f"REASSIGN OWNED BY {AURORA_ADMIN} TO CURRENT_USER")
+            superuser.execute(f"DROP OWNED BY {AURORA_ADMIN}")
+        conn.execute(f"DROP ROLE {AURORA_ADMIN}")
 
 
 STANDIN_LAKE_SQL = """

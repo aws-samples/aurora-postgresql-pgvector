@@ -3,6 +3,7 @@
 The load must stay re-runnable after Lab 4 seeds views and a foreign key on ``products``.
 """
 
+import ast
 import json
 import re
 from decimal import Decimal
@@ -16,8 +17,9 @@ from botocore.exceptions import ClientError
 
 from workshop_common import catalog as shared
 from workshop_common.db import connect
+from workshop_common.lake import ANALYTICS_VIEWS
 from workshop_common.pins import EMBEDDING_MODEL
-from workshop_common.tools.products import run_hybrid
+from workshop_common.tools.products import apply_search_settings, run_hybrid
 
 LAB = "04-mcp-data-agent"
 LAB1 = "01-pgvector-fundamentals"
@@ -52,7 +54,7 @@ INDEXES_NOT_BUILT = (
     "(notebook section 3), and Lab 1, task 3 builds products_embedding_halfvec (notebook section "
     "5). Until then, a vector search reads every row."
 )
-VIEWS = ["customers", "order_items", "order_lines", "order_lines_history", "orders", "products"]
+VIEWS = sorted(ANALYTICS_VIEWS)
 
 
 def load_cell_source() -> str:
@@ -177,6 +179,420 @@ def test_a_failed_load_leaves_the_existing_rows(catalog_db, capsys):
         assert db.execute("SELECT count(*) FROM products").fetchone()[0] == 24
         name = db.execute("SELECT product_name FROM products WHERE id = 'P000'").fetchone()[0]
     assert name == "Product 0"
+
+
+CREATED_INDEX = re.compile(r"CREATE INDEX (?:IF NOT EXISTS )?(\w+)", re.IGNORECASE)
+INDEX_DDL = re.compile(r"(?:CREATE|DROP) INDEX", re.IGNORECASE)
+TIMER = "started = time.perf_counter()"
+
+
+def index_ddl_calls(tree: ast.Module) -> list[tuple[int, str]]:
+    """Return the line and SQL of each call in a cell that creates or drops an index, in order."""
+    found = []
+    for node in ast.walk(tree):
+        argument = node.args[0] if isinstance(node, ast.Call) and node.args else None
+        text = argument.value if isinstance(argument, ast.Constant) else None
+        if isinstance(text, str) and INDEX_DDL.search(text):
+            found.append((node.lineno, text))
+    return sorted(found)
+
+
+def index_cells() -> list[ast.Module]:
+    """Return the parsed code cells of the notebook that create an index, in notebook order."""
+    cells = [c for c in json.loads(NOTEBOOK.read_text())["cells"] if c["cell_type"] == "code"]
+    trees = [ast.parse("".join(cell["source"])) for cell in cells]
+    return [
+        tree for tree in trees
+        if any(CREATED_INDEX.search(text) for _, text in index_ddl_calls(tree))
+    ]
+
+
+def notebook_index_ddl() -> list[str]:
+    """Return the SQL the notebook's index cells run, drops included, in notebook order."""
+    return [text for tree in index_cells() for _, text in index_ddl_calls(tree)]
+
+
+def build_later_sections() -> None:
+    """Run what notebook sections 3, 5 and 6 run: both HNSW index cells, then the full-text column.
+
+    The index statements are the cells' own, so a cell that cannot run twice fails here too.
+    """
+    ddl = notebook_index_ddl()
+    assert [match[1] for match in map(CREATED_INDEX.search, ddl) if match] == [
+        "products_embedding_hnsw",
+        "products_embedding_halfvec",
+    ]
+    assert len(cells_with(("add_search_column(conn)",))) == 1
+    with connect() as db:
+        for statement in ddl:
+            db.execute(statement)
+        shared.add_search_column(db)
+
+
+PLAN_INDEXES = (
+    "products_embedding_hnsw",
+    "products_embedding_halfvec",
+    "products_search_vector_gin",
+)
+LATER_INDEXES = {
+    "products_embedding_halfvec": True,
+    "products_embedding_hnsw": True,
+    "products_pkey": True,
+    "products_search_vector_gin": True,
+}
+
+
+def plan_of(db, statement: str, parameters: tuple = ()) -> str:
+    return "\n".join(row[0] for row in db.execute(f"EXPLAIN {statement}", parameters))
+
+
+def assert_catalog_usable(catalog: pd.DataFrame, vectors: np.ndarray) -> None:
+    """Check that ``products`` holds ``catalog`` and that every later-section index answers."""
+    target = 7
+    with connect() as db:
+        indexes = dict(
+            db.execute(
+                "SELECT c.relname, i.indisvalid FROM pg_index i "
+                "JOIN pg_class c ON c.oid = i.indexrelid "
+                "WHERE i.indrelid = 'products'::regclass"
+            ).fetchall()
+        )
+        names = dict(db.execute("SELECT id, product_name FROM products").fetchall())
+        db.execute("SET enable_seqscan = off")
+        nearest = "SELECT id FROM products ORDER BY embedding <=> %s LIMIT 3"
+        half = (
+            "SELECT id FROM products "
+            "ORDER BY embedding::halfvec(1024) <=> %s::halfvec(1024) LIMIT 3"
+        )
+        words = "SELECT id FROM products WHERE search_vector @@ plainto_tsquery('english', %s)"
+        vector, word = (vectors[target],), (catalog["product_name"][0].split()[0],)
+        plans = [plan_of(db, nearest, vector), plan_of(db, half, vector), plan_of(db, words, word)]
+        found = [db.execute(sql, vector).fetchone()[0] for sql in (nearest, half)]
+        matching = len(db.execute(words, word).fetchall())
+        hybrid = run_hybrid(db, vectors[target], catalog["product_name"][target], 5)[0][0]
+    assert indexes == LATER_INDEXES
+    assert names == dict(zip(catalog["id"], catalog["product_name"]))
+    for plan, index in zip(plans, PLAN_INDEXES):
+        assert index in plan, plan
+    assert found == [catalog["id"][target]] * 2
+    assert matching == len(catalog)
+    assert hybrid == catalog["id"][target]
+
+
+def with_repeated_id(catalog: pd.DataFrame, vectors: np.ndarray):
+    """Return the catalog with product 3 twice: COPY takes it, the upsert refuses it."""
+    repeated = pd.concat([catalog, catalog.iloc[[3]]], ignore_index=True)
+    return repeated, np.vstack([vectors, vectors[3]])
+
+
+def refusing_trigger() -> None:
+    """Make every update of product 20 fail, so the load fails in the upsert, after the drops."""
+    with connect() as db:
+        db.execute(
+            """
+            CREATE FUNCTION refuse_product_20() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'injected failure while updating %', NEW.id; END $$
+            """
+        )
+        db.execute(
+            "CREATE TRIGGER refuse_product_20 BEFORE UPDATE ON products FOR EACH ROW "
+            "WHEN (NEW.id = 'P020') EXECUTE FUNCTION refuse_product_20()"
+        )
+
+
+def remove_refusing_trigger() -> None:
+    with connect() as db:
+        db.execute("DROP TRIGGER IF EXISTS refuse_product_20 ON products")
+        db.execute("DROP FUNCTION IF EXISTS refuse_product_20()")
+
+
+def overflowing_price(catalog, vectors):
+    catalog.loc[2, "price"] = Decimal("1e12")
+    return catalog, vectors
+
+
+def unsendable_price(catalog, vectors):
+    catalog.loc[4, "price"] = "twelve"
+    return catalog, vectors
+
+
+def short_vector(catalog, vectors):
+    rows = list(vectors)
+    rows[5] = rows[5][:1023]
+    return catalog, rows
+
+
+def missing_embedding(catalog, vectors):
+    return catalog, vectors[:-1]
+
+
+def triggered_failure(catalog, vectors):
+    refusing_trigger()
+    return catalog, vectors
+
+
+FAILED_LOADS = {
+    "a price numeric(10, 2) cannot hold, refused by COPY": (
+        overflowing_price,
+        psycopg.errors.NumericValueOutOfRange,
+    ),
+    "a value the client cannot send, mid-COPY": (unsendable_price, TypeError),
+    "a vector with 1023 dimensions, refused by COPY": (short_vector, psycopg.errors.DataException),
+    "one embedding fewer than products": (missing_embedding, ValueError),
+    "a repeated id, refused by the upsert after the drops": (
+        with_repeated_id,
+        psycopg.errors.CardinalityViolation,
+    ),
+    "a trigger that fails the upsert after the drops": (
+        triggered_failure,
+        psycopg.errors.RaiseException,
+    ),
+}
+
+
+@pytest.mark.parametrize("failure", list(FAILED_LOADS))
+def test_a_failed_reload_keeps_the_rows_the_hnsw_and_gin_indexes_and_the_full_text_column(
+    catalog_db, capsys, failure
+):
+    loaded, vectors = synthetic_catalog(30)
+    run_cell(loaded, vectors, capsys)
+    build_later_sections()
+    assert_catalog_usable(loaded, vectors)
+    inject, error = FAILED_LOADS[failure]
+    renamed = loaded.assign(product_name=[f"Broken load {n}" for n in range(30)])
+
+    try:
+        with pytest.raises(error):
+            run_cell(*inject(renamed, vectors[::-1].copy()), capsys)
+    finally:
+        remove_refusing_trigger()
+
+    assert_catalog_usable(loaded, vectors)
+
+
+def test_a_failed_first_load_leaves_no_empty_products_table(catalog_db, capsys):
+    with connect() as db:
+        db.execute("DROP TABLE products")
+    catalog, vectors = with_repeated_id(*synthetic_catalog(5))
+
+    with pytest.raises(psycopg.errors.CardinalityViolation):
+        run_cell(catalog, vectors, capsys)
+
+    with connect() as db:
+        assert db.execute("SELECT to_regclass('products')").fetchone()[0] is None
+
+
+def test_the_notebook_sequence_after_a_failed_reload_loads_again_and_rebuilds_with_lab_4_intact(
+    seeded_reader, capsys
+):
+    first, vectors = synthetic_catalog(30)
+    run_cell(first, vectors, capsys)
+    build_later_sections()
+    before = lab4_state()
+    refusing_trigger()
+    broken = first.assign(product_name=[f"Broken load {n}" for n in range(30)])
+    try:
+        with pytest.raises(psycopg.errors.RaiseException):
+            run_cell(broken, vectors, capsys)
+    finally:
+        remove_refusing_trigger()
+    assert_catalog_usable(first, vectors)
+    assert lab4_state() == before
+    second = first.assign(product_name=[f"Second load {n}" for n in range(30)])
+
+    out = run_cell(second, vectors, capsys)
+
+    assert "Loaded 30 rows: 0 new, 30 updated" in out
+    table = products_table_without_search()
+    assert table["indexes"] == ["products_pkey"] and "search_vector" not in table["columns"]
+    build_later_sections()
+    assert_catalog_usable(second, vectors)
+    assert lab4_state() == before
+
+
+def timer_line(tree: ast.Module) -> int:
+    """Return the line where a cell starts its build timer."""
+    lines = [
+        node.lineno for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and ast.unparse(node) == TIMER
+    ]
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def test_each_index_cell_drops_its_index_before_the_timer_so_it_reruns_and_times_a_full_build():
+    trees = index_cells()
+
+    assert len(trees) == 2
+    for tree in trees:
+        calls = index_ddl_calls(tree)
+        name = CREATED_INDEX.search(calls[-1][1])[1]
+        assert [text for _, text in calls[:-1]] == [f"DROP INDEX IF EXISTS {name}"]
+        assert calls[0][0] < timer_line(tree) < calls[-1][0]
+
+
+def test_after_a_failed_reload_the_index_cells_run_again_and_a_good_reload_builds_once_more(
+    catalog_db, capsys
+):
+    first, vectors = synthetic_catalog(30)
+    run_cell(first, vectors, capsys)
+    build_later_sections()
+    broken = first.assign(product_name=[f"Broken load {n}" for n in range(30)])
+    with pytest.raises(psycopg.errors.CardinalityViolation):
+        run_cell(*with_repeated_id(broken, vectors), capsys)
+
+    build_later_sections()
+
+    assert_catalog_usable(first, vectors)
+    second = first.assign(product_name=[f"Second load {n}" for n in range(30)])
+    assert "Loaded 30 rows: 0 new, 30 updated" in run_cell(second, vectors, capsys)
+    assert products_table_without_search()["indexes"] == ["products_pkey"]
+    build_later_sections()
+    assert_catalog_usable(second, vectors)
+
+
+def notebook_function(name: str) -> ast.FunctionDef:
+    """Return the definition of ``name`` from the notebook's code cells."""
+    cells = [c for c in json.loads(NOTEBOOK.read_text())["cells"] if c["cell_type"] == "code"]
+    found = [
+        node for cell in cells for node in ast.parse("".join(cell["source"])).body
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    ]
+    assert len(found) == 1, name
+    return found[0]
+
+
+def hnsw_cell_plans() -> ast.Module:
+    """Return section 3's cell up to its recall loop: the build and the two plans it prints."""
+    tree = next(
+        tree for tree in index_cells()
+        if "products_embedding_hnsw" in CREATED_INDEX.search(index_ddl_calls(tree)[-1][1])[1]
+    )
+    loop = next(n for n, node in enumerate(tree.body) if isinstance(node, ast.For))
+    return ast.Module(body=[notebook_function("explain"), *tree.body[:loop]], type_ignores=[])
+
+
+def test_a_rerun_of_section_3_prints_the_exact_scan_plan_again(catalog_db, capsys):
+    first, vectors = synthetic_catalog(30)
+    run_cell(first, vectors, capsys)
+    code = compile(hnsw_cell_plans(), "section-3", "exec")
+    printed = []
+    with connect() as db:
+        namespace = {
+            "conn": db, "np": np, "re": re, "time": __import__("time"),
+            "EXACT_SQL": "SELECT id FROM products ORDER BY embedding <=> %s LIMIT 10",
+            "eval_vectors": [vectors[0]],
+        }
+        for _ in range(2):
+            exec(code, namespace)
+            printed.append(capsys.readouterr().out)
+
+    first_run, rerun = (out.split("With sequential scans disabled")[0] for out in printed)
+    assert "Seq Scan on products" in first_run
+    assert rerun.split("\n", 1)[1] == first_run.split("\n", 1)[1]
+
+
+class Statements:
+    """Stands in for a connection and records the SQL run on it."""
+
+    def __init__(self):
+        self.run = []
+
+    def execute(self, sql, *args):
+        self.run.append(sql)
+        return self
+
+
+def test_section_6_names_every_setting_its_printed_query_runs_with(capsys):
+    (cell,) = cells_with(("print(hybrid_sql(negated=True))",))
+    exec(compile(cell, "section-6", "exec"), {"conn": Statements()})
+    printed = " ".join(capsys.readouterr().out.split())
+    settings = Statements()
+    apply_search_settings(settings, None, negated=True)
+
+    assert len(settings.run) == 2
+    assert [statement for statement in settings.run if statement not in printed] == []
+
+
+def test_a_failed_load_in_the_script_says_so_and_keeps_products_and_its_indexes(
+    catalog_db, fake_catalog, load_lab_module, capsys
+):
+    build_later_sections()
+    before = products_table()
+    refusing_trigger()
+
+    try:
+        with pytest.raises(SystemExit) as stop:
+            run_script(load_lab_module, capsys)
+    finally:
+        remove_refusing_trigger()
+
+    assert stop.value.code == 1
+    assert capsys.readouterr().out == (
+        "The load failed: injected failure while updating P020. The products table was not "
+        "changed. Fix the cause, then run this script again.\n"
+    )
+    assert products_table() == before
+    assert before["indexes"] == sorted(LATER_INDEXES)
+
+
+def test_a_load_that_fails_while_analyzing_leaves_products_as_it_was(
+    catalog_db, fake_catalog, load_lab_module, capsys
+):
+    """The script says the table was not changed, so nothing may commit before the last step."""
+    build_later_sections()
+    with connect() as db:
+        db.execute(
+            "CREATE FUNCTION refuse_analyze(id text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS "
+            "$$ BEGIN RAISE EXCEPTION 'injected failure while analyzing %', id; END $$"
+        )
+        db.execute("CREATE STATISTICS refuse_analyze ON (refuse_analyze(id)) FROM products")
+    before = products_table()
+
+    try:
+        with pytest.raises(SystemExit) as stop:
+            load_lab_module(LAB1, "load_products").main()
+    finally:
+        out = capsys.readouterr().out
+        with connect() as db:
+            db.execute("DROP STATISTICS IF EXISTS refuse_analyze")
+            db.execute("DROP FUNCTION IF EXISTS refuse_analyze(text)")
+
+    assert stop.value.code == 1
+    assert out.startswith("The load failed: injected failure while analyzing ")
+    assert "The products table was not changed." in out
+    assert products_table() == before
+
+
+@pytest.mark.usefixtures("aurora_admin", "fake_catalog")
+def test_an_aurora_shaped_admin_loads_the_catalog_again_after_lab_4(
+    load_lab_module, seed_lab4, monkeypatch, capsys
+):
+    """The loader that the products fix names runs as a master user who is not a superuser."""
+    monkeypatch.syspath_prepend(str(LAB_DIR))
+    seed_lab4(load_lab_module(LAB, "seed_orders"))
+    capsys.readouterr()
+
+    printed = run_script(load_lab_module, capsys)
+
+    assert SUMMARY.search(printed)["total"] == "30"
+    with connect() as admin:
+        views = admin.execute(
+            "SELECT table_name FROM information_schema.views WHERE table_schema = 'analytics' "
+            "ORDER BY 1"
+        ).fetchall()
+    assert [row[0] for row in views] == VIEWS
+
+
+def products_table_without_search() -> dict:
+    with connect() as db:
+        columns = db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'products'"
+        ).fetchall()
+        indexes = db.execute(
+            "SELECT indexname FROM pg_indexes WHERE tablename = 'products' ORDER BY 1"
+        ).fetchall()
+    return {"columns": [row[0] for row in columns], "indexes": [row[0] for row in indexes]}
 
 
 def cells_with(markers: tuple[str, ...]) -> list[str]:

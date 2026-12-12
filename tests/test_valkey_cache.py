@@ -7,6 +7,7 @@ tests that use a recording client run anywhere.
 """
 
 import re
+import time
 from pathlib import Path
 
 import fakeredis
@@ -382,3 +383,64 @@ def test_the_index_is_created_once(cache_module, valkey_server):
 
     assert commands.count("FT.CREATE") == 1
     assert [name.decode() for name in valkey_server.execute_command("FT._LIST")] == [INDEX]
+
+
+# --- the Sydney example of the lab guide ---------------------------------------------------------
+
+SYDNEY_AIRPORT = "How do I get from Sydney Airport to the city?"
+OPTIONS = "What are my options for getting from Sydney Airport to the city?"
+REVERSE = "How do I get from the city to Sydney Airport?"
+SYDNEY_ROWS = {
+    OPTIONS: ("0.95", True),
+    "Once I land in Sydney, how do I get downtown?": ("0.73", False),
+    REVERSE: ("0.98", True),
+}
+
+
+def readme_scores() -> dict[str, float]:
+    """Return the README's measured similarity for each question in its table."""
+    readme = (LAB_DIR / "README.md").read_text()
+    rows = [match.groupdict() for match in map(MEASURED_ROW.match, readme.splitlines()) if match]
+    return {row["question"]: float(row["score"]) for row in rows}
+
+
+def test_the_guide_rounds_the_readmes_measured_sydney_scores_to_0_73_0_95_and_0_98():
+    measured = readme_scores()
+
+    assert {question: f"{measured[question]:.2f}" for question in SYDNEY_ROWS} == {
+        question: shown for question, (shown, _) in SYDNEY_ROWS.items()
+    }
+
+
+def test_on_a_real_cluster_the_sydney_scores_hit_and_miss_by_similarity_alone(
+    cache_module, valkey_server, monkeypatch
+):
+    """Vectors built to the README's Titan V2 scores; the trip check is the app's, not this."""
+    measured = readme_scores()
+    vectors = {SYDNEY_AIRPORT: mixed(1.0)}
+    for axis, question in enumerate(SYDNEY_ROWS, start=2):
+        vectors[question] = mixed(measured[question], axis=axis)
+    monkeypatch.setattr(cache_module, "embed", vectors.__getitem__)
+    cache = cache_module.SemanticCache(valkey_server)
+    cache.store(SYDNEY_AIRPORT, "Take the airport train to Central.")
+
+    found = {question: cache.lookup(question) for question in SYDNEY_ROWS}
+
+    assert cache.threshold == cache_module.DEFAULT_THRESHOLD == 0.90
+    for question, (shown, hit) in SYDNEY_ROWS.items():
+        assert (f"{found[question].similarity:.2f}", found[question].hit) == (shown, hit)
+    assert found[REVERSE].similarity > found[OPTIONS].similarity, (
+        "no threshold may keep the paraphrase and refuse the reverse trip"
+    )
+
+
+def test_on_a_real_cluster_an_expired_answer_is_no_longer_found(cache_module, valkey_server):
+    cache = cache_module.SemanticCache(valkey_server, ttl_seconds=1)
+    key = cache.store(QUESTION, "Take the train.")
+
+    deadline = time.monotonic() + 5
+    while valkey_server.exists(key) and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+    assert not valkey_server.exists(key)
+    assert cache.lookup(PARAPHRASE).similarity is None

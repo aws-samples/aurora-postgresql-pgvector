@@ -9,11 +9,11 @@ from unittest.mock import MagicMock, call
 
 import pytest
 from botocore.exceptions import ClientError
-from conftest import ChatAgent, add_message, said
+from conftest import LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN, ChatAgent, add_message, said
 from strands import Agent, tool
 from strands.hooks import HookRegistry
 
-from workshop_common import streamlit_chat
+from workshop_common import redaction, streamlit_chat
 from workshop_common.pins import CLAUDE_SONNET
 
 LAB = "04-mcp-data-agent"
@@ -146,6 +146,39 @@ def test_the_app_shows_a_refused_server_start_as_one_error_and_recovers_on_rerun
     assert lab.app.st.session_state["agent"] is fixed
 
 
+CLUSTER_ARN = "arn:aws:rds:us-east-2:123456789012:cluster:apgpg-cluster"
+SECRET_ARN = "arn:aws:secretsmanager:us-east-2:123456789012:secret:mcp-reader-AbC123"
+LOGIN_FAILURE = {"error": LIBPQ_FAILURE, "fix": f"Check {CLUSTER_ARN} and {SECRET_ARN}."}
+
+
+def test_a_start_error_hides_the_host_its_address_and_the_user_but_keeps_the_arns(
+    lab, monkeypatch
+):
+    """As in Lab 6: an ARN is not a login detail, and the participant may need to fix it."""
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", SECRET_ARN)
+    monkeypatch.setattr(lab.app, "start_agent", lambda: LOGIN_FAILURE)
+
+    assert lab.app.current_agent() is None
+    assert lab.app.st.error.call_args.args[0] == (
+        f"{LIBPQ_FAILURE_SHOWN}\n\n{LOGIN_FAILURE['fix']}"
+    )
+
+
+def test_the_cli_start_error_hides_the_host_its_address_and_the_user_but_keeps_the_arns(
+    lab, monkeypatch
+):
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", SECRET_ARN)
+    monkeypatch.setattr(lab.agent, "start_agent", lambda: LOGIN_FAILURE)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "a question"])
+
+    with pytest.raises(SystemExit) as stopped:
+        lab.agent.main()
+
+    assert stopped.value.code == f"{LIBPQ_FAILURE_SHOWN}\n{LOGIN_FAILURE['fix']}"
+
+
 def test_main_stops_after_the_error_without_drawing_the_chat(lab, monkeypatch):
     monkeypatch.setattr(lab.app, "start_agent", lambda: {"error": "x", "fix": "y"})
 
@@ -188,7 +221,7 @@ def test_each_step_shows_the_sql_statement_then_the_rows(lab, expander_labels):
     assert expander_labels(lab.app.st) == [
         (
             ":gray[1] `run_query` :gray[SELECT category, sum(line\\_revenue) FROM "
-            "analytics.order\\_lines GROUP BY...] :blue-badge[live] :blue-badge[1 row] "
+            "analytics.order\\_lines GROUP BY...] :blue-badge[names live views] :blue-badge[1 row] "
             ":gray[412 ms]",
             True,
         ),
@@ -254,9 +287,9 @@ def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab, exp
     lab.app.show_tool_calls(calls)
 
     shown = [label for label, _ in expander_labels(lab.app.st)]
-    assert shown[0].endswith(":blue-badge[live] :blue-badge[1 row]")
-    assert shown[1].endswith(":violet-badge[lake] :blue-badge[1 row]")
-    assert shown[2].endswith(":gray-badge[live + lake] :blue-badge[2 rows]")
+    assert shown[0].endswith(":blue-badge[names live views] :blue-badge[1 row]")
+    assert shown[1].endswith(":violet-badge[names lake views] :blue-badge[1 row]")
+    assert shown[2].endswith(":gray-badge[names live + lake views] :blue-badge[2 rows]")
     assert shown[3] == (
         ":gray[4] `get_table_schema` :gray[analytics.order\\_lines\\_history] :blue-badge[7 rows]"
     )
@@ -273,10 +306,34 @@ def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab, expande
     lab.app.show_tool_calls([found])
 
     assert expander_labels(lab.app.st)[0][0].endswith(
-        ":blue-badge[live] :red-badge[error\\: permission denied for view orders]"
+        ":blue-badge[names live views] :red-badge[error\\: permission denied for view orders]"
     )
     lab.app.st.error.assert_called_once_with("permission denied for view orders")
     lab.app.st.dataframe.assert_not_called()
+
+
+def test_a_step_hides_the_connection_values_but_the_agents_call_keeps_them(lab):
+    lab.agent.build_agent([run_query], CONNECTION)
+    arguments = {"sql": "SELECT 1", **CONNECTION}
+    unreachable = f"could not reach {CONNECTION['db_endpoint']}"
+    found = {
+        "name": "run_query",
+        "input": arguments,
+        "result": {"error": unreachable},
+        "outcome": f"error: {unreachable}",
+    }
+
+    lab.app.show_tool_calls([found])
+
+    st = lab.app.st
+    for value in (CONNECTION["db_endpoint"], CONNECTION["cluster_identifier"]):
+        assert value not in str(st.mock_calls)
+    st.json.assert_called_once_with(
+        {"input": {"sql": "SELECT 1"}, "result": {"error": "could not reach <db_endpoint>"}},
+        expanded=False,
+    )
+    st.error.assert_called_once_with("could not reach <db_endpoint>")
+    assert found["input"] == {"sql": "SELECT 1", **CONNECTION}
 
 
 def test_a_submitted_question_is_answered_with_the_input_disabled(lab, monkeypatch):
@@ -334,6 +391,78 @@ def test_the_app_stores_each_mcp_result_as_rows_and_counts_them(lab):
     assert text == "Two regions."
     assert calls[0]["result"] == {"rows": [{"region": "west"}, {"region": "east"}]}
     assert calls[0]["outcome"] == "2 rows"
+
+
+class EndpointAgent:
+    """Streams an answer that names the cluster endpoint, in three pieces that split it."""
+
+    PIECES = ("Connected to apgpg-clu", "ster.cluster-x.us-east-2", ".rds.amazonaws.com today.")
+
+    def __init__(self):
+        self.hooks = HookRegistry()
+
+    async def stream_async(self, question):
+        for piece in self.PIECES:
+            yield {"data": piece}
+
+
+def test_the_answer_hides_the_cluster_endpoint_even_while_it_streams(lab):
+    assert "".join(EndpointAgent.PIECES) == f"Connected to {CONNECTION['db_endpoint']} today."
+    lab.agent.build_agent([run_query], CONNECTION)
+    answer = MagicMock()
+
+    text, _ = asyncio.run(lab.app.stream_answer(EndpointAgent(), "q", MagicMock(), answer))
+
+    assert text == "Connected to <db_endpoint> today."
+    assert [c.args[0] for c in answer.mock_calls if c[0] in ("stream", "markdown")] == [
+        "Connected to ",
+        "Connected to ",
+        "Connected to <db_endpoint> today.",
+        "Connected to <db_endpoint> today.",
+    ]
+
+
+def test_each_streamed_prefix_extends_the_last_and_never_shows_part_of_a_hidden_value(
+    monkeypatch,
+):
+    """``AnswerPrinter`` prints only what is new, so each result must start with the last."""
+    endpoint = CONNECTION["db_endpoint"]
+    monkeypatch.setenv("DB_CLUSTER_ARN", CLUSTER_ARN)
+    monkeypatch.setenv("MCP_READER_SECRET_ARN", SECRET_ARN)
+    redaction.hide("db_endpoint", endpoint)
+    answer = (
+        f"The cluster {CLUSTER_ARN} answers on {endpoint} with the secret {SECRET_ARN}. "
+        f"Again: {SECRET_ARN}, {endpoint} and {CLUSTER_ARN}"
+    )
+
+    frames = [redaction.redacted_so_far(answer[:end]) for end in range(len(answer) + 1)]
+    finished = redaction.redacted(answer)
+
+    for before, after in zip(frames, [*frames[1:], finished]):
+        assert after.startswith(before), (before, after)
+    for frame in frames:
+        for value in (CLUSTER_ARN, SECRET_ARN, endpoint):
+            assert value[:8] not in frame, frame
+    assert finished == (
+        "The cluster <DB_CLUSTER_ARN> answers on <db_endpoint> with the secret "
+        "<MCP_READER_SECRET_ARN>. Again: <MCP_READER_SECRET_ARN>, <db_endpoint> and "
+        "<DB_CLUSTER_ARN>"
+    )
+
+
+def test_a_failed_answer_hides_the_cluster_endpoint_in_the_error(lab):
+    lab.agent.build_agent([run_query], CONNECTION)
+
+    async def fail(agent_arg, question, calls_box, answer_box):
+        raise RuntimeError(f"the MCP server lost {CONNECTION['db_endpoint']}")
+
+    lab.app.stream_answer = fail
+
+    lab.app.ask(ChatAgent(), "q", [])
+
+    shown = "The answer failed: the MCP server lost <db_endpoint>."
+    assert lab.app.st.error.call_args.args[0].startswith(shown)
+    assert lab.app.st.session_state[streamlit_chat.FAILED_KEY]["error"].startswith(shown)
 
 
 def test_a_failed_answer_shows_the_error_and_removes_the_unanswered_turn(lab):
@@ -403,6 +532,47 @@ def test_the_cli_streams_the_answer_then_the_sql_with_no_result_for_an_unanswere
         'tool: get_table_schema("") -> no result',
     ]
     assert agent.cleanups == 1, "the MCP server must be stopped once the question ends"
+
+
+def test_the_cli_hides_the_cluster_endpoint_in_the_answer_it_streams(
+    lab, monkeypatch, capsys, command_line_agent
+):
+    agent = command_line_agent([], f"Connected to {CONNECTION['db_endpoint']}, as a")
+
+    def start():
+        lab.agent.build_agent([run_query], CONNECTION)
+        return agent
+
+    monkeypatch.setattr(lab.agent, "start_agent", start)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "a question"])
+
+    lab.agent.main()
+
+    assert capsys.readouterr().out.splitlines() == ["Connected to <db_endpoint>, as a", ""]
+
+
+def test_the_cli_tool_line_hides_the_cluster_endpoint_in_an_error(
+    lab, monkeypatch, capsys, command_line_agent
+):
+    use = {"toolUse": {"toolUseId": "a", "name": "run_query", "input": {"sql": "SELECT 1"}}}
+    unreachable = f'{{"error": "could not reach {CONNECTION['db_endpoint']}"}}'
+    result = {"toolResult": {"toolUseId": "a", "content": [{"text": unreachable}]}}
+    agent = command_line_agent(
+        [{"role": "assistant", "content": [use]}, {"role": "user", "content": [result]}], "done"
+    )
+
+    def start():
+        lab.agent.build_agent([run_query], CONNECTION)
+        return agent
+
+    monkeypatch.setattr(lab.agent, "start_agent", start)
+    monkeypatch.setattr(sys, "argv", ["agent.py", "a question"])
+
+    lab.agent.main()
+
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        'tool: run_query("SELECT 1") -> error: could not reach <db_endpoint>'
+    )
 
 
 def model_access_refused():

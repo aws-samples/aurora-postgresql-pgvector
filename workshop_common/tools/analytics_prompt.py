@@ -1,8 +1,11 @@
 """The lab 4 analytics agent's instructions, shared with lab 6's analytics specialist.
 
 ``SYSTEM_PROMPT`` tells the agent which views it may query and how to read the two sources of
-orders. ``CONNECTION_PROMPT`` repeats the connection values the MCP server needs in every call.
+orders. ``CONNECTION_PROMPT`` repeats the connection values the MCP server needs in every call,
+whose names are ``CONNECTION_ARGUMENTS``.
 """
+
+from string import Formatter
 
 SYSTEM_PROMPT = """You answer analytics questions about an online store. The data is synthetic.
 You work by running read-only SQL through your tools.
@@ -49,3 +52,8 @@ Pass these values in every tool call. They name the database connection the serv
 - cluster_identifier: {cluster_identifier}
 - db_endpoint: {db_endpoint}
 - database: {database}"""
+# The arguments the model repeats in every MCP call: they name the cluster and its endpoint, and
+# what a participant sees of a call leaves them out.
+CONNECTION_ARGUMENTS = frozenset(
+    field for _, field, _, _ in Formatter().parse(CONNECTION_PROMPT) if field
+)

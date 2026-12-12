@@ -2,11 +2,14 @@
 
 import collections
 import re
+import sys
 import zlib
 from pathlib import Path
 
 import numpy as np
+import psycopg
 import pytest
+from conftest import LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN
 
 from workshop_common.db import connect
 from workshop_common.tools import travel
@@ -362,6 +365,37 @@ def test_a_bad_row_names_the_file_the_line_and_the_problem(loader, tmp_path, tex
 
     with pytest.raises(ValueError, match=re.escape(f"travel.csv {problem}")):
         loader.read_rows(bad)
+
+
+def test_the_loader_hides_the_host_its_address_and_the_user_of_a_failed_connection(
+    loader, monkeypatch, capsys
+):
+    def refuse():
+        raise psycopg.OperationalError(LIBPQ_FAILURE)
+
+    monkeypatch.setattr(loader, "connect", refuse)
+    monkeypatch.setattr(sys, "argv", ["load_travel_knowledge_base.py"])
+
+    with pytest.raises(SystemExit) as stopped:
+        loader.main()
+
+    assert stopped.value.code == 1
+    assert capsys.readouterr().err == f"Could not reach the database: {LIBPQ_FAILURE_SHOWN}\n"
+
+
+def test_the_loader_says_the_database_settings_are_missing_without_a_traceback(
+    loader, monkeypatch, capsys
+):
+    monkeypatch.delenv("PGHOST", raising=False)
+    monkeypatch.setattr(sys, "argv", ["load_travel_knowledge_base.py"])
+
+    with pytest.raises(SystemExit) as stopped:
+        loader.main()
+
+    err = capsys.readouterr().err
+    assert stopped.value.code == 1
+    assert "PGHOST is not set" in err
+    assert "Could not reach the database" not in err
 
 
 def stored_ids(db):

@@ -65,6 +65,10 @@ After task 3, with `KB_ID` exported, every line is ✅:
 Ready for Lab 2.
 ```
 
+The Knowledge Base line checks only that `KB_ID` looks like a Knowledge Base ID, so the check
+stays quick. The separate retrieval check in [Add the Knowledge Base](#add-the-knowledge-base)
+proves that the Knowledge Base answers from the release notes.
+
 `KB_ID` lives only in the terminal where you set it. When it is not set, the check lists the
 Knowledge Bases in your Region. The Knowledge Base line waits with ⏳ only when none is named
 `aurora-pg-demo-kb`. When one is, the line is ⚠️ and says that the Knowledge Base exists but
@@ -117,13 +121,52 @@ the database settings and the Region.
 ### Add the Knowledge Base
 
 In tasks 2 and 3 of the workshop guide you prepare Aurora and the bucket, create the Knowledge
-Base `aurora-pg-demo-kb`, and upload the PostgreSQL 16 release notes
-(`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket. Then set its ID in the terminal that
-starts the agent or the app, looked up by the Knowledge Base's name, and ask a question that only
-the release notes answer:
+Base `aurora-pg-demo-kb`, upload the PostgreSQL 16 release notes
+(`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket and sync it. Then set its ID in the
+terminal that starts the agent or the app, looked up by the Knowledge Base's name, and check that
+it answers from the release notes:
 
 ```bash
 export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]")
+uv run python -m workshop_common.tools.kb
+```
+
+The retrieval check runs four steps in order and stops at the first that fails, with its fix:
+
+1. Exactly one Knowledge Base in the Region is named `aurora-pg-demo-kb`, and `KB_ID` selects it.
+2. It belongs to this stack: it uses the service role
+   `AmazonBedrockExecutionRoleForKnowledgeBase_pgvector`, the cluster in `DB_CLUSTER_ARN` and the
+   table `public.bedrock_kb`. If a Knowledge Base of that name belongs to another stack or
+   project, do not reuse it.
+3. The latest sync of the data source `kb-s3-data-source` is `COMPLETE`, scanned at least one
+   document and failed none.
+4. The lab's question retrieves a passage from the PostgreSQL 16 release notes in the stack's
+   bucket, `s3://knowledgebase-<account-id>/postgresql-16-US.pdf`, that names a `VACUUM` option
+   new in PostgreSQL 16: `BUFFER_USAGE_LIMIT`, `PROCESS_MAIN`, `SKIP_DATABASE_STATS` or
+   `ONLY_DATABASE_STATS`.
+
+When every step passes, it prints these lines, with your Region, ID, account and one of the
+options, and exits with 0:
+
+```text
+Checking aurora-pg-demo-kb in us-west-2 with the Lab 2 question "Which VACUUM options are new in PostgreSQL 16?"
+✅ Knowledge Base: aurora-pg-demo-kb is KB_ID <your KB_ID>.
+✅ Owner: it uses this stack's service role, the cluster in DB_CLUSTER_ARN and public.bedrock_kb.
+✅ Sync: the latest sync of kb-s3-data-source is COMPLETE: 1 scanned, 0 failed.
+✅ Retrieval: a passage from s3://knowledgebase-<account-id>/postgresql-16-US.pdf names SKIP_DATABASE_STATS.
+The Knowledge Base answers the Lab 2 question from the PostgreSQL 16 release notes.
+```
+
+A Knowledge Base that is not `ACTIVE`, an empty result, a sync that failed or is still running,
+passages from another file or bucket, or release-notes passages that name no option each give a
+❌ line with its own fix, and the check exits with 1. A Knowledge Base that is still `CREATING`
+or `UPDATING` only needs a wait. The check only reads: it calls `ListKnowledgeBases`,
+`GetKnowledgeBase`, `ListDataSources`, `ListIngestionJobs` and `Retrieve`, so your role needs those
+`bedrock:` permissions.
+
+Then ask the agent the same question that only the release notes answer:
+
+```bash
 uv run python 02-agentic-rag/agent.py --kb "Which VACUUM options are new in PostgreSQL 16?"
 ```
 
@@ -211,7 +254,7 @@ so a failure leaves the previous rows in place.
 | `app.py` | Streamlit chat that shows each tool call |
 | `env.example` | The environment variables the lab reads, for use outside the workshop |
 | `../workshop_common/tools/rag.py` | The `search_documents` tool |
-| `../workshop_common/tools/kb.py` | The `retrieve_from_knowledge_base` tool |
+| `../workshop_common/tools/kb.py` | The `retrieve_from_knowledge_base` tool, and the retrieval check run as `python -m workshop_common.tools.kb` |
 
 ## Clean up
 

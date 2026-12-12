@@ -10,8 +10,9 @@ Valkey, as in Lab 5.
 You ask in one chat, for example "Recommend a jigsaw puzzle for an adult, explain how Aurora fails
 over, and tell me which category earned the most in 2026". The orchestrator asks the catalog
 specialist for the puzzle, the knowledge specialist for failover and the analytics specialist for
-the revenue, then answers with the sources of each part. A trace under every answer shows which
-specialists ran, which tools each of them called, and what the turn cost.
+the revenue, then answers and cites what each specialist's answer named. A trace under every
+answer shows which specialists ran, which tools each of them called, what each answer cites, and
+what the turn cost.
 
 ```mermaid
 flowchart LR
@@ -31,8 +32,9 @@ flowchart LR
 
 - How to make an agent a tool of another agent.
 - How an orchestrator splits a question across specialists and combines their answers with their
-  sources.
+  citations.
 - How to read a trace of which specialists and tools ran, and what a turn cost.
+- How to tell a result that a search returned from a source that an answer cites.
 - How an assistant keeps answering when one of its parts is missing.
 
 ## Prerequisites
@@ -90,16 +92,17 @@ Run every command from the repository root. In the workshop's Code Editor, termi
 step 3 also uses the documents from Lab 2, task 1.
 
 1. **Ask one catalog question (10 minutes).** The command prints the memory in use and the
-   answer as the model writes it, then each specialist call with its tool calls and sources,
-   and the turn's cost:
+   answer as the model writes it, then each specialist call with its tool calls and what its
+   answer cites, and the turn's cost:
 
    ```bash
    uv run python 06-capstone-multi-agent/orchestrator.py --session demo \
      "Which robot kits do you sell, and which suits a beginner who wants to learn to code?"
    ```
 
-   Read the trace: one `ask_catalog` call, its `search_products` calls, and the products it
-   found as sources.
+   Read the trace: one `ask_catalog` call and its `search_products` calls. A `cited:` line
+   names a product that the specialist's answer gives by ID. A `retrieved, not cited:` line is
+   another product from the top five of a search, which the answer did not use.
 
    If the memory line says `Memory: Valkey at <endpoint>`, run a follow-up in the same session:
 
@@ -119,14 +122,15 @@ step 3 also uses the documents from Lab 2, task 1.
    ```
 
    The sidebar says which memory is in use. Each answer lists the specialist calls. Open one to
-   see its tool calls, its sources and its answer. The last line is the turn's time and the
-   orchestrator's token usage.
+   see its tool calls, **Cited in the answer**, **Retrieved, not cited** and its answer. The last
+   line is the turn's time and the orchestrator's token usage.
 
 3. **Ask a question that needs two specialists (15 minutes).** Ask "Recommend a jigsaw puzzle
    for an adult and explain how Amazon Aurora handles failover." The orchestrator calls
    `ask_catalog` and `ask_knowledge` in the same step, even after the robot kit question in the
    same session. Compare the two calls in the trace, then check that the answer names the
-   specialist each fact came from and cites its sources.
+   specialist each fact came from, and that each product or passage it cites is under **Cited
+   in the answer** in that specialist's step.
 
 4. **Break a prerequisite on purpose (10 minutes).** Stop the app with Ctrl-C. In the same
    terminal, remove the database host and start the app again:
@@ -140,7 +144,11 @@ step 3 also uses the documents from Lab 2, task 1.
    `PGHOST is not set, so the database settings are missing` and its `fix`, and the
    orchestrator relays both. A question about a lab you have not done fails the same way, and
    the orchestrator still answers the parts that other specialists could answer. To restore the
-   setting, stop the app, run `source ~/.workshop/pg-env.sh` and start the app again.
+   setting, stop the app, run `source ~/.workshop/pg-env.sh` and start the app again. The app
+   starts a new conversation. Ask the robot kit question again: `ask_catalog` shows a
+   `search_products` call and cites the kit it recommends. With `orchestrator.py`, retry with a
+   new `--session`: the same session restores the failed turn, and the orchestrator can repeat
+   the earlier error instead of asking again.
 
 The exit codes of `orchestrator.py` are those of Lab 5's `agent.py`: 2 for a wrong command, 3
 when Valkey fails during the question, 4 when the saved conversation cannot be loaded, 130 for
@@ -219,9 +227,16 @@ in that specialist's answer.
   specialist then searches the Knowledge Base next to the documents in Aurora.
 - **Ask for numbers.** With Lab 4 done, ask "Which category earned the most in 2026, and how
   does that compare with 2025?" The analytics specialist writes SQL over the live orders and
-  the data lake. Read its sources: `analytics: live`, `lake` or `live + lake`.
-- **Read the sources critically.** A search returns its best five results as sources, even when
-  fewer answer the question. Find a case where a source does not support the answer.
+  the data lake. Each query that returned rows is a candidate such as
+  `query 2: 12 rows, names live + lake views`, and it is cited when the answer shows that
+  exact query in a fenced SQL block. A query that is only the start of the one shown, such
+  as the same query without its `ORDER BY`, is not cited.
+  The views come from the names in the SQL text, with comments and quoted text left out. They
+  hint at the data the query read. Read the SQL to see what produced each figure.
+- **Read the citations critically.** A search keeps its best five results as candidates, even
+  when fewer answer the question, and a candidate supports nothing until the answer cites it. A
+  citation only says where to look. Find a case where a cited product or passage does not
+  support the claim next to it.
 - **Change a specialist.** Edit its prompt in `specialists.py` and compare the traces.
 
 ### On your own machine
@@ -239,18 +254,27 @@ Claude Haiku 5.5, gives it only its own tools, asks it the question, and
 returns:
 
 ```python
-{"answer": str, "tool_calls": [{"name", "input", "outcome"}], "sources": [str]}
+{"answer": str, "tool_calls": [{"name", "input", "outcome"}],
+ "cited": [str], "candidates": [str]}
 ```
 
 The specialist does not see the conversation, so the orchestrator writes each question in full.
-`sources` lists the best five results of each search, as `product <id>: <name>`,
-`<file>, chunk <n>`, a Knowledge Base document URI, or `analytics: live`, `lake` or
-`live + lake`.
+`candidates` lists what the tools found: the best five results of each search, as
+`product <id>: <name>`, `<file>, chunk <n>` or a Knowledge Base document URI, and each SQL
+statement that returned rows, as `query <n>: <rows>, names live views` (or `lake views`,
+`live + lake views`, `no analytics view`). `<n>` counts the specialist's `run_query` calls in
+order, failed and empty ones included, so `query 2` is its second `run_query` call. A failed or
+empty query is not a candidate.
+`cited` lists the results that the specialist's answer names, from any rank: a product ID, a
+file with its chunk number, a document URI, each as a whole name, or the exact SQL of a query in
+a fenced block. A citation says where
+to look. It does not prove the claim, and the views a query names are a hint about the data it
+read, not proof of which rows gave a figure.
 
 The orchestrator runs on Claude Sonnet 5.5, and the specialists run on Claude Haiku 5.5. Both
 model IDs are in `workshop_common/pins.py`, and `agent_model()` builds every model. No agent sets
 sampling parameters. The orchestrator calls independent specialists in the same step. It cites
-each specialist's sources and relays a specialist's error.
+what each specialist cites and relays a specialist's error.
 
 When a specialist cannot run because something it needs is missing, it returns the tool's own
 `{"error", "fix"}`, whose fix is for the failure that happened. Missing database settings give
@@ -272,8 +296,17 @@ command ends, and Ctrl-C stops it and exits with status 130.
 
 The trace comes from the orchestrator's messages and from `AgentResult.metrics`:
 
-- Each `ask_*` call shows the question, the specialist's tool calls with their outcome, its
-  sources and its answer.
+- Each `ask_*` call shows the question, the specialist's tool calls with their outcome, what its
+  answer cites, its other candidates and its answer. A search that found more than five results
+  says so in its outcome, such as `12 results, top 5 kept as candidates`.
+- Tool inputs leave out the connection values that the analytics specialist passes to the MCP
+  server in every call. In the tool calls and the answers, the database host, the cluster
+  endpoint and ARN, and the reader's secret ARN show as `<PGHOST>`, `<db_endpoint>`,
+  `<DB_CLUSTER_ARN>` and `<MCP_READER_SECRET_ARN>`. The orchestrator's model and the Valkey
+  memory get each result as the trace shows it.
+- When a specialist cannot start, or a prerequisite is missing, its error hides the database
+  host, the endpoint, its address and the user, and shows the ARNs as they are, so a wrong
+  `DB_CLUSTER_ARN` can be read and fixed.
 - The turn line shows the time of the orchestrator's event loop cycles, which includes the
   specialists' time, the number of orchestrator model calls, and the orchestrator's input,
   cached and output tokens. The specialists' Haiku tokens are not counted.
@@ -301,8 +334,9 @@ The tools and the memory come from the earlier labs and are not copied:
 uv run pytest tests/test_capstone.py
 ```
 
-The tests need no AWS access and no database: the models are scripted, the search tools are
-stubs and the MCP server is a stub tool provider.
+The tests need no AWS access: the models are scripted, the search tools are stubs and the MCP
+server is a stub tool provider. The tests that read a real `products` or `rag.documents` table
+need PostgreSQL with pgvector (`PGHOST`) and skip without it.
 
 ## Clean up
 

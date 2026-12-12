@@ -9,7 +9,13 @@ import pytest
 from workshop_common.bedrock import CREDENTIALS_FIX
 from workshop_common.catalog import NOT_LAB_1_TABLE
 from workshop_common.db import CONNECT_FIX, SETTINGS_FIX
-from workshop_common.tools.analytics import NOT_SEEDED, SEED_FIX, SETUP_FIX
+from workshop_common.tools.analytics import (
+    HISTORY_TIMEOUT,
+    HISTORY_VIEW,
+    NOT_SEEDED,
+    SEED_FIX,
+    SETUP_FIX,
+)
 from workshop_common.tools.kb import EXPORT_KB_ID
 from workshop_common.tools.products import HNSW_EF_SEARCH, NOT_LAB_1_FIX, PRODUCTS_FIX
 from workshop_common.tools.rag import DOCUMENTS_FIX
@@ -60,6 +66,27 @@ def test_the_lab_1_text_states_the_ef_search_the_tool_sets():
 
     assert len(stated) == 3, stated
     assert set(stated) == {str(HNSW_EF_SEARCH)}
+
+
+def test_the_lab_1_text_never_has_a_workshop_participant_set_or_reload_pgpassword():
+    """libpq finds the password on its own, so no Lab 1 text has a participant handle PGPASSWORD.
+
+    The intro says only what is true both while the workshop box still exports PGPASSWORD and
+    once it keeps the password in ``~/.pgpass`` alone.
+    """
+    notebook = json.loads(
+        (REPO / "01-pgvector-fundamentals/pgvector-fundamentals.ipynb").read_text(encoding="utf-8")
+    )
+    intro = " ".join("".join(notebook["cells"][0]["source"]).split())
+    readme = (REPO / "01-pgvector-fundamentals/README.md").read_text(encoding="utf-8")
+    workshop_box_fix = CONNECT_FIX.split(" On a laptop, ")[0]
+
+    assert "PGPASSWORD" not in intro
+    assert "libpq finds the password on its own" in intro
+    assert "the password from `~/.pgpass`" not in intro
+    assert "PGPASSWORD" not in readme
+    assert "PGPASSWORD" not in workshop_box_fix
+    assert "reload the database settings" in workshop_box_fix
 
 
 # AmazonBedrockFullAccess (v11) grants these, only through Amazon Bedrock:
@@ -163,3 +190,13 @@ def test_the_readmes_state_how_long_an_unreachable_cache_takes_to_give_up():
     assert f"does not answer at all can take up to {memory} seconds to give up." in lab_6
     assert f"up to {CONNECT_TIMEOUT_SECONDS} seconds to connect to each" in lab_6
     assert f"adds up to {READ_TIMEOUT_SECONDS} seconds." in lab_6
+
+
+def test_the_lab_checks_page_states_the_bounded_history_read_and_the_retrieval_step():
+    """The Lab 4 and 6 check reads one history row; the KB_ID line checks only the form."""
+    text = " ".join((REPO / "docs/lab-checks.md").read_text(encoding="utf-8").split())
+    seconds = re.fullmatch(r"(\d+)s", HISTORY_TIMEOUT)[1]
+
+    assert f"reads one row of `{HISTORY_VIEW}` with a {seconds} second timeout" in text
+    assert "A set `KB_ID` is checked for its form only" in text
+    assert "`uv run python -m workshop_common.tools.kb`" in text

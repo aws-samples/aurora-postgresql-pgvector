@@ -5,11 +5,16 @@ loading the knowledge base:
 
     uv run streamlit run 05-valkey-cache-memory/app.py
 
-Each question first goes to the semantic cache in Valkey. A similar earlier question is a hit and
-its stored answer appears at once. Otherwise the agent answers, and its final text is stored.
-Every turn starts with the cache check as step 1, with its outcome, similarity and latency, and
-ends with the agent's time when the agent answered. The agent keeps its conversation in Valkey
-under the session ID shown in the sidebar.
+A question that stands on its own first goes to the semantic cache in Valkey, which every session
+shares. Titan embeds it, and a similar earlier question is a hit: its stored answer appears at
+once, without a call to Claude. Otherwise the agent answers, and its final text is stored. A
+question that depends on the conversation or on the traveler skips the shared cache, and after a
+question about the traveler so does every later turn of that conversation, lookup and store (see
+``reuse.py``). With the trip check on, which is the default, a hit for another trip is not
+reused; turning it off shows the lab's unsafe teaching example. Every turn starts with the cache
+check as step 1, with its outcome, similarity and latency, and ends with the agent's time when the
+agent answered. The agent keeps its conversation in Valkey under the session ID shown in the
+sidebar.
 """
 
 import logging
@@ -26,6 +31,14 @@ from valkey.exceptions import ResponseError
 
 from agent import build_agent
 from cache import DEFAULT_THRESHOLD, LookupResult, SemanticCache
+from reuse import (
+    SKIPPED_QUESTION,
+    about_you,
+    conversation_problem,
+    reuse_problem,
+    shared_cache_problem,
+    trip,
+)
 from workshop_common import streamlit_chat, streamlit_ui
 from workshop_common.bedrock import AwsFailure, aws_failure
 from workshop_common.streamlit_ui import DISTANCE_HELP
@@ -47,8 +60,26 @@ RUNNING = {"search_travel_knowledge": ("Searching travel knowledge", "query")}
 PAGE_TITLE = "Semantic cache and agent memory"
 TITLE = "Semantic cache and agent memory with Valkey"
 CAPTION = (
-    "A semantic cache in Valkey answers similar questions without the model, "
+    "A semantic cache in Valkey answers similar questions without calling Claude, "
     "and the agent keeps its memory in Valkey."
+)
+CACHE_HELP = (
+    "Titan embeds each question and Valkey finds the nearest stored one. Similarity "
+    f"{DEFAULT_THRESHOLD:.2f} or more is a hit, which skips Claude. Every session shares these "
+    "answers, so a question that depends on the conversation or on you skips the cache."
+)
+TRIP_CHECK_KEY = "trip_check"
+# Set once a turn about the traveler has its answer; New conversation clears it.
+PERSONAL_TURN_KEY = "personal_turn"
+TRIP_CHECK_LABEL = "Check the trip before reusing directions"
+TRIP_CHECK_HELP = (
+    "Off is the lab's unsafe teaching example: a hit reuses directions by similarity alone, "
+    "even for the opposite trip."
+)
+SKIPPED_HELP = (
+    "Every session shares the cache, so this question went straight to the agent, which has "
+    "this conversation. The cache made no embedding for this question, and the answer is not "
+    "stored."
 )
 MODEL_LINE = f"Model: {CLAUDE_HAIKU}. Embeddings: {EMBEDDING_MODEL}."
 SIMILARITY_HELP = "Cosine similarity from Valkey vector search, higher is closer"
@@ -115,10 +146,12 @@ def current_agent():
 def new_conversation() -> None:
     """Forget the current conversation: new session ID, new agent, empty transcript.
 
-    A turn that failed is forgotten too, so its question and error do not show in the new one.
+    A turn that failed is forgotten too, so its question and error do not show in the new one,
+    and so is the mark a turn about the traveler left, so the new conversation uses the cache.
     """
     st.session_state.pop("agent", None)
     st.session_state.pop(streamlit_chat.FAILED_KEY, None)
+    st.session_state.pop(PERSONAL_TURN_KEY, None)
     st.session_state["session_id"] = uuid.uuid4().hex
     st.session_state["transcript"] = []
 
@@ -128,11 +161,9 @@ def sidebar() -> None:
     with st.sidebar:
         streamlit_ui.sidebar_brand(st)
         streamlit_ui.sidebar_section(st, "Semantic cache")
-        streamlit_ui.caption(
-            st,
-            f"Valkey vector search over earlier questions. Similarity {DEFAULT_THRESHOLD:.2f} "
-            "or more is a hit and answers without the agent.",
-        )
+        streamlit_ui.caption(st, CACHE_HELP)
+        st.toggle(TRIP_CHECK_LABEL, value=True, key=TRIP_CHECK_KEY)
+        streamlit_ui.caption(st, TRIP_CHECK_HELP)
         streamlit_ui.sidebar_section(st, "Tools")
         streamlit_ui.tool_card(
             st,
@@ -149,9 +180,15 @@ def sidebar() -> None:
 
 
 def cache_color(result: dict) -> str:
-    """Return the cache step's badge colour: red for an error, green for a hit, gray for a miss."""
+    """Return the cache step's badge colour.
+
+    Red for an error, orange for a hit the trip check did not reuse, green for a hit, and gray
+    for a miss or a question that skipped the cache.
+    """
     if "error" in result:
         return "red"
+    if "not_reused" in result:
+        return "orange"
     return "green" if result.get("hit") else "gray"
 
 
@@ -165,13 +202,30 @@ def step_label(number: int, call: dict) -> str:
     return streamlit_ui.step_label(number, call, argument, [badge])
 
 
+def described_trip(question: str) -> str:
+    """Return the trip of ``question`` in words, for the cache step's details."""
+    found = trip(question)
+    return f"goes {found.text}" if found else "names no trip it can read"
+
+
 def show_cache_details(call: dict) -> None:
-    """Show why the lookup failed, or the stored question it compared and its similarity."""
+    """Show why the lookup failed or was skipped, or the stored question and its similarity.
+
+    For a hit the trip check did not reuse, also show the two trips it compared.
+    """
     result = call["result"]
     if "error" in result:
         st.error(call["outcome"].removeprefix("error: "))
         return
+    if "skipped" in result:
+        st.markdown(streamlit_ui.escape(SKIPPED_HELP))
+        return
     question = result.get("matched_question") or result.get("nearest_question")
+    if "not_reused" in result:
+        st.markdown(streamlit_ui.escape(
+            "Similarity alone would reuse the stored answer. The stored question "
+            f"{described_trip(question)}, and this one {described_trip(call['input']['query'])}."
+        ))
     if question:
         st.dataframe(
             [{"Stored question": question, "Similarity": result["similarity"]}],
@@ -234,10 +288,47 @@ def _milliseconds(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
 
 
-def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
-    """Look the question up and return the result (None on an error) and the call to show.
+def trip_check_on() -> bool:
+    """Return True unless the sidebar's trip check is turned off."""
+    return bool(st.session_state.get(TRIP_CHECK_KEY, True))
+
+
+def turn_problem(agent, question: str) -> str | None:
+    """Return why this turn must stay out of the shared cache, lookup and store, or None.
+
+    It reads the question, the traveler's questions the agent still holds and whether an earlier
+    turn of this conversation was about the traveler (``PERSONAL_TURN_KEY``), which still counts
+    after the agent's 20-message window drops that turn.
+    """
+    personal_before = bool(st.session_state.get(PERSONAL_TURN_KEY, False))
+    return conversation_problem(question, traveler_questions(agent.messages), personal_before)
+
+
+def shared_answer(
+    cache, question: str, answer_box, kept_out: str | None
+) -> tuple[str | None, dict]:
+    """Return the shared answer to reuse, None for none, and the cache step to show.
+
+    ``kept_out`` is why this turn stays out of the shared cache (``turn_problem``): then there is
+    no lookup, so the cache makes no embedding, and the live label goes straight to Thinking. The
+    step names the question's own reason, or the earlier turn.
+    """
+    if kept_out:
+        reason = shared_cache_problem(question) if kept_out == SKIPPED_QUESTION else kept_out
+        return None, _cache_call(question, {"skipped": reason}, f"skipped, {reason}")
+    answer_box.working(CHECKING_CACHE)
+    return check_cache(cache, question, trip_check=trip_check_on())
+
+
+def check_cache(cache, question: str, *, trip_check: bool = True) -> tuple[str | None, dict]:
+    """Look the question up and return the answer to reuse (None for none) and the call to show.
 
     The outcome gives the reason in plain words; the result keeps valkey-py's own text.
+
+    Args:
+        cache: The ``SemanticCache``.
+        question: The traveler's question.
+        trip_check: Reuse a hit only when it asks about the same trip (``reuse_problem``).
 
     Raises:
         AwsFailure: If Amazon Bedrock refused to embed the question. The message names the
@@ -255,8 +346,8 @@ def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
     result = {"hit": found.hit, "similarity": found.similarity, "lookup_ms": milliseconds}
     if found.hit:
         result["matched_question"] = found.question
-        outcome = f"hit, similarity {found.similarity:.2f}, {milliseconds} ms"
-    elif found.similarity is None:
+        return _hit(found, question, result, trip_check)
+    if found.similarity is None:
         outcome = f"miss, the cache holds no question yet, {milliseconds} ms"
     else:
         result["nearest_question"] = found.question
@@ -264,19 +355,44 @@ def check_cache(cache, question: str) -> tuple[LookupResult | None, dict]:
             f"miss, nearest stored question at similarity {found.similarity:.2f} "
             f"(needs {cache.threshold:.2f}), {milliseconds} ms"
         )
-    return found, _cache_call(question, result, outcome)
+    return None, _cache_call(question, result, outcome)
+
+
+def _hit(
+    found: LookupResult, question: str, result: dict, trip_check: bool
+) -> tuple[str | None, dict]:
+    """Return the hit's answer, or None when the trip check refuses it, and the call to show."""
+    similarity, milliseconds = f"{found.similarity:.2f}", result["lookup_ms"]
+    if not trip_check:
+        outcome = f"hit, similarity {similarity}, trip not checked, {milliseconds} ms"
+        return found.answer, _cache_call(question, result, outcome)
+    problem = reuse_problem(question, found.question)
+    if problem is None:
+        outcome = f"hit, similarity {similarity}, {milliseconds} ms"
+        return found.answer, _cache_call(question, result, outcome)
+    result["not_reused"] = problem
+    outcome = f"not reused, similarity {similarity} but {problem}, {milliseconds} ms"
+    return None, _cache_call(question, result, outcome)
 
 
 def _cache_call(question: str, result: dict, outcome: str) -> dict:
     return {"name": CACHE_CALL, "input": {"query": question}, "result": result, "outcome": outcome}
 
 
-def store_answer(cache, question: str, text: str, calls: list[dict]) -> str:
-    """Store the agent's final text unless a tool failed, and return what happened.
+def store_answer(
+    cache, question: str, text: str, calls: list[dict], *, withheld: str | None = None
+) -> str:
+    """Store the agent's final text unless it must stay private or a tool failed.
 
-    A failed store leaves the answer shown. Storing embeds the question again, so an Amazon
+    ``withheld`` is why the answer must stay out of the shared cache (``turn_problem``). A
+    failed store leaves the answer shown. Storing embeds the question again, so an Amazon
     Bedrock failure is named by its error code; the next lookup shows a lasting one with its fix.
+
+    Returns:
+        What happened, for the agent step's outcome.
     """
+    if withheld:
+        return f"not stored: {withheld}"
     if any("error" in call["result"] for call in calls):
         return "not stored: a tool returned an error"
     try:
@@ -327,6 +443,17 @@ def memory_errors() -> Iterator[None]:
         raise RuntimeError(problem) from error
 
 
+def traveler_questions(messages: list[dict]) -> list[str]:
+    """Return what the traveler typed in the conversation's turns, leaving out tool results."""
+    return [
+        block["text"]
+        for message in messages
+        if message["role"] == "user"
+        for block in message["content"]
+        if "text" in block
+    ]
+
+
 async def remember_turn(agent, question: str, answer: str) -> None:
     """Add a cached turn to the agent's conversation and, through its hooks, to its memory."""
     for role, text in (("user", question), ("assistant", answer)):
@@ -336,23 +463,27 @@ async def remember_turn(agent, question: str, answer: str) -> None:
 
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
-    """Answer from the cache on a hit, else stream the agent's answer and store it.
+    """Answer from the shared cache on a hit it may reuse, else stream the agent's answer.
 
     A hit shows the stored answer at once, with no streaming: that the answer appears at once
     is this lab's lesson. The live label names the cache check only while it runs, then reads
-    Thinking until the agent's first word or tool call.
+    Thinking until the agent's first word or tool call. A turn that skips the shared cache
+    (``turn_problem``) is neither looked up nor stored. A turn about the traveler (``about_you``)
+    also marks the conversation once its answer is back, so every later turn skips the cache too;
+    a turn that only points back or names no known city does not. A failed turn, which the chat
+    takes back, never marks it, and a new conversation clears the mark.
     """
     cache = st.session_state["cache"]
     steps = TurnSteps()
-    answer_box.working(CHECKING_CACHE)
-    found, cache_call = check_cache(cache, question)
+    kept_out = turn_problem(agent, question)
+    answer, cache_call = shared_answer(cache, question, answer_box, kept_out)
     with calls_box:
         steps.show([cache_call], live=True)
-    if found is not None and found.hit:
-        answer_box.markdown(found.answer)
+    if answer is not None:
+        answer_box.markdown(answer)
         with memory_errors():
-            await remember_turn(agent, question, found.answer)
-        return found.answer, steps.calls
+            await remember_turn(agent, question, answer)
+        return answer, steps.calls
     answer_box.working(streamlit_chat.THINKING)
     started = time.perf_counter()
     with memory_errors():
@@ -363,7 +494,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
             answer_box,
             streamlit_chat.ToolCallView(steps.show, phrases=RUNNING),
         )
-    stored = store_answer(cache, question, text, calls)
+    stored = store_answer(cache, question, text, calls, withheld=kept_out)
     timing = {
         "name": AGENT_CALL,
         "input": {"query": question},
@@ -372,6 +503,8 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     }
     with calls_box:
         steps.show([timing], live=True)
+    if about_you(question):
+        st.session_state[PERSONAL_TURN_KEY] = True
     return text, steps.calls
 
 

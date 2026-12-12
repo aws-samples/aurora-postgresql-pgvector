@@ -6,9 +6,10 @@ setting VALKEY_HOST:
     uv run streamlit run 06-capstone-multi-agent/app.py
 
 Every answer lists the specialists the orchestrator called as numbered steps. Each step opens to
-show the specialist's own tool calls, its sources and its answer. The last line of the trace is
-the turn's time and token usage, from the orchestrator's metrics. The sidebar says whether the
-conversation is kept in Valkey or only in this process.
+show the specialist's own tool calls, the results its answer cites, the other results its tools
+found, and its answer. The last line of the trace is the turn's time and token usage, from the
+orchestrator's metrics. The sidebar says whether the conversation is kept in Valkey or only in
+this process.
 """
 
 import json
@@ -26,6 +27,7 @@ from orchestrator import (
     describe_specialist,
     open_memory,
     turn_metrics,
+    uncited,
 )
 from strands.types.exceptions import EventLoopException, SessionException
 
@@ -47,6 +49,8 @@ SPECIALISTS = (
     ("ask_analytics", "orders through the MCP server (Lab 4)"),
 )
 RUNNING = {name: (f"Asking {name}", "question") for name, _ in SPECIALISTS}
+CITED = "Cited in the answer"
+UNCITED = "Retrieved, not cited"
 
 logger = logging.getLogger(__name__)
 
@@ -133,17 +137,27 @@ def inner_call_line(inner: dict) -> str:
     )
 
 
+def show_labels(title: str, labels: list[str]) -> None:
+    """Show a gray title over a list of result labels, or nothing when there are none."""
+    if labels:
+        streamlit_ui.caption(st, title)
+        st.markdown("\n".join(f"- {streamlit_ui.escape(label)}" for label in labels))
+
+
 def show_specialist(call: dict) -> None:
-    """Show one specialist call: its error and fix, or its tool calls, sources and answer."""
+    """Show one specialist call: its error and fix, or its tool calls, citations and answer.
+
+    The error is a start error or a missing prerequisite, which keeps its ARNs, as
+    ``ask_analytics`` and ``answer_with`` return it.
+    """
     result = call["result"]
     if "error" in result:
-        streamlit_ui.show_error(st, result)
+        streamlit_ui.show_error(st, result, keep_arns=True)
     else:
         for inner in result.get("tool_calls", []):
             st.markdown(inner_call_line(inner))
-        if result.get("sources"):
-            streamlit_ui.caption(st, "Sources")
-            st.markdown("\n".join(f"- {streamlit_ui.escape(s)}" for s in result["sources"]))
+        show_labels(CITED, result.get("cited", []))
+        show_labels(UNCITED, uncited(result))
         st.markdown(result.get("answer", ""))
     streamlit_ui.show_raw(st, call)
 

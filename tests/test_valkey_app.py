@@ -15,7 +15,8 @@ from unittest.mock import MagicMock, call
 
 import pytest
 from botocore.exceptions import ClientError, NoCredentialsError
-from conftest import tool_hook
+from conftest import said, tool_hook
+from strands import tool
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry, MessageAddedEvent
 from strands.models import Model
 from strands.types.exceptions import SessionException
@@ -28,7 +29,10 @@ from workshop_common.pins import CLAUDE_HAIKU, EMBEDDING_MODEL
 
 LAB = "05-valkey-cache-memory"
 LAB_DIR = Path(__file__).resolve().parent.parent / LAB
+LAB_MODULES = ("agent", "cache", "reuse")
 QUESTION = "How do I get from the airport to Sydney city?"
+# The same trip in other words, so the trip check lets a hit on it through.
+STORED = "How do I get from Sydney Airport to the city?"
 
 
 class Box:
@@ -99,7 +103,7 @@ class FakeAgent:
 def lab(load_lab_module, monkeypatch):
     """Load lab 5's ``cache``, ``agent`` and ``app`` with a recording Streamlit double."""
     monkeypatch.syspath_prepend(str(LAB_DIR))
-    for name in ("agent", "cache"):
+    for name in LAB_MODULES:
         sys.modules.pop(name, None)
     try:
         cache = load_lab_module(LAB, "cache")
@@ -112,20 +116,20 @@ def lab(load_lab_module, monkeypatch):
         yield SimpleNamespace(
             app=app,
             cache=cache,
-            hit=result(True, 0.97, "Airport to Sydney?", "Take the airport train."),
+            hit=result(True, 0.97, STORED, "Take the airport train."),
             far_miss=result(False, 0.85, "Is Sydney airport busy?", None),
             empty_miss=result(False, None, None, None),
         )
     finally:
-        for name in ("agent", "cache"):
+        for name in LAB_MODULES:
             sys.modules.pop(name, None)
 
 
-def run(lab, cache, agent=None):
+def run(lab, cache, agent=None, question=QUESTION):
     lab.app.st.session_state["cache"] = cache
     agent = agent or FakeAgent()
     answer_box, calls_box = MagicMock(), Box()
-    text, calls = asyncio.run(lab.app.stream_answer(agent, QUESTION, calls_box, answer_box))
+    text, calls = asyncio.run(lab.app.stream_answer(agent, question, calls_box, answer_box))
     return SimpleNamespace(text=text, calls=calls, agent=agent, box=answer_box)
 
 
@@ -141,7 +145,7 @@ def test_a_hit_answers_from_the_cache_without_calling_the_agent(lab):
     assert [call["name"] for call in outcome.calls] == ["semantic_cache"]
     label = outcome.calls[0]["outcome"]
     assert label.startswith("hit, similarity 0.97, ") and label.endswith(" ms")
-    assert outcome.calls[0]["result"]["matched_question"] == "Airport to Sydney?"
+    assert outcome.calls[0]["result"]["matched_question"] == STORED
 
 
 def test_a_miss_runs_the_agent_and_stores_its_final_text(lab):
@@ -354,9 +358,10 @@ def test_an_answer_bedrock_cannot_embed_for_the_cache_still_shows_and_is_not_sto
 
 @pytest.fixture
 def endpoint(monkeypatch):
+    """Name the cache ``cache.example`` with no ``VALKEY_PORT``, and return the endpoint shown."""
     monkeypatch.setenv("VALKEY_HOST", "cache.example")
     monkeypatch.delenv("VALKEY_PORT", raising=False)
-    return "cache.example:6379"
+    return f"cache.example:{valkey_connection.DEFAULT_PORT}"
 
 
 def fail_memory_write(lab, error):
@@ -386,7 +391,7 @@ def test_a_memory_failure_during_a_turn_names_the_lost_connection_and_what_to_ch
     shown = fail_memory_write(lab, error)
 
     assert shown == (
-        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"The answer failed: the app lost its connection to Valkey at {endpoint} "
         "(Error 111 connecting to cache.example:6379. Connection refused), so the agent could "
         f"not save this turn to its memory. {LOST_HINT}. Ask the question again in a moment."
     )
@@ -406,7 +411,7 @@ def test_a_memory_failure_never_shows_the_lost_node_wording(lab, endpoint, error
     shown = fail_memory_write(lab, error)
 
     assert shown.startswith(
-        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"The answer failed: the app lost its connection to Valkey at {endpoint} "
         f"({reason}), so the agent could not save this turn to its memory. {LOST_HINT}."
     )
     assert "reachable node" not in shown and "None" not in shown
@@ -416,7 +421,7 @@ def test_a_memory_write_that_valkey_refuses_is_not_called_a_lost_connection(lab,
     shown = fail_memory_write(lab, ResponseError("OOM command not allowed."))
 
     assert shown == (
-        "The answer failed: Valkey at cache.example:6379 returned an error (OOM command not "
+        f"The answer failed: Valkey at {endpoint} returned an error (OOM command not "
         "allowed), so the agent could not save this turn to its memory. Ask the question "
         "again in a moment."
     )
@@ -659,7 +664,7 @@ def test_a_hit_is_one_open_step_with_a_green_badge_and_the_matched_question(lab,
     assert label.startswith(cache_label(":green-badge[hit, similarity 0.97, "))
     assert label.endswith(" ms]") and expanded is True
     rows = lab.app.st.dataframe.call_args.args[0]
-    assert rows == [{"Stored question": "Airport to Sydney?", "Similarity": 0.97}]
+    assert rows == [{"Stored question": STORED, "Similarity": 0.97}]
     lab.app.st.column_config.ProgressColumn.assert_called_once_with(
         "Similarity",
         help="Cosine similarity from Valkey vector search, higher is closer",
@@ -790,8 +795,9 @@ def test_the_page_and_sidebar_follow_the_shared_look(lab, monkeypatch, shown_cap
 
 # --- after Valkey stops answering, the next question works without a restart --------------------
 
-FOLLOW_UP = "And is there a ferry?"
-OTHER = "Which wines should I try in the Barossa Valley?"
+# Both stand on their own, so each goes to the shared cache while Valkey is down and after.
+FERRY = "Is there a ferry in Sydney?"
+OTHER = "Which wines should I try in Lisbon?"
 
 
 class AnsweringModel(StubModel):
@@ -842,11 +848,9 @@ EXPECTED_TURNS = [QUESTION, "answer 1", QUESTION, "answer 1", OTHER, "answer 2"]
 
 
 def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
-    lab, monkeypatch, flaky_cluster_client
+    lab, monkeypatch, flaky_cluster_client, endpoint
 ):
     client = flaky_cluster_client
-    monkeypatch.setenv("VALKEY_HOST", "cache.example")
-    monkeypatch.delenv("VALKEY_PORT", raising=False)
     monkeypatch.setattr(lab.app, "valkey_client", lambda: client)
     monkeypatch.setattr(lab.app, "SemanticCache", lambda c: ExactCache(c, lab.cache.LookupResult))
     monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: AnsweringModel())
@@ -854,14 +858,14 @@ def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
 
     first = answer_through_the_app(lab, QUESTION, transcript)
     client.down = True
-    answer_through_the_app(lab, FOLLOW_UP, transcript)
+    answer_through_the_app(lab, FERRY, transcript)
     failed = lab.app.st.error.call_args.args[0]
     client.down = False
     answer_through_the_app(lab, QUESTION, transcript)
     last = answer_through_the_app(lab, OTHER, transcript)
 
     assert failed == (
-        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"The answer failed: the app lost its connection to Valkey at {endpoint} "
         f"({client.REASON}), so the agent could not save this turn to its memory. {LOST_HINT}. "
         "Ask the question again in a moment."
     )
@@ -873,7 +877,7 @@ def test_once_valkey_answers_again_the_next_question_works_without_a_restart(
 
 
 def test_memory_failing_after_the_model_answered_is_named_and_rolled_back(
-    lab, monkeypatch, flaky_cluster_client
+    lab, monkeypatch, flaky_cluster_client, endpoint
 ):
     class LosesValkey(AnsweringModel):
         async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
@@ -881,7 +885,6 @@ def test_memory_failing_after_the_model_answered_is_named_and_rolled_back(
             async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
                 yield event
 
-    monkeypatch.setenv("VALKEY_HOST", "cache.example")
     monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: LosesValkey())
     agent = lab.app.build_agent("s1", client=flaky_cluster_client)
     lab.app.st.session_state["cache"] = FakeCache(lab.empty_miss)
@@ -891,7 +894,7 @@ def test_memory_failing_after_the_model_answered_is_named_and_rolled_back(
 
     shown = lab.app.st.error.call_args.args[0]
     assert shown.startswith(
-        "The answer failed: the app lost its connection to Valkey at cache.example:6379 "
+        f"The answer failed: the app lost its connection to Valkey at {endpoint} "
         f"({flaky_cluster_client.REASON}), so the agent could not save this turn to its memory."
     )
     assert transcript == [] and agent.messages == []
@@ -919,6 +922,11 @@ def test_an_error_that_is_not_from_valkey_is_shown_as_it_is(
     assert shown == "The answer failed: not a Valkey error. Ask the question again in a moment."
 
 
+def configured_port() -> int:
+    """Return the port the tests' Valkey listens on: ``VALKEY_PORT``, else the lab's default."""
+    return int(os.environ.get("VALKEY_PORT", valkey_connection.DEFAULT_PORT))
+
+
 SHORT_READ_TIMEOUT_SECONDS = 0.5
 PAUSE_MILLISECONDS = 3000
 
@@ -929,7 +937,7 @@ def unit_vector(axis):
     return vector
 
 
-VECTORS = {QUESTION: unit_vector(0), FOLLOW_UP: unit_vector(1), OTHER: unit_vector(2)}
+VECTORS = {QUESTION: unit_vector(0), FERRY: unit_vector(1), OTHER: unit_vector(2)}
 
 
 @pytest.fixture
@@ -944,7 +952,7 @@ def real_app(lab, valkey_server, monkeypatch):
     monkeypatch.setattr(lab.app, "valkey_client", lambda: agent_module.valkey_client(tls=False))
     monkeypatch.setattr(agent_module, "agent_model", lambda model_id: AnsweringModel())
     monkeypatch.setattr(lab.cache, "embed", VECTORS.__getitem__)
-    admin = Valkey(host=os.environ["VALKEY_HOST"], port=int(os.environ.get("VALKEY_PORT", 6379)))
+    admin = Valkey(host=os.environ["VALKEY_HOST"], port=configured_port())
     try:
         yield admin
     finally:
@@ -961,7 +969,7 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     first = answer_through_the_app(lab, QUESTION, transcript)
 
     real_app.execute_command("CLIENT", "PAUSE", PAUSE_MILLISECONDS, "ALL")
-    answer_through_the_app(lab, FOLLOW_UP, transcript)
+    answer_through_the_app(lab, FERRY, transcript)
     failed = lab.app.st.error.call_args.args[0]
     cache_call = lab.app.st.expander.call_args.args[0]
     assert real_app.ping()
@@ -969,11 +977,11 @@ def test_on_a_real_cluster_the_next_question_works_once_valkey_answers_again(
     last = answer_through_the_app(lab, OTHER, transcript)
 
     fallback = f"error: {flaky_cluster_client.REASON}; asked the agent instead"
-    shown = streamlit_ui.escape(FOLLOW_UP)
+    shown = streamlit_ui.escape(FERRY)
     assert cache_call == f":gray[1] `semantic_cache` :gray[{shown}] " + streamlit_ui.badge(
         "red", fallback
     )
-    at = f"Valkey at {os.environ['VALKEY_HOST']}:{os.environ.get('VALKEY_PORT', 6379)}"
+    at = f"Valkey at {os.environ['VALKEY_HOST']}:{configured_port()}"
     assert failed == (
         f"The answer failed: the app lost its connection to {at} "
         f"({flaky_cluster_client.REASON}), so the agent could not save this turn to its "
@@ -1002,3 +1010,674 @@ def test_on_a_real_cluster_a_connection_the_server_closed_is_reopened_without_an
     assert killed >= 1
     lab.app.st.error.assert_not_called()
     assert transcript[3]["calls"][0]["outcome"].startswith("hit, similarity 1.00")
+
+
+# --- shared answers stay apart from each conversation's memory ----------------------------------
+
+SYDNEY = "What is Sydney known for?"
+TOKYO = "What is Tokyo known for?"
+FOOD_THERE = "What food should I try there?"
+CITIES_ASKED = ("Sydney", "Tokyo")
+
+
+def mixed(similarity: float, axis: int) -> list[float]:
+    """Return a unit vector whose cosine similarity to axis 0 is ``similarity``."""
+    vector = [0.0] * 1024
+    vector[0] = similarity
+    vector[axis] = (1 - similarity**2) ** 0.5
+    return vector
+
+
+class CityModel(StubModel):
+    """Answers about the last city the traveler named in the conversation, as the agent would."""
+
+    def __init__(self):
+        self.answered = 0
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.answered += 1
+        said = [
+            block["text"]
+            for message in messages
+            if message["role"] == "user"
+            for block in message["content"]
+            if "text" in block
+        ]
+        named = [city for text in said for city in CITIES_ASKED if city in text]
+        text = f"answer about {named[-1] if named else 'no city'}"
+        if any("vegetarian" in words for words in said):
+            text += " for a vegetarian"
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"start": {}}}
+        yield {"contentBlockDelta": {"delta": {"text": text}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+
+@pytest.fixture
+def app_on_valkey(lab, valkey_server, monkeypatch):
+    """Point the app at the test Valkey; return a setter for its embeddings and its model.
+
+    Each client the app builds is closed afterwards, and ``valkey_server`` wipes the cache and
+    session keys and the index before and after.
+    """
+    agent_module = sys.modules["agent"]
+    clients = []
+
+    def client():
+        made = agent_module.valkey_client(tls=False)
+        clients.append(made)
+        return made
+
+    def configure(vectors, model=AnsweringModel):
+        """Script Titan with ``vectors`` and Claude with ``model``; return the texts embedded."""
+        embedded = []
+        monkeypatch.setattr(lab.cache, "embed", lambda text: embedded.append(text) or vectors[text])
+        monkeypatch.setattr(agent_module, "agent_model", lambda model_id: model())
+        return embedded
+
+    monkeypatch.setattr(lab.app, "valkey_client", client)
+    try:
+        yield configure
+    finally:
+        for made in clients:
+            made.close()
+
+
+FOOD = "What food should I try?"
+VEGETARIAN = "I'm vegetarian."
+FOOD_IN_SYDNEY = "What food should I try in Sydney?"
+CITY_VECTORS = {
+    SYDNEY: unit_vector(0),
+    TOKYO: unit_vector(1),
+    FOOD_THERE: unit_vector(2),
+    FOOD: unit_vector(3),
+    VEGETARIAN: unit_vector(4),
+    FOOD_IN_SYDNEY: unit_vector(5),
+}
+
+
+def another_traveler(lab):
+    """Start a second browser session: its own Streamlit state on the same Valkey."""
+    lab.app.st.session_state = {}
+
+
+def test_on_a_real_cluster_two_travelers_asking_about_there_get_their_own_city(
+    lab, app_on_valkey, valkey_server
+):
+    embedded = app_on_valkey(CITY_VECTORS, CityModel)
+    sydney, tokyo = [], []
+
+    answer_through_the_app(lab, SYDNEY, sydney)
+    answer_through_the_app(lab, FOOD_THERE, sydney)
+    another_traveler(lab)
+    answer_through_the_app(lab, TOKYO, tokyo)
+    answer_through_the_app(lab, FOOD_THERE, tokyo)
+
+    assert sydney[3]["content"] == "answer about Sydney"
+    assert tokyo[3]["content"] == "answer about Tokyo"
+    skipped = 'skipped, "there" depends on this conversation'
+    assert sydney[3]["calls"][0]["outcome"] == tokyo[3]["calls"][0]["outcome"] == skipped
+    assert tokyo[3]["calls"][-1]["outcome"].endswith(
+        ", not stored: the question skipped the shared cache"
+    )
+    assert FOOD_THERE not in embedded
+    stored = {valkey_server.hget(key, "question") for key in valkey_server.scan_iter("cache:*")}
+    assert stored == {SYDNEY.encode(), TOKYO.encode()}
+
+
+def test_on_a_real_cluster_a_follow_up_without_there_still_gets_its_own_city(lab, app_on_valkey):
+    app_on_valkey(CITY_VECTORS, CityModel)
+    sydney, tokyo = [], []
+
+    answer_through_the_app(lab, SYDNEY, sydney)
+    answer_through_the_app(lab, FOOD, sydney)
+    another_traveler(lab)
+    answer_through_the_app(lab, TOKYO, tokyo)
+    answer_through_the_app(lab, FOOD, tokyo)
+
+    assert sydney[3]["content"] == "answer about Sydney"
+    assert tokyo[3]["content"] == "answer about Tokyo"
+
+
+def test_on_a_real_cluster_an_answer_shaped_by_a_private_turn_is_not_shared(lab, app_on_valkey):
+    app_on_valkey(CITY_VECTORS, CityModel)
+    first, second = [], []
+
+    answer_through_the_app(lab, VEGETARIAN, first)
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, first)
+    another_traveler(lab)
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, second)
+
+    assert first[3]["content"] == "answer about Sydney for a vegetarian"
+    assert first[3]["calls"][0]["outcome"] == "skipped, an earlier turn was about you"
+    assert first[3]["calls"][-1]["outcome"].endswith(
+        ", not stored: an earlier turn was about you"
+    )
+    assert second[1]["content"] == "answer about Sydney"
+
+
+def test_on_a_real_cluster_a_turn_that_points_back_does_not_keep_the_next_question_out(
+    lab, app_on_valkey, valkey_server
+):
+    """Only a turn about the traveler marks the conversation; these skip their own turn only."""
+    app_on_valkey(CITY_VECTORS, CityModel)
+    first, second = [], []
+
+    for question in (SYDNEY, FOOD_THERE, FOOD, FOOD_IN_SYDNEY):
+        answer_through_the_app(lab, question, first)
+    another_traveler(lab)
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, second)
+
+    outcomes = [turn["calls"][0]["outcome"] for turn in first[1::2]]
+    assert outcomes[1] == 'skipped, "there" depends on this conversation'
+    assert outcomes[2] == "skipped, no city from the travel knowledge is named"
+    assert outcomes[3].startswith("miss, nearest stored question at similarity ")
+    assert first[7]["calls"][-1]["outcome"].endswith(", stored in the cache")
+    assert second[1]["calls"][0]["outcome"].startswith("hit, similarity 1.00, ")
+    assert second[1]["content"] == "answer about Sydney"
+    stored = {valkey_server.hget(key, "question") for key in valkey_server.scan_iter("cache:*")}
+    assert stored == {SYDNEY.encode(), FOOD_IN_SYDNEY.encode()}
+
+
+def test_on_a_real_cluster_a_new_conversation_shares_its_answers_again(
+    lab, app_on_valkey, valkey_server
+):
+    app_on_valkey(CITY_VECTORS, CityModel)
+    first, later = [], []
+    answer_through_the_app(lab, VEGETARIAN, first)
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, first)
+
+    lab.app.new_conversation()
+    fresh = lab.app.st.session_state["transcript"]
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, fresh)
+    another_traveler(lab)
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, later)
+
+    assert fresh[1]["content"] == "answer about Sydney"
+    assert fresh[1]["calls"][-1]["outcome"].endswith(", stored in the cache")
+    assert later[1]["content"] == "answer about Sydney"
+    assert later[1]["calls"][0]["outcome"].startswith("hit, similarity 1.00, ")
+    [key] = valkey_server.scan_iter("cache:*")
+    assert 0 < valkey_server.ttl(key) <= lab.cache.DEFAULT_TTL_SECONDS
+
+
+class FailsFirst(CityModel):
+    """Refuses the first request, as Amazon Bedrock does when throttling outlasts the retries."""
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        if self.answered == 0:
+            self.answered += 1
+            raise refused("ConverseStream")
+        async for event in super().stream(messages, tool_specs, system_prompt, **kwargs):
+            yield event
+
+
+def test_on_a_real_cluster_a_failed_private_turn_leaves_nothing_private_behind(
+    lab, app_on_valkey, valkey_server
+):
+    app_on_valkey(CITY_VECTORS, FailsFirst)
+    transcript = []
+
+    answer_through_the_app(lab, VEGETARIAN, transcript)
+    failed = lab.app.st.error.call_args.args[0]
+    nothing_stored = list(valkey_server.scan_iter("cache:*"))
+    answer_through_the_app(lab, FOOD_IN_SYDNEY, transcript)
+
+    assert failed.startswith("The answer failed: Amazon Bedrock")
+    assert nothing_stored == []
+    assert [turn["content"] for turn in transcript] == [FOOD_IN_SYDNEY, "answer about Sydney"]
+    assert transcript[1]["calls"][-1]["outcome"].endswith(", stored in the cache")
+
+
+@tool(name="search_travel_knowledge")
+def found_one_sentence(query: str) -> dict:
+    """Return one travel sentence, as the real tool does from PostgreSQL after a Titan call."""
+    return {"results": [{**SENTENCE, "distance": 0.214}]}
+
+
+class SearchingModel(StubModel):
+    """Searches once for each question, then answers, as Claude does with the travel tool.
+
+    The answer mentions a diet that the conversation still shows anywhere, in the traveler's
+    words or in an earlier answer, as Claude would.
+    """
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        last = messages[-1]["content"][0]
+        yield {"messageStart": {"role": "assistant"}}
+        if "text" in last:
+            use = {"toolUseId": f"use-{len(messages)}", "name": "search_travel_knowledge"}
+            yield {"contentBlockStart": {"start": {"toolUse": use}}}
+            arguments = json.dumps({"query": last["text"]})
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": arguments}}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+            return
+        diet = " for a vegetarian" if "vegetarian" in json.dumps(messages) else ""
+        yield {"contentBlockStart": {"start": {}}}
+        yield {"contentBlockDelta": {"delta": {"text": f"answer{diet}"}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+
+# Each names a city and stands on its own, so each would use the shared cache in a new
+# conversation. Seven tool turns of four messages each outlast the agent's 20-message window.
+LATER_QUESTIONS = tuple(
+    f"What is {city} known for?"
+    for city in ("Tokyo", "London", "Paris", "Rome", "Seoul", "Oslo", "Lisbon")
+)
+LONG_VECTORS = {
+    question: unit_vector(axis) for axis, question in enumerate((VEGETARIAN, *LATER_QUESTIONS))
+}
+EARLIER = "an earlier turn was about you"
+
+
+def test_on_a_real_cluster_a_private_turn_keeps_the_conversation_out_past_the_window(
+    lab, app_on_valkey, valkey_server, monkeypatch
+):
+    agent_module = sys.modules["agent"]
+    monkeypatch.setattr(agent_module, "search_travel_knowledge", found_one_sentence)
+    embedded = app_on_valkey(LONG_VECTORS, SearchingModel)
+    first, second = [], []
+
+    agent = answer_through_the_app(lab, VEGETARIAN, first)
+    for question in LATER_QUESTIONS:
+        answer_through_the_app(lab, question, first)
+    another_traveler(lab)
+    answer_through_the_app(lab, LATER_QUESTIONS[-1], second)
+
+    assert len(LATER_QUESTIONS) >= 6
+    assert VEGETARIAN not in lab.app.traveler_questions(agent.messages)
+    assert len(agent.messages) <= agent_module.WINDOW_SIZE
+    later = first[3::2]
+    assert len(later) == len(LATER_QUESTIONS)
+    assert [turn["content"] for turn in later] == ["answer for a vegetarian"] * len(later)
+    assert {turn["calls"][0]["outcome"] for turn in later} == {f"skipped, {EARLIER}"}
+    assert all(turn["calls"][1]["name"] == "search_travel_knowledge" for turn in later)
+    assert all(turn["calls"][-1]["outcome"].endswith(f", not stored: {EARLIER}") for turn in later)
+    assert second[1]["content"] == "answer"
+    assert second[1]["calls"][0]["outcome"].startswith("miss, the cache holds no question yet, ")
+    assert embedded == [LATER_QUESTIONS[-1]]
+    stored = {
+        valkey_server.hget(key, "question"): valkey_server.hget(key, "answer")
+        for key in valkey_server.scan_iter("cache:*")
+    }
+    assert stored == {LATER_QUESTIONS[-1].encode(): b"answer"}
+
+
+SYDNEY_AIRPORT = "How do I get from Sydney Airport to the city?"
+OPTIONS = "What are my options for getting from Sydney Airport to the city?"
+LANDING = "Once I land in Sydney, how do I get downtown?"
+REVERSE = "How do I get from the city to Sydney Airport?"
+# Titan Text Embeddings V2 gave these similarities to SYDNEY_AIRPORT (the README's table). The
+# test cannot call Amazon Bedrock, so each vector is built to have exactly that similarity.
+SYDNEY_VECTORS = {
+    SYDNEY_AIRPORT: mixed(1.0, 1),
+    OPTIONS: mixed(0.946, 2),
+    LANDING: mixed(0.734, 3),
+    REVERSE: mixed(0.977, 4),
+}
+
+
+def test_on_a_real_cluster_the_sydney_example_keeps_its_scores_and_never_reverses_the_trip(
+    lab, app_on_valkey
+):
+    app_on_valkey(SYDNEY_VECTORS)
+    transcript = []
+
+    for question in (SYDNEY_AIRPORT, OPTIONS, LANDING, REVERSE):
+        answer_through_the_app(lab, question, transcript)
+
+    outcomes = [turn["calls"][0]["outcome"] for turn in transcript[1::2]]
+    assert outcomes[0].startswith("miss, the cache holds no question yet, ")
+    assert outcomes[1].startswith("hit, similarity 0.95, ")
+    assert outcomes[2].startswith("miss, nearest stored question at similarity 0.73 (needs 0.90), ")
+    assert outcomes[3].startswith("not reused, similarity 0.98 but the trip differs, ")
+    assert [turn["content"] for turn in transcript[1::2]] == [
+        "answer 1", "answer 1", "answer 2", "answer 3"
+    ]
+    assert lab.cache.DEFAULT_THRESHOLD == 0.90
+
+
+def test_on_a_real_cluster_with_the_trip_check_off_the_opposite_trip_gets_the_wrong_answer(
+    lab, app_on_valkey
+):
+    """The lab's unsafe teaching example, then the same question with the check back on."""
+    app_on_valkey(SYDNEY_VECTORS)
+    transcript = []
+    answer_through_the_app(lab, SYDNEY_AIRPORT, transcript)
+
+    lab.app.st.session_state[lab.app.TRIP_CHECK_KEY] = False
+    unchecked_agent = answer_through_the_app(lab, REVERSE, transcript)
+    lab.app.new_conversation()
+    lab.app.st.session_state[lab.app.TRIP_CHECK_KEY] = True
+    fresh = lab.app.st.session_state["transcript"]
+    checked_agent = answer_through_the_app(lab, REVERSE, fresh)
+
+    unchecked, checked = transcript[3], fresh[1]
+    assert unchecked["calls"][0]["outcome"].startswith("hit, similarity 0.98, trip not checked, ")
+    assert unchecked["content"] == transcript[1]["content"] == "answer 1"
+    assert checked["calls"][0]["outcome"].startswith(
+        "not reused, similarity 0.98 but the trip differs, "
+    )
+    assert checked["calls"][-1]["outcome"].endswith(", stored in the cache")
+    assert checked_agent is not unchecked_agent
+    assert texts(checked_agent.messages) == [REVERSE, checked["content"]]
+
+
+def test_step_3_of_the_readme_starts_a_new_conversation_before_the_check_goes_back_on():
+    step_3 = " ".join(
+        (LAB_DIR / "README.md").read_text(encoding="utf-8").split("3. Start the chat app:")[1]
+        .split()
+    )
+    wrong = step_3.index("`hit, similarity <n>, trip not checked, <t> ms`")
+    back_on = step_3.index("turn the check back on")
+
+    assert wrong < step_3.index("choose **New conversation**", wrong) < back_on
+
+
+def test_the_captions_say_a_hit_skips_claude_and_new_wording_still_needs_titan(lab):
+    readme = " ".join((LAB_DIR / "README.md").read_text(encoding="utf-8").split())
+
+    assert "without the model" not in lab.app.CAPTION and "Claude" in lab.app.CAPTION
+    assert "the model is not called" not in readme and "skips the model" not in readme
+    assert "Claude is not called" in readme and "Titan still embeds the new wording" in readme
+
+
+# --- the guards, with a scripted cache --------------------------------------------------------
+
+def test_a_question_that_depends_on_the_conversation_skips_the_shared_cache(
+    lab, live_labels, expander_labels
+):
+    cache = FakeCache(lab.hit, lookup_error=AssertionError("the cache was looked up"))
+
+    outcome = run(lab, cache, question=FOOD_THERE)
+
+    problem = '"there" depends on this conversation'
+    assert outcome.text == "Take the train." and cache.stored == []
+    assert outcome.calls[0]["result"] == {"skipped": problem}
+    assert outcome.calls[0]["outcome"] == f"skipped, {problem}"
+    assert outcome.calls[-1]["outcome"].endswith(
+        ", not stored: the question skipped the shared cache"
+    )
+    assert "Checking the semantic cache" not in live_labels(outcome.box)
+    assert live_labels(outcome.box)[0] == "Thinking"
+    step = expander_labels(lab.app.st)[0][0]
+    assert step == (
+        f":gray[1] `semantic_cache` :gray[{streamlit_ui.escape(FOOD_THERE)}] "
+        + streamlit_ui.badge("gray", f"skipped, {problem}")
+    )
+    lab.app.st.markdown.assert_any_call(streamlit_ui.escape(lab.app.SKIPPED_HELP))
+    assert lab.app.SKIPPED_HELP.endswith(
+        "The cache made no embedding for this question, and the answer is not stored."
+    )
+    assert "No embedding was made" not in lab.app.SKIPPED_HELP
+    readme = " ".join((LAB_DIR / "README.md").read_text(encoding="utf-8").split())
+    assert "The cache makes no embedding for it, and the answer is not stored." in readme
+    assert "No embedding is made" not in readme
+
+
+def test_after_a_turn_about_the_traveler_the_next_skips_the_lookup_and_the_store(lab):
+    agent = FakeAgent()
+    agent.messages = [said(VEGETARIAN), said("Noted.", "assistant")]
+    cache = FakeCache(lab.far_miss, lookup_error=AssertionError("the cache was looked up"))
+
+    outcome = run(lab, cache, agent)
+
+    assert outcome.calls[0]["outcome"] == "skipped, an earlier turn was about you"
+    assert outcome.calls[0]["result"] == {"skipped": "an earlier turn was about you"}
+    assert cache.stored == []
+    assert outcome.calls[-1]["outcome"].endswith(", not stored: an earlier turn was about you")
+
+
+@pytest.mark.parametrize("question", [VEGETARIAN, "What food should I try there? I'm vegetarian."])
+def test_a_turn_about_the_traveler_marks_the_conversation_until_a_new_one_starts(lab, question):
+    cache = FakeCache(lab.far_miss)
+
+    run(lab, cache, question=question)
+    after = run(lab, FakeCache(lab.far_miss, lookup_error=AssertionError("looked up")))
+    lab.app.new_conversation()
+    fresh = run(lab, cache)
+
+    assert after.calls[0]["outcome"] == "skipped, an earlier turn was about you"
+    assert fresh.calls[0]["outcome"].startswith("miss, nearest stored question at similarity ")
+    assert cache.stored == [(QUESTION, "Take the train.")]
+
+
+@pytest.mark.parametrize("question", [FOOD_THERE, FOOD, "Is Tokyo cheaper than Seoul?"])
+def test_a_turn_that_points_back_or_names_no_known_city_skips_the_cache_for_that_turn_only(
+    lab, question
+):
+    skipped = run(lab, FakeCache(lab.far_miss, lookup_error=AssertionError("looked up")),
+                  question=question)
+    agent = FakeAgent()
+    agent.messages = [said(question), said("Noted.", "assistant")]
+    cache = FakeCache(lab.far_miss)
+
+    after = run(lab, cache, agent)
+
+    assert skipped.calls[0]["outcome"].startswith("skipped, ")
+    assert after.calls[0]["outcome"].startswith("miss, nearest stored question at similarity ")
+    assert cache.stored == [(QUESTION, "Take the train.")]
+
+
+def test_a_failed_turn_about_the_traveler_does_not_mark_the_conversation(lab, monkeypatch):
+    class Fails(FakeAgent):
+        async def stream_async(self, question):
+            raise RuntimeError("throttled")
+            yield
+
+    monkeypatch.setattr(streamlit_chat, "LiveAnswer", LabelsSeen)
+    lab.app.st.session_state["cache"] = FakeCache(lab.far_miss)
+    lab.app.ask(Fails(), VEGETARIAN, [])
+    cache = FakeCache(lab.far_miss)
+
+    outcome = run(lab, cache)
+
+    assert outcome.calls[0]["outcome"].startswith("miss, nearest stored question at similarity ")
+    assert cache.stored == [(QUESTION, "Take the train.")]
+
+
+def test_tool_results_in_the_conversation_do_not_count_as_the_travelers_words(lab):
+    agent = FakeAgent()
+    agent.messages = [
+        said(STORED),
+        {"role": "user", "content": [{"toolResult": {"toolUseId": "1", "content": []}}]},
+        said("Take the train.", "assistant"),
+    ]
+    cache = FakeCache(lab.far_miss)
+
+    run(lab, cache, agent)
+
+    assert lab.app.traveler_questions(agent.messages) == [STORED]
+    assert cache.stored == [(QUESTION, "Take the train.")]
+
+
+def opposite_trip(lab):
+    """Return a lookup that found the stored question for the trip opposite to ``QUESTION``."""
+    return lab.cache.LookupResult(True, 0.977, REVERSE, "Take the train to the airport.")
+
+
+def test_a_hit_for_the_opposite_trip_is_not_reused_and_the_details_show_both_trips(
+    lab, expander_labels
+):
+    cache = FakeCache(opposite_trip(lab))
+
+    outcome = run(lab, cache)
+
+    assert outcome.text == "Take the train."
+    assert outcome.calls[0]["result"]["not_reused"] == "the trip differs"
+    assert expander_labels(lab.app.st)[0][0].startswith(
+        cache_label(":orange-badge[not reused, similarity 0.98 but the trip differs, ")
+    )
+    lab.app.st.markdown.assert_any_call(streamlit_ui.escape(
+        "Similarity alone would reuse the stored answer. The stored question goes from the city "
+        "to Sydney Airport, and this one goes from the airport to Sydney city."
+    ))
+    assert cache.stored == [(QUESTION, "Take the train.")]
+
+
+def test_with_the_trip_check_off_the_hit_is_reused_and_says_so(lab, expander_labels):
+    lab.app.st.session_state[lab.app.TRIP_CHECK_KEY] = False
+
+    outcome = run(lab, FakeCache(opposite_trip(lab)))
+
+    assert outcome.text == "Take the train to the airport." and outcome.agent.questions == []
+    assert expander_labels(lab.app.st)[0][0].startswith(
+        cache_label(":green-badge[hit, similarity 0.98, trip not checked, ")
+    )
+
+
+@pytest.mark.parametrize(("question", "trip_check", "quoted"), [
+    (FOOD_THERE, True, 'skipped, "there" depends on this conversation'),
+    (
+        "I'm vegetarian, what should I eat in Sydney?",
+        True,
+        'skipped, "I\'m" says something about you',
+    ),
+    (FOOD, True, "skipped, no city from the travel knowledge is named"),
+    (QUESTION, True, "not reused, similarity <n> but the trip differs, <t> ms"),
+    (
+        "Once I land in Sydney, how do I get downtown?",
+        True,
+        "not reused, similarity <n> but one question names no trip, <t> ms",
+    ),
+    (QUESTION, False, "hit, similarity <n>, trip not checked, <t> ms"),
+    (STORED, True, "skipped, an earlier turn was about you"),
+], ids=[
+    "back reference", "about you", "no city", "other trip", "one trip", "trip not checked",
+    "earlier turn",
+])
+def test_step_3_of_the_readme_quotes_each_guarded_outcome(lab, question, trip_check, quoted):
+    lab.app.st.session_state[lab.app.TRIP_CHECK_KEY] = trip_check
+    earlier = [VEGETARIAN] if quoted.endswith("an earlier turn was about you") else []
+    kept_out = lab.app.conversation_problem(question, earlier)
+    _, cache_call = lab.app.shared_answer(
+        FakeCache(opposite_trip(lab)), question, MagicMock(), kept_out
+    )
+    shown = re.sub(r"\d+ ms$", "<t> ms", cache_call["outcome"])
+    step_3 = " ".join(
+        (LAB_DIR / "README.md").read_text(encoding="utf-8").split("3. Start the chat app:")[1]
+        .split()
+    )
+
+    assert re.sub(r"similarity 0\.\d\d\b", "similarity <n>", shown) == quoted
+    assert f"`{quoted}`" in step_3
+
+
+def test_the_sidebar_offers_the_trip_check_on_by_default_and_names_both_model_calls(
+    lab, monkeypatch, shown_captions
+):
+    monkeypatch.delenv("VALKEY_HOST", raising=False)
+    lab.app.st.button.return_value = False
+
+    lab.app.main()
+
+    st = lab.app.st
+    st.toggle.assert_called_once_with(
+        "Check the trip before reusing directions", value=True, key=lab.app.TRIP_CHECK_KEY
+    )
+    captions = shown_captions(st)
+    assert lab.app.CACHE_HELP in captions and lab.app.TRIP_CHECK_HELP in captions
+    assert "Titan embeds each question" in lab.app.CACHE_HELP
+    assert "skips Claude" in lab.app.CACHE_HELP
+    assert "unsafe teaching example" in lab.app.TRIP_CHECK_HELP
+
+
+def test_while_valkey_is_down_a_question_that_skips_the_cache_never_reaches_it(
+    lab, monkeypatch, flaky_cluster_client, endpoint
+):
+    looked_up = []
+
+    class Recording(ExactCache):
+        def lookup(self, question):
+            looked_up.append(question)
+            return super().lookup(question)
+
+    client = flaky_cluster_client
+    monkeypatch.setattr(lab.app, "valkey_client", lambda: client)
+    monkeypatch.setattr(lab.app, "SemanticCache", lambda c: Recording(c, lab.cache.LookupResult))
+    monkeypatch.setattr(sys.modules["agent"], "agent_model", lambda model_id: AnsweringModel())
+    transcript = []
+
+    answer_through_the_app(lab, SYDNEY, transcript)
+    client.down = True
+    answer_through_the_app(lab, FOOD_THERE, transcript)
+    failed = lab.app.st.error.call_args.args[0]
+    step = lab.app.st.expander.call_args.args[0]
+    client.down = False
+    answer_through_the_app(lab, FOOD_THERE, transcript)
+
+    assert looked_up == [SYDNEY]
+    assert step.endswith(
+        streamlit_ui.badge("gray", 'skipped, "there" depends on this conversation')
+    )
+    assert failed.startswith(
+        f"The answer failed: the app lost its connection to Valkey at {endpoint} "
+    )
+    assert [turn["content"] for turn in transcript] == [SYDNEY, "answer 1", FOOD_THERE, "answer 2"]
+
+
+LONGEST_MS = 9999
+
+
+@pytest.mark.parametrize("found", ["empty_miss", "far_miss", "hit"])
+def test_every_cache_label_fits_the_badge_at_four_digit_milliseconds(lab, monkeypatch, found):
+    monkeypatch.setattr(lab.app, "_milliseconds", lambda started: LONGEST_MS)
+    outcomes = [lab.app.check_cache(FakeCache(getattr(lab, found)), QUESTION)[1]["outcome"]]
+    for trip_check in (True, False):
+        found_trip = FakeCache(lab.cache.LookupResult(True, 0.977, REVERSE, "Take the train."))
+        _, cache_call = lab.app.check_cache(found_trip, QUESTION, trip_check=trip_check)
+        outcomes.append(cache_call["outcome"])
+    landing = lab.cache.LookupResult(True, 0.977, STORED, "Take the train.")
+    outcomes.append(lab.app.check_cache(FakeCache(landing), LANDING)[1]["outcome"])
+
+    assert all(str(LONGEST_MS) in outcome for outcome in outcomes)
+    assert [outcome for outcome in outcomes if len(outcome) > streamlit_ui.LABEL_CHARS] == []
+
+
+@pytest.mark.parametrize("question", [FOOD_THERE, FOOD, VEGETARIAN, STORED])
+def test_every_skipped_label_and_its_store_outcome_fit_the_badge(lab, question):
+    earlier = [VEGETARIAN] if question == STORED else []
+    kept_out = lab.app.conversation_problem(question, earlier)
+    _, cache_call = lab.app.shared_answer(FakeCache(lab.hit), question, MagicMock(), kept_out)
+    stored = lab.app.store_answer(FakeCache(lab.hit), question, "answer", [], withheld=kept_out)
+
+    assert len(cache_call["outcome"]) <= streamlit_ui.LABEL_CHARS
+    assert len(f"answered in 99.9 s, {stored}") <= streamlit_ui.LABEL_CHARS
+
+
+PERSONAL_IN_STEP_3 = "I'm vegetarian. What food should I try in Sydney?"
+
+
+def test_step_3_of_the_readme_asks_the_question_about_you_last(lab):
+    """A question that points back skips its own turn; one about you keeps the rest out."""
+    step_3 = " ".join(
+        (LAB_DIR / "README.md").read_text(encoding="utf-8").split("3. Start the chat app:")[1]
+        .split("### If Valkey stops answering")[0].split()
+    )
+    order = [f'"{FOOD_THERE}"', f'"{FOOD_IN_SYDNEY}"', f'"{PERSONAL_IN_STEP_3}"', f'"{SYDNEY}"']
+
+    positions = [step_3.find(quoted) for quoted in order]
+    assert -1 not in positions and positions == sorted(positions), positions
+    assert "skips the shared cache for that turn only" in step_3
+    assert "The next question that names a city uses the cache again" in step_3
+    assert "Ask it last" in step_3
+    assert lab.app.shared_cache_problem(FOOD_THERE) and not lab.app.about_you(FOOD_THERE)
+    assert lab.app.shared_cache_problem(FOOD_IN_SYDNEY) is None
+    assert lab.app.about_you(PERSONAL_IN_STEP_3)
+    assert lab.app.conversation_problem(SYDNEY, [PERSONAL_IN_STEP_3]) == (
+        "an earlier turn was about you"
+    )
+
+
+def test_the_readme_examples_of_questions_that_do_not_count_behave_as_it_says(lab):
+    shares = " ".join(
+        (LAB_DIR / "README.md").read_text(encoding="utf-8").split("### What the app shares")[1]
+        .split()
+    )
+
+    assert '"Do I need a visa for Tokyo?" is a question, not a statement' in shares
+    assert lab.app.shared_cache_problem("Do I need a visa for Tokyo?") is None
+    assert "The check does not compare how you travel" in shares

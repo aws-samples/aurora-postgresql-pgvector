@@ -10,6 +10,8 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from workshop_common.redaction import redacted_error, without_login_details
+
 LABEL_CHARS = 70
 USER_AVATAR = ":material/person:"
 ASSISTANT_AVATAR = ":material/smart_toy:"
@@ -211,10 +213,18 @@ def tool_steps(
     return show
 
 
-def show_error(st, result: dict) -> None:
-    """Show a tool's ``error`` and, when it has one, its ``fix``."""
+def show_error(st, result: dict, *, keep_arns: bool = False) -> None:
+    """Show a tool's ``error``, with no database host, address or user, and its ``fix``, if any.
+
+    A step's error also has its ARNs replaced (``redaction.redacted_error``). With
+    ``keep_arns``, for a start error or a missing prerequisite that the participant may have to
+    fix, such as a wrong ``DB_CLUSTER_ARN``, the ARNs stay
+    (``redaction.without_login_details``).
+    """
+    hide = without_login_details if keep_arns else redacted_error
+    error = hide(result["error"])
     fix = result.get("fix")
-    st.error(f"{result['error']}\n\n{fix}" if fix else result["error"])
+    st.error(f"{error}\n\n{fix}" if fix else error)
 
 
 def show_raw(st, call: dict) -> None:

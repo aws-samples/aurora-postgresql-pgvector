@@ -8,6 +8,8 @@ Streamlit, so they test without it.
 import json
 from typing import Any
 
+from workshop_common.redaction import redacted, redacted_so_far
+
 
 def tool_uses(message: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the ``toolUse`` blocks (``toolUseId``, ``name``, ``input``) of a message."""
@@ -72,34 +74,50 @@ class AnswerPrinter:
     """A Strands callback handler that prints the answer text to standard output as it streams.
 
     Each model message's text ends its own line, so the words written before a tool call and
-    the answer after it do not run together.
+    the answer after it do not run together. With ``redact``, the database's host, endpoint and
+    ARNs print as their names, and the start of one is held back until the rest arrives (see
+    ``redaction.redacted_so_far``).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, redact: bool = False) -> None:
+        self.redact = redact
         self.line_open = False
+        self.text = ""
+        self.printed = 0
 
     def __call__(self, **event: Any) -> None:
         """Print a text chunk at once, or end the line when a message is complete."""
         if "data" in event:
-            print(event["data"], end="", flush=True)
-            self.line_open = True
+            self.text += event["data"]
+            self._print(redacted_so_far(self.text) if self.redact else self.text)
         elif "message" in event:
             self.end_line()
 
+    def _print(self, shown: str) -> None:
+        """Print what ``shown``, the message's text as shown, adds to what is printed."""
+        print(shown[self.printed :], end="", flush=True)
+        self.printed = len(shown)
+        self.line_open = True
+
     def end_line(self) -> None:
-        """End the line the answer is on, if any text is waiting for its end."""
+        """Print any text held back, then end the line, if any text is waiting for its end."""
+        if self.text:
+            self._print(redacted(self.text) if self.redact else self.text)
         if self.line_open:
             print(flush=True)
             self.line_open = False
+        self.text = ""
+        self.printed = 0
 
 
-def print_answer(agent, question: str) -> Any:
+def print_answer(agent, question: str, *, redact: bool = False) -> Any:
     """Ask ``agent`` the question, printing its answer token by token, and return its result.
 
     The line is ended even when the call fails, so an error reported on standard error starts
-    on a line of its own.
+    on a line of its own. ``redact`` hides the database's host, endpoint and ARNs (see
+    ``AnswerPrinter``), for an agent whose prompt holds them.
     """
-    printer = AnswerPrinter()
+    printer = AnswerPrinter(redact)
     agent.callback_handler = printer
     try:
         return agent(question)

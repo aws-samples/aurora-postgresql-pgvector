@@ -6,6 +6,7 @@ Region, an Ingest that Amazon Bedrock refuses and a refused answer must each be 
 fix instead.
 """
 
+import ast
 import functools
 import importlib
 import io
@@ -28,7 +29,7 @@ APPS = (
     "05-valkey-cache-memory",
     "06-capstone-multi-agent",
 )
-LAB_MODULES = ("app", "agent", "ingest", "cache", "orchestrator", "specialists")
+LAB_MODULES = ("app", "agent", "ingest", "cache", "reuse", "orchestrator", "specialists")
 TIMEOUT = 30
 SAMPLE_PDF = ROOT / "02-agentic-rag" / "data" / "Amazon Bedrock FAQs.pdf"
 SCRATCH_DATABASE = "app_failures_test"
@@ -69,6 +70,44 @@ def no_region(monkeypatch, tmp_path):
     for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "no-config"))
+
+
+def lab_modules_imported_by_app(lab: str) -> set[str]:
+    """Return the lab's own modules that its ``app.py`` imports, directly or through another."""
+    folder = ROOT / lab
+    found, pending = set(), ["app"]
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        for node in ast.walk(ast.parse((folder / f"{name}.py").read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                imported = [node.module.split(".")[0]]
+            else:
+                continue
+            pending.extend(module for module in imported if (folder / f"{module}.py").is_file())
+    return found
+
+
+def lab_modules_of(test_file: str) -> tuple[str, ...]:
+    """Return the ``LAB_MODULES`` tuple that a test file unloads between labs."""
+    tree = ast.parse((ROOT / "tests" / test_file).read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and [t.id for t in node.targets] == ["LAB_MODULES"]:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"tests/{test_file} has no LAB_MODULES")
+
+
+@pytest.mark.parametrize("test_file", ["test_app_failures.py", "test_steps_draw.py"])
+@pytest.mark.parametrize("lab", APPS)
+def test_every_lab_module_an_app_imports_is_unloaded_between_labs(test_file, lab):
+    """A module left in ``sys.modules`` is what the next lab's ``import`` of that name gets."""
+    missing = lab_modules_imported_by_app(lab) - set(lab_modules_of(test_file))
+
+    assert not missing, f"tests/{test_file} LAB_MODULES does not unload {sorted(missing)}"
 
 
 def run_app(lab: str) -> AppTest:

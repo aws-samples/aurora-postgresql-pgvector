@@ -8,6 +8,7 @@ import numpy as np
 import psycopg
 import pytest
 from botocore.exceptions import ClientError
+from conftest import LIBPQ_FAILURE, LIBPQ_FAILURE_SHOWN
 from pypdf import PdfReader, PdfWriter
 
 from workshop_common.db import connect
@@ -357,3 +358,17 @@ def test_main_says_could_not_reach_the_database_for_an_operational_error(
 
     assert status == 1
     assert "Could not reach the database" in capsys.readouterr().err
+
+
+def test_main_hides_the_host_its_address_and_the_user_of_a_failed_connection(
+    ingest, monkeypatch, mixed_files, capsys
+):
+    def refuse():
+        raise psycopg.OperationalError(LIBPQ_FAILURE)
+
+    monkeypatch.setattr(ingest, "connect", refuse)
+
+    status = ingest.main([str(mixed_files["good"])])
+
+    assert status == 1
+    assert capsys.readouterr().err == f"Could not reach the database: {LIBPQ_FAILURE_SHOWN}\n"

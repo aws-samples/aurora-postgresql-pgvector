@@ -36,6 +36,7 @@ from strands.hooks import (
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
 from workshop_common.bedrock import bedrock_problem, region
+from workshop_common.redaction import redacted, redacted_so_far
 from workshop_common.streamlit_ui import (
     ASSISTANT_AVATAR,
     BREATHING_CSS,
@@ -109,6 +110,8 @@ class ToolCallView:
         phrases: For each tool, what a running call is doing and the input that is its main
             argument, for the live label (see ``streamlit_ui.running_label``).
         several: The verb of the live label while several calls run at once.
+        redact: Whether the answer hides the database's host, endpoint and ARNs, as streamed
+            and as finished (see ``redaction``), for an agent whose prompt holds them.
     """
 
     show: ShowToolCalls
@@ -116,10 +119,19 @@ class ToolCallView:
     describe: Callable[[dict], str] = describe_result
     phrases: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     several: str = "Running"
+    redact: bool = False
 
     def running(self, uses: list[dict]) -> str:
         """Return the live label for the calls running now, or ``Thinking`` when none is."""
         return running_label(uses, self.phrases, self.several) if uses else THINKING
+
+    def streamed(self, text: str) -> str:
+        """Return the answer so far as it is drawn while it streams."""
+        return redacted_so_far(text) if self.redact else text
+
+    def finished(self, text: str) -> str:
+        """Return the finished answer as it is drawn and kept in the transcript."""
+        return redacted(text) if self.redact else text
 
 
 class LiveAnswer:
@@ -342,11 +354,12 @@ async def stream_answer(
         question: The participant's question.
         calls_box: A Streamlit container that receives one rendered tool call at a time.
         answer_box: The turn's ``LiveAnswer``.
-        view: How the lab reads, labels and shows a tool call.
+        view: How the lab reads, labels and shows a tool call, and whether the answer is redacted
+            (see ``ToolCallView.redact``).
 
     Returns:
-        The answer text and the list of tool calls. Each call's ``ms`` is its own run time, from
-        Strands' hook before the call to the one after it, in whole milliseconds.
+        The answer text as drawn and the list of tool calls. Each call's ``ms`` is its own run
+        time, from Strands' hook before the call to the one after it, in whole milliseconds.
     """
     watch = tool_watch(agent)
     watch.new_turn()
@@ -359,7 +372,7 @@ async def stream_answer(
             if "data" in event and watch.stopped is None:
                 text = add_text(text, event["data"], new_message)
                 new_message = False
-                answer_box.stream(text)
+                answer_box.stream(view.streamed(text))
             new_message = new_message or "message" in event
             calls.take(event.get("message", {}))
             if watch.stopped is not None and not calls.awaited:
@@ -368,6 +381,7 @@ async def stream_answer(
         watch.on_change = None
     if watch.stopped is not None:
         raise watch.stopped
+    text = view.finished(text)
     answer_box.markdown(text)
     return text, calls.finished
 
@@ -396,6 +410,7 @@ def ask(
     *,
     model_id: str,
     first_label: str | None = THINKING,
+    redact: bool = False,
 ) -> None:
     """Show the question, stream the agent's answer and record both in the transcript.
 
@@ -407,7 +422,9 @@ def ask(
     starts from a consistent conversation. A stop or rerun from Streamlit drops the turn the same
     way and draws nothing, since Streamlit refuses every write after a stop.
 
-    ``model_id`` is the agent's model, which a refusal from Amazon Bedrock names.
+    ``model_id`` is the agent's model, which a refusal from Amazon Bedrock names. With
+    ``redact``, for an agent whose prompt holds the cluster endpoint, the error is ``redacted``
+    as the answer is (see ``ToolCallView.redact``).
     """
     tool_watch(agent)  # its hooks note the turn's messages, even a Lab 5 hit's, from the first
     asked = {"role": "user", "content": question}
@@ -427,6 +444,7 @@ def ask(
             _forget_turn(agent, added, asked, transcript)
             answer.clear()
             message = f"The answer failed: {failure_line(error, model_id)}"
+            message = redacted(message) if redact else message
             st.error(message)
             st.session_state[FAILED_KEY] = {"question": question, "error": message}
             return

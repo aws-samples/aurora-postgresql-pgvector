@@ -19,10 +19,10 @@ import pytest
 from botocore.exceptions import EndpointConnectionError, NoCredentialsError
 from botocore.stub import Stubber
 
-from workshop_common import check, valkey_connection
+from workshop_common import check, lake, valkey_connection
 from workshop_common.bedrock import BUSY_FIX, CREDENTIALS_FIX, NETWORK_FIX, NO_REGION_FIX
 from workshop_common.db import connect
-from workshop_common.tools import kb
+from workshop_common.tools import analytics, kb
 
 PASS, FAIL, WARN, WAIT = "\u2705", "\u274c", "\u26a0\ufe0f", "\u23f3"
 DATABASE = f"{PASS} Database: the settings are loaded and the database answers."
@@ -32,7 +32,11 @@ DOCUMENTS = f"{PASS} Lab 2 documents in rag.documents: loaded."
 KNOWLEDGE_BASE = f"{PASS} Lab 2 Knowledge Base: KB_ID is set."
 MCP = f"{PASS} Lab 4 MCP server settings: DB_CLUSTER_ARN and MCP_READER_SECRET_ARN are set."
 LAKE = f"{PASS} Lab 4 lake bucket: LAKE_BUCKET is set."
-ORDERS = f"{PASS} Lab 4 orders and reader role: the orders are seeded and mcp_reader exists."
+ORDERS_FOUND = (
+    "the six views exist, mcp_reader can read them with no extra rights, and the history view "
+    "returns rows"
+)
+ORDERS = f"{PASS} Lab 4 orders and reader role: {ORDERS_FOUND}."
 VALKEY = f"{PASS} Lab 5 Valkey cache: VALKEY_HOST is set and the cache answers."
 ALL_PASS = {
     1: [DATABASE, REGION, "Ready for Lab 1."],
@@ -48,8 +52,7 @@ ALL_PASS = {
         f"{PASS} Lab 2 Knowledge Base (optional): KB_ID is set.",
         f"{PASS} Lab 4 MCP server settings (optional): DB_CLUSTER_ARN and MCP_READER_SECRET_ARN "
         "are set.",
-        f"{PASS} Lab 4 orders and reader role (optional): the orders are seeded and mcp_reader "
-        "exists.",
+        f"{PASS} Lab 4 orders and reader role (optional): {ORDERS_FOUND}.",
         f"{PASS} Lab 5 Valkey cache (optional): VALKEY_HOST is set and the cache answers.",
         "Ready for Lab 6.",
     ],
@@ -192,6 +195,20 @@ def knowledge_bases(monkeypatch):
     stubber.deactivate()
 
 
+def create_lab_4_views(db) -> None:
+    """Create the six analytics views Lab 4, task 1 leaves, each returning one row."""
+    db.execute("CREATE SCHEMA analytics")
+    for view in lake.ANALYTICS_VIEWS:
+        db.execute(f"CREATE VIEW analytics.{view} AS SELECT 1 AS order_id")
+
+
+def grant_lab_4_views(db) -> None:
+    """Give mcp_reader exactly what setup_reader.py grants: the schema and the six views."""
+    db.execute("GRANT USAGE ON SCHEMA analytics TO mcp_reader")
+    for view in lake.ANALYTICS_VIEWS:
+        db.execute(f"GRANT SELECT ON analytics.{view} TO mcp_reader")
+
+
 @pytest.fixture
 def every_lab_done(reader_role, workshop_env, no_outside_calls):
     """Give the scratch database what Labs 1, 2 and 4 leave behind."""
@@ -199,8 +216,8 @@ def every_lab_done(reader_role, workshop_env, no_outside_calls):
         db.execute("CREATE SCHEMA rag")
         db.execute("CREATE TABLE rag.documents (id bigint)")
         db.execute("INSERT INTO rag.documents VALUES (1)")
-        db.execute("CREATE SCHEMA analytics")
-        db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
+        create_lab_4_views(db)
+        grant_lab_4_views(db)
 
 
 @pytest.fixture
@@ -208,16 +225,16 @@ def labs_done_before(catalog_db, workshop_env, no_outside_calls, monkeypatch, re
     """Return a function that leaves what the labs before ``lab`` create, and no later lab."""
 
     def prepare(lab: int) -> None:
+        if lab > 4:
+            request.getfixturevalue("reader_role")
         with connect() as db:
             if lab > 2:
                 db.execute("CREATE SCHEMA rag")
                 db.execute("CREATE TABLE rag.documents (id bigint)")
                 db.execute("INSERT INTO rag.documents VALUES (1)")
             if lab > 4:
-                db.execute("CREATE SCHEMA analytics")
-                db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
-        if lab > 4:
-            request.getfixturevalue("reader_role")
+                create_lab_4_views(db)
+                grant_lab_4_views(db)
         if lab <= 2:
             monkeypatch.delenv("KB_ID")
         if lab <= 5:
@@ -775,8 +792,7 @@ def test_a_cache_that_answers_the_ping_is_a_check_mark(monkeypatch, cache_at, ca
 @pytest.mark.usefixtures("absent_reader_role", "workshop_env", "no_outside_calls")
 def test_orders_seeded_without_the_reader_role_is_a_cross_that_names_the_role(capsys):
     with connect() as db:
-        db.execute("CREATE SCHEMA analytics")
-        db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
+        create_lab_4_views(db)
 
     code, lines = run("4", capsys)
 
@@ -799,8 +815,8 @@ def test_lab_6_says_what_a_waiting_and_an_optional_line_mean_together():
 
 
 CONNECT_FIX = (
-    "On the workshop box, check that the Aurora cluster is available, and reload PGHOST, PGPORT, "
-    "PGUSER and PGPASSWORD: in the terminal that started this command or app, stop it, run "
+    "On the workshop box, check that the Aurora cluster is available, and reload the database "
+    "settings: in the terminal that started this command or app, stop it, run "
     "`workshop-refresh-env`, then start it again. On a laptop, set PGHOST, PGPORT, PGUSER and "
     "PGPASSWORD for your database, as Set up once in the repository's README.md shows, then "
     "start it again the same way."
@@ -942,3 +958,107 @@ def test_the_checks_open_one_connection(every_lab_done, monkeypatch, capsys):
     run("6", capsys)
 
     assert len(opened) == 1
+
+
+ORDERS_LABEL = "Lab 4 orders and reader role"
+
+
+@pytest.mark.usefixtures("reader_role", "workshop_env", "no_outside_calls")
+def test_the_orders_view_and_the_role_alone_are_an_unfinished_seed_not_a_pass(capsys):
+    """The review's case: analytics.orders and mcp_reader, with no other view, grant or history."""
+    with connect() as db:
+        db.execute("CREATE SCHEMA analytics")
+        db.execute("CREATE VIEW analytics.orders AS SELECT 1 AS order_id")
+
+    code, lines = run("4", capsys)
+
+    assert code == 1
+    assert lines[5] == (
+        f"{FAIL} {ORDERS_LABEL}: the seed did not finish: analytics.customers, "
+        "analytics.order_items, analytics.products, analytics.order_lines, "
+        "analytics.order_lines_history not created. Fix: Run `uv run python "
+        "04-mcp-data-agent/seed_orders.py` again and wait until it prints both counts, then run "
+        "`uv run python 04-mcp-data-agent/setup_reader.py`."
+    )
+
+
+PARTIAL_STATES = {
+    "history not attached": (
+        "DROP VIEW analytics.order_lines_history",
+        "the seed did not finish: analytics.order_lines_history not created",
+        analytics.RESEED_FIX,
+    ),
+    "grants dropped by a reseed": (
+        "REVOKE SELECT ON analytics.orders, analytics.order_lines FROM mcp_reader",
+        "mcp_reader cannot read analytics.orders, analytics.order_lines",
+        analytics.GRANT_FIX,
+    ),
+    "no schema usage": (
+        "REVOKE USAGE ON SCHEMA analytics FROM mcp_reader",
+        "mcp_reader cannot read " + ", ".join(f"analytics.{v}" for v in lake.ANALYTICS_VIEWS),
+        analytics.GRANT_FIX,
+    ),
+    "an extra right": (
+        "GRANT SELECT ON products TO mcp_reader",
+        "mcp_reader has 1 right that Lab 4 does not give it",
+        analytics.RIGHTS_FIX,
+    ),
+    "unreadable history": (
+        "CREATE FUNCTION fail_like_s3() RETURNS SETOF int LANGUAGE plpgsql AS $$ BEGIN "
+        "RAISE EXCEPTION 'could not read s3://lake/order_lines_2025q1.parquet'; END $$; "
+        "CREATE OR REPLACE VIEW analytics.order_lines_history AS "
+        "SELECT fail_like_s3() AS order_id",
+        "analytics.order_lines_history cannot be read: could not read "
+        "s3://lake/order_lines_2025q1.parquet",
+        analytics.HISTORY_FIX,
+    ),
+    "empty history": (
+        "CREATE OR REPLACE VIEW analytics.order_lines_history AS SELECT 1 AS order_id WHERE false",
+        "analytics.order_lines_history returns no rows",
+        analytics.HISTORY_FIX,
+    ),
+}
+
+
+@pytest.mark.parametrize("state", PARTIAL_STATES.values(), ids=PARTIAL_STATES)
+@pytest.mark.usefixtures("every_lab_done")
+def test_each_partial_lab_4_state_is_a_cross_in_lab_4_and_a_warning_in_lab_6(capsys, state):
+    change, error, fix = state
+    with connect() as db:
+        db.execute(change)
+
+    code, lines = run("4", capsys)
+    assert code == 1
+    assert lines[5] == f"{FAIL} {ORDERS_LABEL}: {error}. Fix: {fix}"
+
+    code, lines = run("6", capsys)
+    assert code == 0
+    assert lines[6] == f"{WARN} {ORDERS_LABEL} (optional): {error}. Fix: {fix}"
+    assert lines[-1].startswith("Ready for Lab 6.")
+
+
+@pytest.mark.usefixtures("every_lab_done")
+def test_a_history_read_that_hangs_is_cut_off_at_the_timeout(monkeypatch, capsys):
+    with connect() as db:
+        db.execute(
+            "CREATE OR REPLACE VIEW analytics.order_lines_history AS "
+            "SELECT 1 AS order_id FROM pg_sleep(30)"
+        )
+    monkeypatch.setattr(analytics, "HISTORY_TIMEOUT", "300ms")
+
+    started = time.monotonic()
+    code, lines = run("4", capsys)
+
+    assert time.monotonic() - started < 10
+    assert code == 1
+    assert lines[5] == (
+        f"{FAIL} {ORDERS_LABEL}: reading one row of analytics.order_lines_history took longer "
+        f"than 300ms. Fix: {analytics.HISTORY_TIMEOUT_FIX}"
+    )
+    assert analytics.HISTORY_TIMEOUT_FIX.startswith("Run this check again.")
+    assert "seed_orders.py" in analytics.HISTORY_TIMEOUT_FIX.split(". ", 1)[1]
+
+
+def test_the_history_read_is_bounded_by_a_short_timeout():
+    assert analytics.HISTORY_TIMEOUT == "5s"
+    assert analytics.HISTORY_READ_SQL.endswith("LIMIT 1")
