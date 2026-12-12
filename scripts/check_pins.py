@@ -432,6 +432,7 @@ def badge_pins():
         ("Aurora PostgreSQL", AURORA_ENGINE_VERSION),
         ("Claude Sonnet", claude_version(CLAUDE_SONNET)),
         ("Claude Haiku", claude_version(CLAUDE_HAIKU)),
+        ("Amazon Bedrock Claude Sonnet", claude_version(CLAUDE_SONNET)),
         ("pgvector", PGVECTOR_VERSION),
         ("Strands Agents", STRANDS_VERSION),
     )

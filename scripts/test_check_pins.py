@@ -325,6 +325,7 @@ def badge_pins():
         "Aurora PostgreSQL": pins.AURORA_ENGINE_VERSION,
         "Claude Sonnet": claude(pins.CLAUDE_SONNET),
         "Claude Haiku": claude(pins.CLAUDE_HAIKU),
+        "Amazon Bedrock Claude Sonnet": claude(pins.CLAUDE_SONNET),
         "pgvector": pins.PGVECTOR_VERSION,
         "Strands Agents": pins.STRANDS_VERSION,
     }
@@ -335,6 +336,7 @@ def badge_pins():
     ("Aurora_PostgreSQL-18.6.1-527FFF", "Aurora PostgreSQL"),
     ("Claude-Sonnet_5.6-D97757", "Claude Sonnet"),
     ("Claude-Haiku_4.5-D97757", "Claude Haiku"),
+    ("Amazon_Bedrock-Claude_Sonnet_5.6-D97757", "Amazon Bedrock Claude Sonnet"),
     ("pgvector-0.8.1-4169E1", "pgvector"),
     ("Strands-Agents_1.47.0-232F3E", "Strands Agents"),
     ("Strands_Agents-1.47.0-232F3E", "Strands Agents"),
@@ -349,6 +351,7 @@ def test_a_badge_that_states_another_version_than_its_pin_is_flagged(
 @pytest.mark.parametrize("path", [
     "Aurora_PostgreSQL-{Aurora PostgreSQL}-527FFF",
     "Claude-Sonnet_{Claude Sonnet}-D97757",
+    "Amazon_Bedrock-Claude_Sonnet_{Amazon Bedrock Claude Sonnet}-D97757",
     "pgvector-{pgvector}-4169E1",
     "Strands-Agents_{Strands Agents}-232F3E",
     "pgvector-HNSW-4169E1",
