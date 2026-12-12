@@ -170,11 +170,18 @@ Resources:
         AssetsBucketName: !Ref AssetsBucketName
         AssetsBucketPrefix: !Ref AssetsBucketPrefix
 
-  # Access-log target for the Knowledge Base bucket. ACLs are off, so nothing but the policy below
-  # grants access, and the public access block keeps the bucket private.
+  # Access-log target for the Knowledge Base and lake buckets. ACLs are off, so nothing but the
+  # policy below grants access, and the public access block keeps the bucket private. It does not
+  # log its own access: a bucket must not log to itself (S3 guidance), because every log file it
+  # received would write another.
   BedrockKBAccessLogs:
     Type: AWS::S3::Bucket
     DeletionPolicy: Delete
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: "A log bucket must not log to itself; S3 server access logging guidance"
     Properties:
       BucketName: !Sub "knowledgebase-${AWS::AccountId}-access-logs"
       OwnershipControls:
@@ -189,10 +196,8 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
-      LoggingConfiguration:
-        LogFilePrefix: "self-access/"
 
-  # Lets S3 server access logging write each bucket's logs under its own prefix, the bucket
+  # Lets S3 server access logging write each source bucket's logs under its own prefix, the bucket
   # policy AWS recommends in place of the log delivery group ACL:
   # https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html
   BedrockKBAccessLogsPolicy:
@@ -222,17 +227,6 @@ Resources:
             Condition:
               ArnLike:
                 aws:SourceArn: !GetAtt LakeBucket.Arn
-              StringEquals:
-                aws:SourceAccount: !Ref AWS::AccountId
-          - Sid: AccessLogsBucketLogs
-            Effect: Allow
-            Principal:
-              Service: logging.s3.amazonaws.com
-            Action: s3:PutObject
-            Resource: !Sub "${BedrockKBAccessLogs.Arn}/self-access/*"
-            Condition:
-              ArnLike:
-                aws:SourceArn: !GetAtt BedrockKBAccessLogs.Arn
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
 
@@ -275,45 +269,15 @@ Resources:
         LogFilePrefix: "lake-access/"
 
 Outputs:
-  # Code Editor Outputs for Participants
+  # Only what a participant, setup or check_workshop.py needs, and no exports: nothing imports
+  # them (test_check_workshop.py).
   CodeEditorURL:
     Description: Code Editor URL, with your sign-in token
     Value: !GetAtt CodeEditorStack.Outputs.URL
-    Export:
-      Name: CodeEditorURL
-
-  CodeEditorUsername:
-    Description: User name for Code Editor
-    Value: !GetAtt CodeEditorStack.Outputs.Username
-    Export:
-      Name: CodeEditorUsername
-
-  CodeEditorPassword:
-    Description: Password for Code Editor
-    Value: !GetAtt CodeEditorStack.Outputs.Password
-    Export:
-      Name: CodeEditorPassword
-
-  # Database Outputs
-  APGClusterEndpoint:
-    Description: Aurora PostgreSQL cluster endpoint
-    Value: !GetAtt APGStack.Outputs.APGClusterEP
-    Export:
-      Name: APGClusterEP
-
-  DatabaseSecretName:
-    Description: Name of the Secrets Manager secret that holds the database credentials
-    Value: apgpg-pgvector-secret
-    Export:
-      Name: DBSecretName
 
   McpReaderSecretArn:
     Description: ARN of the Secrets Manager secret that holds the read-only mcp_reader login for Lab 4
     Value: !GetAtt APGStack.Outputs.McpReaderSecretArn
-
-  KnowledgeBaseBucket:
-    Description: S3 bucket that holds the documents for the Lab 2 Knowledge Base
-    Value: !Ref BedrockKB
 
   KnowledgeBaseRoleArn:
     Description: Service role for the Lab 2 Knowledge Base
@@ -322,12 +286,3 @@ Outputs:
   LakeBucket:
     Description: S3 bucket for the Lab 4 order history (Parquet files)
     Value: !Ref LakeBucket
-
-  # Helper Information
-  Region:
-    Description: AWS Region of the workshop resources
-    Value: !Ref AWS::Region
-
-  AccountID:
-    Description: AWS account ID
-    Value: !Ref AWS::AccountId

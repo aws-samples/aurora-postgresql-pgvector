@@ -50,12 +50,16 @@ def test_the_template_refuses_every_region_but_the_two_supported():
     assert "!Contains [['us-west-2', 'us-east-1'], !Ref 'AWS::Region']" in text
 
 
-def test_the_readme_lists_every_output():
+def readme_outputs():
+    """Return the output names in the README's Outputs table."""
     text = README.read_text(encoding="utf-8")
+    table = text.split("\n## Outputs\n", 1)[1].split("\n## ", 1)[0]
+    return re.findall(r"^\| `([A-Za-z0-9]+)` \|", table, re.MULTILINE)
 
-    assert {"KnowledgeBaseBucket", "KnowledgeBaseRoleArn"} <= set(template_outputs())
-    for name in template_outputs():
-        assert f"`{name}`" in text, name
+
+def test_the_readme_lists_exactly_the_template_outputs():
+    assert "CodeEditorURL" in template_outputs()
+    assert sorted(readme_outputs()) == sorted(template_outputs())
 
 
 def test_the_readme_names_both_regions():
