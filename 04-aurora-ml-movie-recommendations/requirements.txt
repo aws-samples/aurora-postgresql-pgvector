@@ -1,7 +1,0 @@
-streamlit>=1.54.0
-python-dotenv>=1.2.2
-psycopg[binary]>=3.3.4
-pgvector>=0.4
-numpy>=2.1.0,<3
-urllib3>=2.7.0,<3
-boto3>=1.43.40

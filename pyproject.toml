@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "aurora-pgvector-workshop"
+version = "0.1.0"
+description = "Agentic labs on Amazon Aurora PostgreSQL with pgvector and Strands Agents"
+requires-python = "==3.14.*"
+dependencies = [
+    "anyio==4.16.0",
+    "boto3==1.43.121",
+    "botocore==1.43.121",
+    "ipykernel==7.4.0",
+    "mcp==1.30.0",
+    "numpy==2.5.2",
+    "pandas==3.1.2",
+    "pgvector==0.5.0",
+    "psycopg==3.3.4",
+    "psycopg-binary==3.3.4",
+    "pyarrow==26.0.1",
+    "pypdf==7.3.1",
+    "python-dotenv==1.2.2",
+    "streamlit==1.68.0",
+    "strands-agents==1.48.0",
+    "tqdm==4.70.1",
+    "valkey==6.2.0",
+]
+
+[dependency-groups]
+dev = ["fakeredis==2.41.0", "nbconvert==7.17.2", "pytest==9.2.0", "ruff==0.17.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["workshop_common"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "scripts"]
+addopts = "--strict-markers"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["C901", "E501", "PLR0917", "TID252"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-positional-args = 5
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"

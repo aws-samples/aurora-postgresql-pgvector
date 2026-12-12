@@ -1,0 +1,333 @@
+# MIRROR: cloudformation/genai-pgvector-labs.yml in
+# github.com/aws-samples/aurora-postgresql-pgvector is a copy of this file, used
+# by the self-paced prerequisites page. Update this file first, then re-copy it
+# there.
+---
+## GenAI pgvector labs main stack with VPC-Integrated Code Editor
+## Infrastructure template for GenAI pgvector labs in Workshop Studio
+## This version deploys Code Editor within the workshop's custom VPC with all participant outputs visible
+## Changelog:
+##  Who        Date        What
+##  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+##
+## Dependencies:
+## none
+##
+## This sample code is made available under the MIT-0 license. See the LICENSE file.
+
+AWSTemplateFormatVersion: 2010-09-09
+
+Description: >
+  Deploys the workshop VPC, Code Editor, an Aurora PostgreSQL cluster with the RDS Data API, the read-only MCP secret and the Knowledge Bases bucket.
+
+# cfn-lint W2001 (parameter not used) is off for ParticipantRoleArn only, which no resource uses.
+# contentspec.yaml passes it at every Workshop Studio event, and a stack refuses a parameter its
+# template does not declare. scripts/test_cfn_lint_ignores.py fails if another parameter goes
+# unused.
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks:
+        - W2001
+
+# Fails here, before the VPC and Aurora are created, when the stack is in another Region. Keep
+# this list equal to the one in assets/code-editor-workshop-vpc.yaml, where the AMIs are pinned.
+Rules:
+  PinnedRegion:
+    Assertions:
+      - Assert: !Contains [['us-west-2', 'us-east-1'], !Ref 'AWS::Region']
+        AssertDescription: 'This workshop runs in US West (Oregon) us-west-2 or US East (N. Virginia) us-east-1. Switch the console Region to one of them and create the stack again.'
+
+Parameters:
+  TemplateName:
+    Type: String
+    Default: genai-pgvector-labs
+    Description: Name used for different elements created.
+
+  VpcName:
+    Default: APGPGVectorWorkshop
+    Type: String
+
+  VpcCIDR:
+    Default: 10.0.0.0/16
+    Type: String
+
+  PublicSubnetACidr:
+    Default: 10.0.0.0/24
+    Type: String
+
+  PublicSubnetBCidr:
+    Default: 10.0.1.0/24
+    Type: String
+
+  PublicSubnetCCidr:
+    Default: 10.0.2.0/24
+    Type: String
+
+  PrivateSubnetACidr:
+    Default: 10.0.10.0/24
+    Type: String
+
+  PrivateSubnetBCidr:
+    Default: 10.0.11.0/24
+    Type: String
+
+  PrivateSubnetCCidr:
+    Default: 10.0.12.0/24
+    Type: String
+
+  DefaultCodeRepository:
+    Default: https://github.com/aws-samples/aurora-postgresql-pgvector.git
+    Type: String
+
+  ParticipantRoleArn:
+    Type: String
+    Description: Workshop studio magic variable ParticipantRoleArn
+
+  # Workshop Studio overrides both of these with its per-event regional bucket.
+  # The defaults are the public workshop assets bucket in us-west-2, which holds
+  # the nested templates and prereq.sh. A self-paced stack in either supported
+  # Region reads them from there, so keeping these defaults is what makes a
+  # self-paced deployment possible.
+  AssetsBucketName:
+    Type: String
+    Default: ws-assets-prod-iad-r-pdx-f3b3f9f1a7d6a3d0
+    Description: >-
+      S3 bucket holding the nested templates and prereq.sh. Workshop Studio
+      supplies this automatically.
+
+  AssetsBucketPrefix:
+    Type: String
+    Default: 31d6eec7-687f-495c-8ad6-aa7f38c803fb/
+    Description: >-
+      Key prefix within AssetsBucketName, including the trailing slash.
+      Workshop Studio supplies this automatically.
+
+  # Code Editor Parameters
+  CodeEditorInstanceType:
+    Description: Code Editor EC2 instance type
+    Type: String
+    Default: t4g.medium
+
+  CodeEditorVolumeSize:
+    Description: Code Editor EC2 instance volume size in GB
+    Type: Number
+    Default: 40
+
+Resources:
+  VPCStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${AssetsBucketName}.s3.amazonaws.com/${AssetsBucketPrefix}genai-pgvector-labs-vpc.yml"
+      Parameters:
+        TemplateName: !Ref TemplateName
+        VpcName: !Ref VpcName
+        VpcCIDR: !Ref VpcCIDR
+        PublicSubnetACidr: !Ref PublicSubnetACidr
+        PublicSubnetBCidr: !Ref PublicSubnetBCidr
+        PublicSubnetCCidr: !Ref PublicSubnetCCidr
+        PrivateSubnetACidr: !Ref PrivateSubnetACidr
+        PrivateSubnetBCidr: !Ref PrivateSubnetBCidr
+        PrivateSubnetCCidr: !Ref PrivateSubnetCCidr
+
+  APGStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "https://${AssetsBucketName}.s3.amazonaws.com/${AssetsBucketPrefix}genai-pgvector-labs-apg.yml"
+      Parameters:
+        TemplateName: !Ref TemplateName
+        VpcCIDR: !Ref VpcCIDR
+        VPC: !GetAtt VPCStack.Outputs.VPC
+        PrivateSubnets: !GetAtt VPCStack.Outputs.PrivateSubnets
+        LakeBucketName: !Ref LakeBucket
+        KnowledgeBaseBucketName: !Ref BedrockKB
+
+  # Code Editor Stack integrated with the workshop VPC
+  # This version requires the code-editor-workshop-vpc.yaml template. The GetAtt values below
+  # order it after VPCStack and APGStack. Its setup finds LakeBucket by name
+  # (pgvector-lake-<account id>), which no property passes, so DependsOn orders that.
+  CodeEditorStack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: LakeBucket
+    Properties:
+      TemplateURL: !Sub "https://${AssetsBucketName}.s3.amazonaws.com/${AssetsBucketPrefix}code-editor-workshop-vpc.yaml"
+      Parameters:
+        CodeEditorUser: participant
+        InstanceName: !Sub "${TemplateName}-CodeEditor"
+        InstanceVolumeSize: !Ref CodeEditorVolumeSize
+        InstanceType: !Ref CodeEditorInstanceType
+        HomeFolder: /workshop
+        DevServerBasePath: app
+        DevServerPort: 8081
+        RepoUrl: !Ref DefaultCodeRepository
+        VPCId: !GetAtt VPCStack.Outputs.VPC
+        SubnetId: !GetAtt VPCStack.Outputs.PublicSubnetA
+        VpcCIDR: !Ref VpcCIDR
+        AssetZipS3Path: ""
+        BranchZipS3Path: ""
+        FolderZipS3Path: ""
+        DBSecretArn: !GetAtt APGStack.Outputs.RDSSecrets
+        AssetsBucketName: !Ref AssetsBucketName
+        AssetsBucketPrefix: !Ref AssetsBucketPrefix
+
+  # Access-log target for the Knowledge Base bucket. ACLs are off, so nothing but the policy below
+  # grants access, and the public access block keeps the bucket private.
+  BedrockKBAccessLogs:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketName: !Sub "knowledgebase-${AWS::AccountId}-access-logs"
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LoggingConfiguration:
+        LogFilePrefix: "self-access/"
+
+  # Lets S3 server access logging write each bucket's logs under its own prefix, the bucket
+  # policy AWS recommends in place of the log delivery group ACL:
+  # https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html
+  BedrockKBAccessLogsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BedrockKBAccessLogs
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: KnowledgeBaseBucketLogs
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${BedrockKBAccessLogs.Arn}/kb-access/*"
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt BedrockKB.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: LakeBucketLogs
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${BedrockKBAccessLogs.Arn}/lake-access/*"
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt LakeBucket.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: AccessLogsBucketLogs
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub "${BedrockKBAccessLogs.Arn}/self-access/*"
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt BedrockKBAccessLogs.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # Source bucket for the Bedrock Knowledge Bases task (module 3)
+  BedrockKB:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketName: !Sub "knowledgebase-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LoggingConfiguration:
+        DestinationBucketName: !Ref BedrockKBAccessLogs
+        LogFilePrefix: "kb-access/"
+
+  # Parquet order history for lab 4 (module 5), read in place by aurora_analytics
+  LakeBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    Properties:
+      BucketName: !Sub "pgvector-lake-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LoggingConfiguration:
+        DestinationBucketName: !Ref BedrockKBAccessLogs
+        LogFilePrefix: "lake-access/"
+
+Outputs:
+  # Code Editor Outputs for Participants
+  CodeEditorURL:
+    Description: Code Editor URL, with your sign-in token
+    Value: !GetAtt CodeEditorStack.Outputs.URL
+    Export:
+      Name: CodeEditorURL
+
+  CodeEditorUsername:
+    Description: User name for Code Editor
+    Value: !GetAtt CodeEditorStack.Outputs.Username
+    Export:
+      Name: CodeEditorUsername
+
+  CodeEditorPassword:
+    Description: Password for Code Editor
+    Value: !GetAtt CodeEditorStack.Outputs.Password
+    Export:
+      Name: CodeEditorPassword
+
+  # Database Outputs
+  APGClusterEndpoint:
+    Description: Aurora PostgreSQL cluster endpoint
+    Value: !GetAtt APGStack.Outputs.APGClusterEP
+    Export:
+      Name: APGClusterEP
+
+  DatabaseSecretName:
+    Description: Name of the Secrets Manager secret that holds the database credentials
+    Value: apgpg-pgvector-secret
+    Export:
+      Name: DBSecretName
+
+  McpReaderSecretArn:
+    Description: ARN of the Secrets Manager secret that holds the read-only mcp_reader login for Lab 4
+    Value: !GetAtt APGStack.Outputs.McpReaderSecretArn
+
+  KnowledgeBaseBucket:
+    Description: S3 bucket that holds the documents for the Lab 2 Knowledge Base
+    Value: !Ref BedrockKB
+
+  KnowledgeBaseRoleArn:
+    Description: Service role for the Lab 2 Knowledge Base
+    Value: !GetAtt APGStack.Outputs.KnowledgeBaseRoleArn
+
+  LakeBucket:
+    Description: S3 bucket for the Lab 4 order history (Parquet files)
+    Value: !Ref LakeBucket
+
+  # Helper Information
+  Region:
+    Description: AWS Region of the workshop resources
+    Value: !Ref AWS::Region
+
+  AccountID:
+    Description: AWS account ID
+    Value: !Ref AWS::AccountId

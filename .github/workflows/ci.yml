@@ -8,32 +8,52 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   python-compile:
     name: Python syntax check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.14.11"
       - name: Compile all .py files
         run: |
           find . -name "*.py" -not -path "*/node_modules/*" | xargs python -m py_compile
 
+  pins:
+    name: Model and engine pins
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+      - name: Install pytest
+        run: python3 -m pip install "pytest==9.2.0"
+      - name: Test the pin checker
+        run: python3 -m pytest -q scripts/test_check_pins.py
+      - name: Check pinned models, engine version and removed labs
+        run: python3 -I scripts/check_pins.py
+
   notebooks-valid:
     name: Validate notebooks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
-      - name: Install nbformat
-        run: pip install nbformat
+          python-version: "3.14.11"
+      - name: Install uv
+        run: python3 -m pip install uv==0.11.21
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
       - name: Validate all .ipynb files
         run: |
-          python - <<'EOF'
+          uv run --locked python - <<'EOF'
           import sys, pathlib, nbformat
           errors = []
           for nb_path in pathlib.Path(".").rglob("*.ipynb"):
@@ -49,33 +69,126 @@ jobs:
           print(f"All notebooks valid.")
           EOF
 
-  # NOTE: 06-incident-detection/strands-agent/requirements.txt is intentionally
-  # excluded from the matrix below — strands-agents pulls a large dependency
-  # tree that makes dry-run resolution slow; its .py files are covered by the
-  # python-compile job.
-  requirements-resolve:
-    name: Requirements dry-run (${{ matrix.requirements }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        requirements:
-          - 01-semantic-search/requirements1.txt
-          - 01-semantic-search/requirements2.txt
-          - 02-product-recommendations/requirements.txt
-          - 03-retrieval-augmented-generation/question-answering-bedrock/requirements.txt
-          - 03-retrieval-augmented-generation/response-streaming/requirements.txt
-          - 03-retrieval-augmented-generation/question-answering-opensource/requirements.txt
-          - 04-aurora-ml-movie-recommendations/requirements.txt
-          - 05-blaize-bazaar/requirements.txt
-          - 06-incident-detection/ui/requirements.txt
-          - 06-incident-detection/script/misc/lambda/s3upload/requirements.txt
-          - 07-aurora-ml-chatbot/requirements.txt
-          - 08-valkey-chatbot/requirements.txt
+      - name: Compile notebook code cells
+        run: |
+          uv run --locked python - <<'EOF'
+          import ast, pathlib, sys
+          import nbformat
+
+          # Cell magics whose body IS Python -- the magic only wraps or measures it, so
+          # the body must still be compiled. Anything else (%%bash, %%sql, %%html,
+          # %%writefile, ...) has a genuinely non-Python body and is skipped wholesale.
+          PYTHON_CELL_MAGICS = ("%%time", "%%timeit", "%%capture", "%%prun")
+
+          errors = []
+          for nb_path in sorted(pathlib.Path(".").rglob("*.ipynb")):
+              nb = nbformat.read(nb_path.open(), as_version=4)
+              for i, cell in enumerate(nb.cells):
+                  if cell.cell_type != "code":
+                      continue
+                  lines = "".join(cell.source).splitlines()
+                  first = next((l for l in lines if l.strip()), "").lstrip()
+                  if first.startswith("%%") and first.split()[0] not in PYTHON_CELL_MAGICS:
+                      continue
+                  # Blank the magic / shell-escape lines, keeping line numbers aligned so a
+                  # reported line number still points at the real offending line.
+                  # Known limits of this line-prefix heuristic, neither present in this repo
+                  # today: an inline line-magic such as `%time result = compute(` has its
+                  # whole line blanked, so a syntax error on that line is not seen; and a
+                  # shell-capture assignment such as `files = !ls -la` does not start with %
+                  # or !, so it is parsed as-is and would report a spurious error.
+                  src = "\n".join(
+                      "" if l.lstrip().startswith(("%", "!")) else l
+                      for l in lines
+                  )
+                  try:
+                      ast.parse(src)
+                  except SyntaxError as e:
+                      errors.append(f"{nb_path} cell {i}: {type(e).__name__}: {e.msg} (line {e.lineno})")
+          if errors:
+              print("Notebook code cells failed to compile:")
+              for err in errors:
+                  print(" ", err)
+              sys.exit(1)
+          print("All notebook code cells compile.")
+          EOF
+
+      - name: Check for banned dependencies
+        run: |
+          # pandarallel ships sdist-only and is unmaintained since Oct 2023, so
+          # pip must build it at install time -- the reported install failure.
+          # setuptools==65.5.0 was pinned only to make that build work.
+          status=0
+          for token in pandarallel 'setuptools==65.5.0'; do
+            if grep -rIn --include='*.ipynb' --include='pyproject.toml' --include='uv.lock' -e "$token" .; then
+              echo "ERROR: '$token' was reintroduced (see matches above)"
+              status=1
+            fi
+          done
+          exit $status
+
+  unit:
+    name: Unit and database tests
+    runs-on: ubuntu-26.04
+    # On e5fa348 (December 2026) the tests took 253 s and the whole job 307 s; a hung test
+    # fails it at 15 minutes, not 360.
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.2-pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VALKEY_HOST: localhost
+      VALKEY_PORT: 6379
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: postgres
+      PGSSLMODE: disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
-      - name: Dry-run install ${{ matrix.requirements }}
-        run: pip install --dry-run --quiet -r ${{ matrix.requirements }}
+          python-version: "3.14.11"
+      # A service container cannot take server arguments, so the cluster-mode server starts
+      # here. ElastiCache Serverless only speaks the cluster protocol, so the tests must too.
+      # The image's entrypoint adds --loadmodule for every bundled module, search included.
+      - name: Start Valkey with search as a single-node cluster
+        timeout-minutes: 2
+        run: |
+          docker run -d --name valkey -p 6379:6379 valkey/valkey-bundle:9.1.6 valkey-server \
+            --cluster-enabled yes --cluster-announce-ip 127.0.0.1
+          for attempt in $(seq 1 30); do
+            docker exec valkey valkey-cli ping 2>/dev/null | grep PONG >/dev/null && break
+            sleep 1
+          done
+          docker exec valkey valkey-cli ping | grep PONG >/dev/null \
+            || { docker logs valkey; exit 1; }
+          docker exec valkey valkey-cli cluster addslotsrange 0 16383
+          for attempt in $(seq 1 30); do
+            docker exec valkey valkey-cli cluster info | grep cluster_state:ok >/dev/null && break
+            sleep 1
+          done
+          docker exec valkey valkey-cli cluster info | grep cluster_state:ok \
+            || { docker logs valkey; exit 1; }
+          docker exec valkey valkey-cli module list | grep search >/dev/null \
+            || { docker logs valkey; exit 1; }
+          docker exec valkey valkey-cli FT._LIST
+      - name: Install uv
+        run: python3 -m pip install uv==0.11.21
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev
+      - name: Check the coding limits with ruff
+        run: uv run --locked ruff check .
+      - name: Install the locked PostgreSQL MCP server
+        run: uv sync --locked --project 04-mcp-data-agent/mcp-server
+      - name: Run the tests
+        run: uv run pytest -q
