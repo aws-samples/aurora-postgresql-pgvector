@@ -5,8 +5,11 @@ each lab app keeps its own ``st`` and the app tests can replace it with a record
 Lab-specific rendering (how one tool call looks) stays in each lab and is passed in.
 
 While a turn is answered, a breathing dot follows either a short label naming what runs
-(``Thinking``, a tool and its argument) or the answer text as it streams. The dot is drawn by
-the static ``BREATHING_CSS``; model and participant text only ever go through ``st.markdown``.
+(``Thinking``, a tool and its argument) or the answer text as it is revealed. The text goes
+through a ``Pacer``, which shows what has arrived at a steady pace: Claude Sonnet 5.5 sends the
+answer after a tool call in one burst, and the pacer makes that read as typing. The dot is drawn
+by the static ``BREATHING_CSS``; model and participant text only ever go through
+``st.markdown``.
 A disabled input stands in for the chat input for the whole turn (``take_question``), so a
 second question cannot rerun the script and stop the turn.
 
@@ -36,6 +39,7 @@ from strands.hooks import (
 
 from workshop_common.agent_events import describe_result, parse_result, tool_results, tool_uses
 from workshop_common.bedrock import bedrock_problem, region
+from workshop_common.pacing import Pacer
 from workshop_common.redaction import redacted, redacted_so_far
 from workshop_common.streamlit_ui import (
     ASSISTANT_AVATAR,
@@ -168,6 +172,10 @@ class LiveAnswer:
         self._show_final(self.streamed)
         self._show_live(label)
 
+    def keep(self, text: str) -> None:
+        """Note ``text`` as the answer so far without drawing it, for ``working`` to show."""
+        self.streamed = text
+
     def stream(self, text: str) -> None:
         """Show the answer so far with the dot right after its last word."""
         self.streamed = text
@@ -203,14 +211,16 @@ class ToolWatch(HookProvider):
     in one message once the slowest ends, so the time that message arrives would give every
     call the slowest call's duration. The hooks fire as each call starts and as it ends.
 
-    A hook's write to Streamlit is where a stop or a rerun reaches the turn: Streamlit raises
-    it there, as a ``BaseException``. Strands runs the hooks inside each tool call's task,
+    A write to Streamlit is where a stop or a rerun reaches the turn: Streamlit raises it there,
+    as a ``BaseException``. A hook's write is one; the ``Pacer``'s write is the other, and its
+    task hands the exception to ``note_stop``. Strands runs the hooks inside each tool call's task,
     which lets such an exception end the task, drops the call's result and loses the stop. So
     ``_changed`` keeps the exception in ``stopped``, writes nothing more, and returns;
     ``stream_answer`` raises it once every tool use has its result.
 
     It also notes each message the agent adds, for the turn ``ask`` is running (see
-    ``_TURN_MESSAGES``).
+    ``_TURN_MESSAGES``), and when the agent's stream ended (``streamed_at``, from
+    ``time.perf_counter``): the reveal of the answer takes longer.
     """
 
     def __init__(self) -> None:
@@ -219,6 +229,7 @@ class ToolWatch(HookProvider):
         self.running: dict[str, dict] = {}
         self.on_change: Callable[[list[dict]], None] | None = None
         self.stopped: BaseException | None = None
+        self.streamed_at: float | None = None
 
     def new_turn(self) -> None:
         """Forget what earlier turns left behind, such as a call a stopped turn never ended."""
@@ -226,6 +237,12 @@ class ToolWatch(HookProvider):
         self.ms.clear()
         self.running.clear()
         self.stopped = None
+        self.streamed_at = None
+
+    def note_stop(self, error: BaseException) -> None:
+        """Keep the first stop or rerun a write raised, for ``stream_answer`` to raise."""
+        if self.stopped is None:
+            self.stopped = error
 
     def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
         """Listen for each tool call's start and end, and for each message the agent adds."""
@@ -259,7 +276,7 @@ class ToolWatch(HookProvider):
         except asyncio.CancelledError:
             raise
         except BaseException as error:  # a stop or rerun from Streamlit: see the class docstring
-            self.stopped = error
+            self.note_stop(error)
 
 
 _WATCHES: WeakKeyDictionary[Any, ToolWatch] = WeakKeyDictionary()
@@ -340,14 +357,18 @@ async def stream_answer(
 ) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and render each tool call as it finishes.
 
-    The answer streams token by token with the breathing dot after it. Text from a later model
-    message starts a new paragraph (see ``add_text``). While tools run, the live label names
-    them, from Strands' hooks as each call starts and ends, so calls that run at once are named
-    together; when none runs and no new text has come, it reads Thinking.
+    The answer is revealed at a steady pace (see ``Pacer``), with the breathing dot after it.
+    Text from a later model message starts a new paragraph (see ``add_text``). While tools run,
+    the live label names them, from Strands' hooks as each call starts and ends, so calls that
+    run at once are named together; when none runs and no new text has come, it reads Thinking.
+    When a tool call starts after some text, the text so far shows in full beside the label, and
+    the pacer draws nothing until new text arrives.
 
-    A stop or rerun that reaches a hook (see ``ToolWatch``) is raised here once no tool use
-    awaits its result, so the agent's history stays one Bedrock accepts and the model is not
-    asked again. Until then nothing more is drawn.
+    A stop or rerun that reaches a hook or the pacer's write (see ``ToolWatch``) is raised here
+    once no tool use awaits its result, so the agent's history stays one Bedrock accepts and the
+    model is not asked again. Until then nothing more is drawn. When the agent's stream ends,
+    this waits for the reveal to catch up (about 1.5 s at most) before it draws the finished
+    text. ``ToolWatch.streamed_at`` holds the time the agent's stream ended.
 
     Args:
         agent: The Strands agent.
@@ -366,24 +387,33 @@ async def stream_answer(
     calls = _TurnCalls(watch, calls_box, view)
     text = ""
     new_message = False
-    watch.on_change = lambda uses: answer_box.working(view.running(uses))
-    try:
-        async for event in agent.stream_async(question):
-            if "data" in event and watch.stopped is None:
-                text = add_text(text, event["data"], new_message)
-                new_message = False
-                answer_box.stream(view.streamed(text))
-            new_message = new_message or "message" in event
-            calls.take(event.get("message", {}))
-            if watch.stopped is not None and not calls.awaited:
-                raise watch.stopped
-    finally:
-        watch.on_change = None
+    async with Pacer(answer_box.stream, watch.note_stop) as pacer:
+        watch.on_change = lambda uses: _show_label(answer_box, pacer, view.running(uses))
+        try:
+            async for event in agent.stream_async(question):
+                if "data" in event and watch.stopped is None:
+                    text = add_text(text, event["data"], new_message)
+                    new_message = False
+                    pacer.arrive(view.streamed(text))
+                new_message = new_message or "message" in event
+                calls.take(event.get("message", {}))
+                if watch.stopped is not None and not calls.awaited:
+                    raise watch.stopped
+        finally:
+            watch.on_change = None
+        watch.streamed_at = time.perf_counter()
+        await pacer.finish()
     if watch.stopped is not None:
         raise watch.stopped
     text = view.finished(text)
     answer_box.markdown(text)
     return text, calls.finished
+
+
+def _show_label(answer_box, pacer: Pacer, label: str) -> None:
+    """Show the text that has arrived in full, without the dot, and ``label`` with the dot."""
+    answer_box.keep(pacer.hold())
+    answer_box.working(label)
 
 
 def replay_transcript(st, transcript: list[dict], show_tool_calls: ShowToolCalls) -> None:

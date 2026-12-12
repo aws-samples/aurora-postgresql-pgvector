@@ -1,5 +1,7 @@
-"""The repository-root Streamlit config: both themes, the self-hosted fonts and static serving."""
+"""The repository-root Streamlit config: the dark theme, the self-hosted fonts, static serving."""
 
+import ast
+import re
 import tomllib
 from pathlib import Path
 
@@ -44,13 +46,14 @@ def test_each_lab_serves_workshop_common_static_through_a_relative_link(lab):
     assert link.resolve() == STATIC.resolve()
 
 
-def test_both_themes_are_defined_and_no_base_overrides_the_system_setting():
+def test_the_theme_is_dark_only_on_a_pure_black_page():
     theme = CONFIG["theme"]
 
-    assert "base" not in theme
-    for mode in ("light", "dark"):
-        assert {"primaryColor", "backgroundColor", "textColor"} <= set(theme[mode])
-        assert set(theme[mode]["sidebar"]) == {"backgroundColor", "secondaryBackgroundColor"}
+    assert theme["base"] == "dark"
+    assert "light" not in theme
+    assert "dark" not in theme
+    assert theme["backgroundColor"] == "#000000"
+    assert set(theme["sidebar"]) == {"backgroundColor", "secondaryBackgroundColor"}
 
 
 def relative_luminance(colour: str) -> float:
@@ -66,14 +69,87 @@ def contrast(first: str, second: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def test_the_gray_badge_stands_out_from_the_light_page_as_much_as_the_blue_one():
-    light = CONFIG["theme"]["light"]
-    page = light["backgroundColor"]
+THEME = CONFIG["theme"]
+SIDEBAR = THEME["sidebar"]
+PAGES = (THEME["backgroundColor"], SIDEBAR["backgroundColor"])
+PANELS = (THEME["secondaryBackgroundColor"], SIDEBAR["secondaryBackgroundColor"])
+BADGE_COLORS = sorted(
+    key.removesuffix("BackgroundColor")
+    for key in THEME
+    if key.endswith("BackgroundColor")
+    and key not in ("backgroundColor", "secondaryBackgroundColor")
+)
+BADGE_LITERAL = re.compile(r":(\w+)-badge\[")
+BADGE_CALL = re.compile(r"\bbadge\(\s*\"(\w+)\"")
 
-    gray_badge = contrast(light["grayBackgroundColor"], page)
 
-    assert gray_badge >= contrast(light["blueBackgroundColor"], page)
-    assert contrast(light["grayTextColor"], light["grayBackgroundColor"]) >= 4.5
+def test_text_is_readable_on_the_page_and_on_the_panels():
+    for ground in (*PAGES, *PANELS):
+        assert contrast(THEME["textColor"], ground) >= 4.5, ground
+
+
+@pytest.mark.parametrize("key", ["primaryColor", "linkColor"])
+def test_the_accent_and_link_text_are_readable_on_the_page(key):
+    for page in PAGES:
+        assert contrast(THEME[key], page) >= 4.5, (key, page)
+
+
+@pytest.mark.parametrize("color", BADGE_COLORS)
+def test_each_badge_color_s_text_is_readable_on_its_own_background(color):
+    text, background = THEME[f"{color}TextColor"], THEME[f"{color}BackgroundColor"]
+
+    assert contrast(text, background) >= 4.5, (color, text, background)
+
+
+def test_the_border_stands_out_from_the_page_and_the_panels():
+    for ground in (*PAGES, *PANELS):
+        assert contrast(THEME["borderColor"], ground) >= 3, ground
+
+
+def returned_colors(path: Path, function: str) -> set[str]:
+    """Return the string literals that ``function`` in the source file ``path`` returns."""
+    tree = ast.parse(path.read_text())
+    found = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == function
+    )
+    returns = [node.value for node in ast.walk(found) if isinstance(node, ast.Return)]
+    return {value for node in returns for value in returned_literals(node)}
+
+
+def returned_literals(node: ast.expr) -> set[str]:
+    """Return the string literals ``node`` can evaluate to: itself, or both sides of a ternary."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.IfExp):
+        return returned_literals(node.body) | returned_literals(node.orelse)
+    return set()
+
+
+def source_colors(path: Path) -> set[str]:
+    """Return the values of the ``SOURCE_COLORS`` dict in the source file ``path``."""
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "SOURCE_COLORS" for target in node.targets
+        ):
+            return {value.value for value in node.value.values}
+    raise AssertionError(f"no SOURCE_COLORS in {path}")
+
+
+def colors_the_code_uses() -> set[str]:
+    """Return every badge colour: the colour functions, the lab 4 map and the badge literals."""
+    colors = returned_colors(ROOT / "workshop_common" / "streamlit_ui.py", "outcome_color")
+    colors |= returned_colors(ROOT / "05-valkey-cache-memory" / "app.py", "cache_color")
+    colors |= source_colors(ROOT / "04-mcp-data-agent" / "app.py")
+    for lab in LABS:
+        source = (ROOT / lab / "app.py").read_text()
+        colors |= set(BADGE_LITERAL.findall(source)) | set(BADGE_CALL.findall(source))
+    return colors
+
+
+def test_the_colors_the_code_uses_are_the_colors_the_config_defines():
+    assert colors_the_code_uses() == set(BADGE_COLORS)
 
 
 def test_the_workshop_box_settings_stay_in_its_environment():

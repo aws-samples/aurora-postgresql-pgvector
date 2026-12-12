@@ -2,8 +2,8 @@
 
 Like ``streamlit_chat``, the functions take the ``streamlit`` module (``st``) as an argument, so
 the app tests can pass a recording double. Nothing here sets a colour: badges and coloured text
-name a theme colour (``blue``, ``orange``, ``gray``, ``primary``), and the light or dark theme
-in ``.streamlit/config.toml`` that is active in the browser gives its shade.
+name a theme colour (``orange``, ``yellow``, ``gray``, ``primary``), and the dark theme in
+``.streamlit/config.toml`` gives its shade.
 """
 
 import re
@@ -93,12 +93,12 @@ def badge(color: str, text: str) -> str:
 
 
 def outcome_color(outcome: str) -> str:
-    """Return ``red`` for an error, ``orange`` for zero results (``0 rows``) and else ``blue``."""
+    """Return ``red`` for an error, ``yellow`` for zero results (``0 rows``) and else ``orange``."""
     if outcome.startswith("error"):
         return "red"
     if outcome.startswith("0 "):
-        return "orange"
-    return "blue"
+        return "yellow"
+    return "orange"
 
 
 def outcome_badge(outcome: str) -> str:
@@ -242,9 +242,9 @@ def fraction_column(st, label: str, help_text: str, number_format: str = "%.3f")
 def caption(st, text: str) -> None:
     """Show a line of secondary text: small, in the theme's gray text colour.
 
-    ``st.caption`` fades the text colour to 60 percent, which reads at about 4.1:1 on the light
-    theme's backgrounds, under WCAG's 4.5:1. The gray text colour of either theme stays above it,
-    and inline code in the line keeps its own colour.
+    ``st.caption`` fades the text colour to 60 percent, which can read under WCAG's 4.5:1 on a
+    background. The theme's gray text colour stays above it, and inline code in the line keeps
+    its own colour.
     """
     st.markdown(f":gray[:small[{text}]]")
 

@@ -320,7 +320,7 @@ def test_a_search_step_shows_the_chunk_count_the_nearest_distance_and_the_durati
     assert expander_labels(app.st) == [
         (
             ":gray[1] `search_documents` :gray[Aurora copies] "
-            ":blue-badge[2 chunks, nearest 0.182] :gray[38 ms]",
+            ":orange-badge[2 chunks, nearest 0.182] :gray[38 ms]",
             True,
         )
     ]
@@ -362,7 +362,7 @@ def test_a_knowledge_base_step_shows_passages_by_score(app, expander_labels):
     assert expander_labels(app.st) == [
         (
             ":gray[2] `retrieve_from_knowledge_base` :gray[VACUUM options] "
-            ":blue-badge[2 passages, best score 0.710] :gray[1.4 s]",
+            ":orange-badge[2 passages, best score 0.710] :gray[1.4 s]",
             False,
         )
     ]
@@ -382,15 +382,15 @@ def test_a_knowledge_base_step_shows_passages_by_score(app, expander_labels):
 def test_one_chunk_is_singular(app, expander_labels):
     app.show_tool_calls([search_call({"results": [chunk(0.3)]})])
 
-    assert ":blue-badge[1 chunk, nearest 0.300]" in expander_labels(app.st)[0][0]
+    assert ":orange-badge[1 chunk, nearest 0.300]" in expander_labels(app.st)[0][0]
 
 
-def test_zero_results_show_an_orange_badge_and_no_table(app, expander_labels):
+def test_zero_results_show_a_yellow_badge_and_no_table(app, expander_labels):
     found = search_call({"results": []}, outcome="0 results", ms=12)
 
     app.show_tool_calls([found])
 
-    assert expander_labels(app.st)[0][0].endswith(":orange-badge[0 results] :gray[12 ms]")
+    assert expander_labels(app.st)[0][0].endswith(":yellow-badge[0 results] :gray[12 ms]")
     app.st.dataframe.assert_not_called()
 
 
@@ -409,7 +409,7 @@ def test_a_replayed_turn_without_durations_is_collapsed_and_shows_no_duration(ap
     app.show_tool_calls([search_call({"results": [chunk(0.182)]})])
 
     label, expanded = expander_labels(app.st)[0]
-    assert label.endswith(":blue-badge[1 chunk, nearest 0.182]")
+    assert label.endswith(":orange-badge[1 chunk, nearest 0.182]")
     assert expanded is False
 
 

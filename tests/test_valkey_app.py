@@ -684,16 +684,42 @@ def test_a_miss_is_gray_then_the_agents_steps_then_its_timing_last(lab, expander
         cache_label(":gray-badge[miss, nearest stored question at similarity 0.85 (needs 0.90), ")
     )
     assert search.startswith(
-        ":gray[2] `search_travel_knowledge` :gray[airport] :blue-badge[1 result] :gray["
+        ":gray[2] `search_travel_knowledge` :gray[airport] :orange-badge[1 result] :gray["
     )
     assert search.endswith(" ms]")
-    assert timing.startswith(":gray[3] `agent` :blue-badge[answered in ")
+    assert timing.startswith(":gray[3] `agent` :orange-badge[answered in ")
     assert timing.endswith(", stored in the cache]")
     assert (cache_open, search_open, timing_open) == (True, False, False)
     sentences = lab.app.st.dataframe.call_args_list[1].args[0]
     assert sentences == [
         {"Category": "transport", "Sentence": SENTENCE["content"], "Distance": 0.214}
     ]
+
+
+class SlowBurstAgent(FakeAgent):
+    """Takes two seconds, then sends the whole answer in one burst, as Claude Sonnet 5.5 does."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+
+    async def stream_async(self, question):
+        self.clock.now += 2.0
+        yield {"data": " ".join(f"word{number}" for number in range(400))[:1875]}
+
+
+def test_the_answered_in_figure_stops_when_the_agent_does_not_when_the_reveal_catches_up(
+    lab, monkeypatch, pacing_clock
+):
+    """The 1,875-character burst takes about 1.5 s more to type out; that is not the agent's."""
+    monkeypatch.setattr(lab.app.time, "perf_counter", pacing_clock)
+
+    result = run(lab, FakeCache(lab.far_miss), SlowBurstAgent(pacing_clock))
+
+    timing = next(call for call in result.calls if call["name"] == "agent")
+    assert pacing_clock.now >= 3.4, "the reveal must have taken its time"
+    assert timing["outcome"].startswith("answered in 2.0 s, ")
+    assert timing["result"] == {"seconds": 2.0}
 
 
 def test_an_empty_cache_is_a_gray_miss_with_no_question_to_show(lab, expander_labels):
@@ -729,7 +755,7 @@ def test_a_replayed_turn_is_numbered_collapsed_and_shows_no_durations(lab, expan
         [":gray[2]", "`search_travel_knowledge`"],
         [":gray[3]", "`agent`"],
     ]
-    assert shown[1][0].endswith(":blue-badge[1 result]")
+    assert shown[1][0].endswith(":orange-badge[1 result]")
     assert not any(expanded for _, expanded in shown)
 
 
@@ -1509,7 +1535,7 @@ def test_a_hit_for_the_opposite_trip_is_not_reused_and_the_details_show_both_tri
     assert outcome.text == "Take the train."
     assert outcome.calls[0]["result"]["not_reused"] == "the trip differs"
     assert expander_labels(lab.app.st)[0][0].startswith(
-        cache_label(":orange-badge[not reused, similarity 0.98 but the trip differs, ")
+        cache_label(":yellow-badge[not reused, similarity 0.98 but the trip differs, ")
     )
     lab.app.st.markdown.assert_any_call(streamlit_ui.escape(
         "Similarity alone would reuse the stored answer. The stored question goes from the city "

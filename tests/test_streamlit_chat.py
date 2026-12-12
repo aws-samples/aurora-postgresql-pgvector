@@ -12,7 +12,7 @@ from strands import Agent, tool
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookRegistry
 from streamlit.runtime.scriptrunner import RerunData, RerunException, StopException
 
-from workshop_common import streamlit_chat
+from workshop_common import pacing, redaction, streamlit_chat
 from workshop_common.agent_events import tool_results, tool_uses
 from workshop_common.bedrock import AwsFailure
 from workshop_common.pins import CLAUDE_HAIKU, CLAUDE_SONNET
@@ -196,8 +196,9 @@ def test_the_stream_collects_the_text_and_each_tool_call():
     assert [found["outcome"] for found in calls] == ["1 result"]
     assert shown.steps == [(1, True, calls[0])]
     assert answer.mock_calls == [
-        call.stream("Looking"),
+        call.keep("Looking"),
         call.working("Running t"),
+        call.keep("Looking"),
         call.working("Thinking"),
         call.stream("Looking\n\n done"),
         call.markdown("Looking\n\n done"),
@@ -242,7 +243,7 @@ def test_the_label_names_the_calls_still_running_and_says_thinking_when_none_are
 
     asyncio.run(streamlit_chat.stream_answer(TwoToolsAgent(), "q", Box(), answer, view))
 
-    assert answer.mock_calls == [
+    assert [found for found in answer.mock_calls if found[0] != "keep"] == [
         call.working("Running first"),
         call.working("Running first and second"),
         call.working("Checking"),
@@ -644,3 +645,210 @@ def test_replay_draws_each_turns_calls_then_its_text(fake_st):
     ]
     assert USER_AVATAR == ":material/person:"
     assert ASSISTANT_AVATAR == ":material/smart_toy:"
+
+
+BURST_TEXT = " ".join(f"word{index}" for index in range(400))[:1875]
+USE = {"toolUseId": "1", "name": "t", "input": {}}
+USE_MESSAGE = {"message": {"content": [{"toolUse": USE}]}}
+RESULT_MESSAGE = {
+    "message": {
+        "content": [{"toolResult": {"toolUseId": "1", "content": [{"text": '{"results": [1]}'}]}}]
+    }
+}
+
+
+class ScriptedStream:
+    """A fake agent that plays steps in order, to put each event where a test needs it.
+
+    A step is an event dict to yield, a number of event-loop turns to wait (the pacer's task runs
+    in them), ``"before"`` or ``"after"`` for the call's tool hook, or a function to call.
+    ``yielded`` lists the events the stream has handed out.
+    """
+
+    def __init__(self, *steps):
+        self.messages = []
+        self.hooks = HookRegistry()
+        self.steps = steps
+        self.yielded = []
+
+    async def stream_async(self, question):
+        for step in self.steps:
+            if isinstance(step, dict):
+                self.yielded.append(step)
+                yield step
+            elif isinstance(step, int):
+                for _ in range(step):
+                    await asyncio.sleep(0)
+            elif step == "before":
+                await tool_hook(self, BeforeToolCallEvent, USE)
+            elif step == "after":
+                await tool_hook(self, AfterToolCallEvent, USE)
+            else:
+                step()
+
+
+def burst(text=BURST_TEXT, pieces=3):
+    """Return ``text`` as ``pieces`` data events that arrive with nothing between them."""
+    size = -(-len(text) // pieces)
+    return [{"data": text[start : start + size]} for start in range(0, len(text), size)]
+
+
+def draws(answer, name="stream"):
+    return [found.args[0] for found in getattr(answer, name).call_args_list]
+
+
+def only_this_task_is_left():
+    return asyncio.all_tasks() == {asyncio.current_task()}
+
+
+def run_stream(agent, answer, view=None, after=None):
+    async def scenario():
+        view_ = view or streamlit_chat.ToolCallView(Shown())
+        try:
+            return await streamlit_chat.stream_answer(agent, "q", Box(), answer, view_)
+        finally:
+            if after:
+                after()
+            assert only_this_task_is_left(), "a pacing task outlived stream_answer"
+
+    return asyncio.run(scenario())
+
+
+def test_a_burst_that_arrives_at_once_types_out_and_the_finished_text_is_drawn_once_after(
+    pacing_clock,
+):
+    answer = MagicMock()
+    answer.markdown.side_effect = lambda text: ended.append(pacing_clock.now)
+    ended = []
+
+    text, _ = run_stream(ScriptedStream(*burst()), answer)
+
+    shown = draws(answer)
+    assert text == BURST_TEXT and len(BURST_TEXT) == 1875
+    assert len(shown) >= 30
+    assert shown[-1] == BURST_TEXT
+    assert all(BURST_TEXT.startswith(step) for step in shown)
+    assert answer.mock_calls[-1] == call.markdown(BURST_TEXT)
+    assert len(draws(answer, "markdown")) == 1
+    assert 1.0 <= ended[0] <= 1.5 + 2 * pacing.FRAME_SECONDS
+    assert max(len(b) - len(a) for a, b in zip(["", *shown], shown)) < 150
+
+
+def test_a_label_after_text_shows_the_text_in_full_and_is_not_drawn_over_until_new_text():
+    page = Page()
+    answer = streamlit_chat.LiveAnswer(page.st)
+    seen = []
+    snapshot = lambda: seen.append(page.answer_area())  # noqa: E731
+    agent = ScriptedStream(
+        *burst(BURST_TEXT[:600], 1),
+        2,
+        USE_MESSAGE,
+        "before",
+        40,
+        snapshot,
+        {"data": " more words"},
+        3,
+        snapshot,
+        "after",
+        RESULT_MESSAGE,
+    )
+
+    run_stream(agent, answer)
+
+    full = BURST_TEXT[:600]
+    assert seen[0] == (full, (LIVE_KEY, "Running t")), "the label must keep the screen"
+    streaming = seen[1][1]
+    assert streaming[0] == LIVE_KEY and streaming[1].startswith(full)
+    assert seen[1][0] is None
+
+
+def test_a_stop_raised_by_a_pacer_write_mid_reveal_propagates_and_nothing_more_is_drawn():
+    answer = MagicMock()
+    answer.stream.side_effect = [None, None, StopException()]
+
+    with pytest.raises(StopException):
+        run_stream(ScriptedStream(*burst(), 6, {"data": " late"}, 6), answer)
+
+    assert answer.stream.call_count == 3
+    assert draws(answer, "markdown") == []
+
+
+@pytest.mark.parametrize("stop", STOPS, ids=["stop", "rerun"])
+def test_a_stop_from_a_label_write_mid_reveal_cancels_the_pacer_and_draws_nothing_more(stop):
+    answer = MagicMock()
+    answer.working.side_effect = lambda label: (_ for _ in ()).throw(stop())
+    agent = ScriptedStream(*burst(), 2, USE_MESSAGE, "before", 30, "after", RESULT_MESSAGE)
+
+    with pytest.raises((StopException, RerunException)):
+        run_stream(agent, answer)
+
+    drawn = answer.stream.call_count
+    assert 0 < drawn < 30
+    assert answer.mock_calls[-1] != call.markdown(BURST_TEXT)
+    assert "markdown" not in [name for name, _, _ in answer.mock_calls]
+
+
+def test_a_stop_raised_by_a_pacer_write_before_a_tool_use_starts_waits_for_its_result():
+    """The pacer's write can land after the message with the tool use, before its start hook."""
+    answer = MagicMock()
+    answer.stream.side_effect = StopException()
+    agent = ScriptedStream(
+        *burst(BURST_TEXT[:300], 1),
+        4,
+        USE_MESSAGE,
+        4,
+        "before",
+        4,
+        "after",
+        RESULT_MESSAGE,
+        {"data": " more"},
+    )
+
+    with pytest.raises(StopException):
+        run_stream(agent, answer)
+
+    assert RESULT_MESSAGE in agent.yielded, "the stop was raised before the tool had its result"
+    assert {"data": " more"} not in agent.yielded, "the model must not be asked again"
+    assert answer.stream.call_count == 1
+    assert answer.working.call_args_list == []
+
+
+def test_a_redacted_value_that_arrives_over_two_deltas_never_shows_on_any_frame(monkeypatch):
+    host = "cluster-1.abc123.us-east-1.rds.amazonaws.com"
+    monkeypatch.setitem(redaction._hidden, "PGHOST", host)
+    filler = " and then some more words follow here" * 12
+    pieces = [{"data": "Aurora lives at cluster-1.abc1"}, {"data": f"23.us-east-1.rds.{filler}"}]
+    pieces[1]["data"] = "23.us-east-1.rds.amazonaws.com" + filler
+    answer = MagicMock()
+    view = streamlit_chat.ToolCallView(Shown(), redact=True)
+
+    text, _ = run_stream(ScriptedStream(*pieces), answer, view)
+
+    every = [found.args[0] for found in answer.mock_calls if found.args]
+    assert len(draws(answer)) >= 5
+    assert not [shown for shown in every if "cluster-1" in shown or "amazonaws" in shown]
+    assert text.startswith("Aurora lives at <PGHOST>")
+
+
+def test_the_stream_end_is_stamped_before_the_reveal_catches_up(monkeypatch, pacing_clock):
+    clock = Clock()
+    monkeypatch.setattr(streamlit_chat.time, "perf_counter", clock)
+
+    class SlowBurst(ScriptedStream):
+        async def stream_async(self, question):
+            clock.now = 5.0
+            async for event in super().stream_async(question):
+                yield event
+            clock.now = 7.0
+
+    agent = SlowBurst(*burst())
+
+    async def scenario():
+        await streamlit_chat.stream_answer(
+            agent, "q", Box(), MagicMock(), streamlit_chat.ToolCallView(Shown())
+        )
+
+    asyncio.run(scenario())
+
+    assert streamlit_chat.tool_watch(agent).streamed_at == 7.0
+    assert pacing_clock.now > 1.0, "the reveal took longer than the stamped stream"

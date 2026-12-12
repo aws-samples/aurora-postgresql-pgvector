@@ -20,17 +20,17 @@ def test_a_duration_reads_in_milliseconds_below_a_second_and_in_seconds_from_one
 @pytest.mark.parametrize(
     ("outcome", "color"),
     [
-        ("5 results", "blue"),
-        ("summary", "blue"),
-        ("1 row", "blue"),
-        ("0 results", "orange"),
-        ("0 rows", "orange"),
-        ("0 tool calls, 0 sources", "orange"),
-        ("10 rows", "blue"),
+        ("5 results", "orange"),
+        ("summary", "orange"),
+        ("1 row", "orange"),
+        ("0 results", "yellow"),
+        ("0 rows", "yellow"),
+        ("0 tool calls, 0 sources", "yellow"),
+        ("10 rows", "orange"),
         ("error: the rag.documents table is empty", "red"),
     ],
 )
-def test_the_outcome_badge_is_red_for_an_error_orange_for_zero_results_else_blue(outcome, color):
+def test_the_outcome_badge_is_red_for_an_error_yellow_for_zero_results_else_orange(outcome, color):
     assert streamlit_ui.outcome_color(outcome) == color
     assert streamlit_ui.outcome_badge(outcome).startswith(f":{color}-badge[")
 
@@ -247,8 +247,8 @@ def test_an_outcome_step_label_shows_the_first_input_that_has_a_value():
     by_id = label(2, {"name": "t", "input": {"query": "", "movie_id": 0}, "outcome": "summary"})
     neither = label(3, {"name": "t", "input": {}, "outcome": "error: x"})
 
-    assert by_query == ":gray[1] `t` :gray[heist] :blue-badge[2 results]"
-    assert by_id == ":gray[2] `t` :gray[0] :blue-badge[summary]"
+    assert by_query == ":gray[1] `t` :gray[heist] :orange-badge[2 results]"
+    assert by_id == ":gray[2] `t` :gray[0] :orange-badge[summary]"
     assert neither == ":gray[3] `t` :red-badge[error\\: x]"
 
 

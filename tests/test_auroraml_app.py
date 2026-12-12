@@ -74,8 +74,8 @@ def test_each_tool_call_is_a_step_labelled_with_its_query_or_movie_id(lab_module
     app.show_tool_calls(calls, first=1, live=True)
 
     assert expander_labels(app.st) == [
-        (":gray[1] `search_movies` :gray[heist] :blue-badge[3 results] :gray[240 ms]", True),
-        (":gray[2] `summarize_reviews` :gray[12] :blue-badge[summary]", False),
+        (":gray[1] `search_movies` :gray[heist] :orange-badge[3 results] :gray[240 ms]", True),
+        (":gray[2] `summarize_reviews` :gray[12] :orange-badge[summary]", False),
     ]
 
 
@@ -140,7 +140,7 @@ def test_a_summary_shows_the_title_and_the_summary_text(lab_modules):
     app.st.dataframe.assert_not_called()
 
 
-def test_zero_results_are_orange_and_an_error_is_red_with_its_fix(lab_modules, expander_labels):
+def test_zero_results_are_yellow_and_an_error_is_red_with_its_fix(lab_modules, expander_labels):
     app = lab_modules.app
     calls = [
         {"name": "recommend_movies", "input": {"query": "x"}, "result": {"results": []}},
@@ -152,7 +152,7 @@ def test_zero_results_are_orange_and_an_error_is_red_with_its_fix(lab_modules, e
 
     app.show_tool_calls(calls)
 
-    assert expander_labels(app.st)[0][0].endswith(":orange-badge[0 results]")
+    assert expander_labels(app.st)[0][0].endswith(":yellow-badge[0 results]")
     assert expander_labels(app.st)[1][0].endswith(":red-badge[error\\: no movie has the id 9]")
     app.st.error.assert_called_once_with("no movie has the id 9\n\nFind an id first.")
     app.st.dataframe.assert_not_called()

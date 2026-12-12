@@ -221,12 +221,12 @@ def test_each_step_shows_the_sql_statement_then_the_rows(lab, expander_labels):
     assert expander_labels(lab.app.st) == [
         (
             ":gray[1] `run_query` :gray[SELECT category, sum(line\\_revenue) FROM "
-            "analytics.order\\_lines GROUP BY...] :blue-badge[names live views] :blue-badge[1 row] "
-            ":gray[412 ms]",
+            "analytics.order\\_lines GROUP BY...] :orange-badge[names live views] "
+            ":orange-badge[1 row] :gray[412 ms]",
             True,
         ),
         (
-            ":gray[2] `get_table_schema` :gray[analytics.orders] :orange-badge[0 rows] "
+            ":gray[2] `get_table_schema` :gray[analytics.orders] :yellow-badge[0 rows] "
             ":gray[1.0 s]",
             False,
         ),
@@ -287,11 +287,11 @@ def test_the_step_label_says_whether_a_statement_read_live_or_lake_data(lab, exp
     lab.app.show_tool_calls(calls)
 
     shown = [label for label, _ in expander_labels(lab.app.st)]
-    assert shown[0].endswith(":blue-badge[names live views] :blue-badge[1 row]")
-    assert shown[1].endswith(":violet-badge[names lake views] :blue-badge[1 row]")
-    assert shown[2].endswith(":gray-badge[names live + lake views] :blue-badge[2 rows]")
+    assert shown[0].endswith(":orange-badge[names live views] :orange-badge[1 row]")
+    assert shown[1].endswith(":violet-badge[names lake views] :orange-badge[1 row]")
+    assert shown[2].endswith(":gray-badge[names live + lake views] :orange-badge[2 rows]")
     assert shown[3] == (
-        ":gray[4] `get_table_schema` :gray[analytics.order\\_lines\\_history] :blue-badge[7 rows]"
+        ":gray[4] `get_table_schema` :gray[analytics.order\\_lines\\_history] :orange-badge[7 rows]"
     )
 
 
@@ -306,7 +306,7 @@ def test_a_failed_statement_shows_a_red_badge_and_the_servers_error(lab, expande
     lab.app.show_tool_calls([found])
 
     assert expander_labels(lab.app.st)[0][0].endswith(
-        ":blue-badge[names live views] :red-badge[error\\: permission denied for view orders]"
+        ":orange-badge[names live views] :red-badge[error\\: permission denied for view orders]"
     )
     lab.app.st.error.assert_called_once_with("permission denied for view orders")
     lab.app.st.dataframe.assert_not_called()
@@ -414,12 +414,10 @@ def test_the_answer_hides_the_cluster_endpoint_even_while_it_streams(lab):
     text, _ = asyncio.run(lab.app.stream_answer(EndpointAgent(), "q", MagicMock(), answer))
 
     assert text == "Connected to <db_endpoint> today."
-    assert [c.args[0] for c in answer.mock_calls if c[0] in ("stream", "markdown")] == [
-        "Connected to ",
-        "Connected to ",
-        "Connected to <db_endpoint> today.",
-        "Connected to <db_endpoint> today.",
-    ]
+    drawn = [c.args[0] for c in answer.mock_calls if c[0] in ("stream", "markdown")]
+    assert drawn[-2:] == ["Connected to <db_endpoint> today."] * 2
+    assert all(drawn[-1].startswith(shown) for shown in drawn)
+    assert not [shown for shown in drawn if "apgpg" in shown or "amazonaws" in shown]
 
 
 def test_each_streamed_prefix_extends_the_last_and_never_shows_part_of_a_hidden_value(

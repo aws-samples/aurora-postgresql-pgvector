@@ -2,8 +2,10 @@
 # which is the repository root for every lab. The workshop box sets the port, the base URL
 # path, headless mode and usage statistics through STREAMLIT_* environment variables.
 #
-# There is no theme.base: the light and dark themes are both defined, the visitor's system
-# setting picks one, and Settings in the app menu lets them switch.
+# The theme is dark only, pure black with an orange accent: one [theme] table with base = "dark"
+# and no light theme, so the visitor's system setting does not change it. Each badge colour the
+# apps use (red, orange, yellow, green, violet, gray) has its text and background set here, so
+# tests/test_streamlit_config.py checks the contrast of every one.
 
 [server]
 enableStaticServing = true
@@ -24,9 +26,30 @@ fastReruns = false
 font = "IBM Plex Sans, sans-serif"
 codeFont = "IBM Plex Mono, monospace"
 headingFontWeights = 600
-baseFontSize = 15
+baseFontSize = 16
 baseRadius = "6px"
 showSidebarBorder = true
+base = "dark"
+primaryColor = "#FF8A3D"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#161616"
+textColor = "#E6E6E6"
+borderColor = "#636363"
+linkColor = "#FFAD77"
+orangeColor = "#FF8A3D"
+orangeTextColor = "#FF9C5A"
+orangeBackgroundColor = "#381E0D"
+yellowTextColor = "#FBD54F"
+yellowBackgroundColor = "#302917"
+grayTextColor = "#9E9E9E"
+grayBackgroundColor = "#222222"
+# Streamlit 1.68's dark defaults, pinned so the contrast test covers every badge colour.
+redTextColor = "#F2919A"
+redBackgroundColor = "#412023"
+greenTextColor = "#7ED5B0"
+greenBackgroundColor = "#0E2F24"
+violetTextColor = "#BF8EF7"
+violetBackgroundColor = "#332244"
 
 # The fonts are served from each lab's static folder, a link to workshop_common/static.
 # Their versions and hashes are pinned in workshop_common/pins.py.
@@ -60,40 +83,6 @@ url = "app/static/fonts/IBMPlexMono-Medium-Latin1.woff2"
 weight = 500
 style = "normal"
 
-[theme.light]
-primaryColor = "#1F5F8B"
-backgroundColor = "#F6F8FA"
-secondaryBackgroundColor = "#ECF1F5"
-textColor = "#18232E"
-borderColor = "#D5DDE5"
-linkColor = "#1F5F8B"
-blueColor = "#1F5F8B"
-blueTextColor = "#174A6E"
-blueBackgroundColor = "#E3EEF7"
-orangeTextColor = "#7A4600"
-orangeBackgroundColor = "#FBEFD9"
-grayTextColor = "#52606D"
-# Streamlit's light gray badge background, #F5F4F2, cannot be told from this page.
-grayBackgroundColor = "#DDE3E9"
-
-[theme.light.sidebar]
-backgroundColor = "#ECF1F5"
-secondaryBackgroundColor = "#FFFFFF"
-
-[theme.dark]
-primaryColor = "#6AA9D8"
-backgroundColor = "#111B24"
-secondaryBackgroundColor = "#1A2733"
-textColor = "#E2E8EE"
-borderColor = "#2A3A48"
-linkColor = "#9CC8EA"
-blueColor = "#6AA9D8"
-blueTextColor = "#9CC8EA"
-blueBackgroundColor = "#1C3347"
-orangeTextColor = "#F2B866"
-orangeBackgroundColor = "#3A2A12"
-grayTextColor = "#9AA8B5"
-
-[theme.dark.sidebar]
-backgroundColor = "#16212C"
-secondaryBackgroundColor = "#1A2733"
+[theme.sidebar]
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#161616"

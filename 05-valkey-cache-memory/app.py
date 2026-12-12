@@ -182,13 +182,13 @@ def sidebar() -> None:
 def cache_color(result: dict) -> str:
     """Return the cache step's badge colour.
 
-    Red for an error, orange for a hit the trip check did not reuse, green for a hit, and gray
+    Red for an error, yellow for a hit the trip check did not reuse, green for a hit, and gray
     for a miss or a question that skipped the cache.
     """
     if "error" in result:
         return "red"
     if "not_reused" in result:
-        return "orange"
+        return "yellow"
     return "green" if result.get("hit") else "gray"
 
 
@@ -465,9 +465,11 @@ async def remember_turn(agent, question: str, answer: str) -> None:
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
     """Answer from the shared cache on a hit it may reuse, else stream the agent's answer.
 
-    A hit shows the stored answer at once, with no streaming: that the answer appears at once
-    is this lab's lesson. The live label names the cache check only while it runs, then reads
-    Thinking until the agent's first word or tool call. A turn that skips the shared cache
+    A hit shows the stored answer at once, with no streaming and no pacing: that the answer
+    appears at once is this lab's lesson. The "answered in" figure of a miss is the agent's time,
+    up to the end of its stream, not the time the answer takes to type out. The live label names
+    the cache check only while it runs, then reads Thinking until the agent's first word or tool
+    call. A turn that skips the shared cache
     (``turn_problem``) is neither looked up nor stored. A turn about the traveler (``about_you``)
     also marks the conversation once its answer is back, so every later turn skips the cache too;
     a turn that only points back or names no known city does not. A failed turn, which the chat
@@ -494,12 +496,14 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
             answer_box,
             streamlit_chat.ToolCallView(steps.show, phrases=RUNNING),
         )
+    # The agent's time ends with its stream: revealing the answer (see Pacer) takes longer.
+    agent_seconds = streamlit_chat.tool_watch(agent).streamed_at - started
     stored = store_answer(cache, question, text, calls, withheld=kept_out)
     timing = {
         "name": AGENT_CALL,
         "input": {"query": question},
-        "result": {"seconds": round(time.perf_counter() - started, 2)},
-        "outcome": f"answered in {_milliseconds(started) / 1000:.1f} s, {stored}",
+        "result": {"seconds": round(agent_seconds, 2)},
+        "outcome": f"answered in {agent_seconds:.1f} s, {stored}",
     }
     with calls_box:
         steps.show([timing], live=True)

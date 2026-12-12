@@ -32,7 +32,7 @@ CAPTION = (
     "on live tables and the S3 data lake."
 )
 MODEL_LINE = f"Model: {CLAUDE_SONNET}."
-SOURCE_COLORS = {"live": "blue", "lake": "violet", "live + lake": "gray"}
+SOURCE_COLORS = {"live": "orange", "lake": "violet", "live + lake": "gray"}
 
 
 def current_agent():
@@ -57,7 +57,7 @@ def current_agent():
 def step_label(number: int, call: dict) -> str:
     """Return the step's label: number, tool, its SQL or table, data source, rows and duration.
 
-    The source badge reads ``names live views`` (Aurora tables, blue), ``names lake views``
+    The source badge reads ``names live views`` (Aurora tables, orange), ``names lake views``
     (Parquet in Amazon S3, violet) or ``names live + lake views`` (gray): a hint from the views
     the statement's SQL names, as in Lab 6, not proof of which rows it read.
     """
@@ -136,7 +136,7 @@ def sidebar() -> None:
             st, "It logs in as `mcp_reader`: no writes, a 10 second timeout, views only."
         )
         streamlit_ui.sidebar_section(st, "Where the orders are")
-        st.markdown(":blue-badge[live] Orders from 2026-01-01, in Aurora tables")
+        st.markdown(":orange-badge[live] Orders from 2026-01-01, in Aurora tables")
         st.markdown(
             ":violet-badge[lake] Earlier orders, Parquet files in Amazon S3 that "
             "`aurora_analytics` reads in place"

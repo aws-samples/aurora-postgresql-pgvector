@@ -803,7 +803,7 @@ def test_a_turn_in_the_app_ends_with_the_specialist_calls_and_the_cost(
     assert type(calls[0]["ms"]) is int and "ms" not in calls[1]
     [(label, expanded)] = expander_labels(lab.app.st)
     assert label.startswith(
-        ":gray[1] `ask_catalog` :gray[q] :blue-badge[1 tool call, 1 cited, 1 candidate] "
+        ":gray[1] `ask_catalog` :gray[q] :orange-badge[1 tool call, 1 cited, 1 candidate] "
     )
     assert expanded is True
     assert shown_captions(lab.app.st)[-1] == f"Orchestrator turn: {calls[1]['outcome']}"
@@ -827,7 +827,7 @@ def test_the_trace_shows_a_specialist_error_with_its_fix(lab):
     lab.app.st.error.assert_called_once_with("DB_CLUSTER_ARN is not set.\n\nFinish Lab 4.")
 
 
-ZERO = ":orange-badge[0 rows]"
+ZERO = ":yellow-badge[0 rows]"
 
 
 def test_a_specialist_step_shows_its_tool_calls_then_cited_then_the_rest_then_its_answer(
@@ -864,7 +864,7 @@ def test_a_specialist_step_shows_its_tool_calls_then_cited_then_the_rest_then_it
     assert expander_labels(lab.app.st) == [
         (
             ":gray[1] `ask_analytics` :gray[Revenue?] "
-            ":blue-badge[2 tool calls, 1 cited, 2 candidates] :gray[2.4 s]",
+            ":orange-badge[2 tool calls, 1 cited, 2 candidates] :gray[2.4 s]",
             True,
         )
     ]
@@ -872,7 +872,7 @@ def test_a_specialist_step_shows_its_tool_calls_then_cited_then_the_rest_then_it
         (c[0], c.args) for c in lab.app.st.mock_calls if c[0] in ("markdown", "caption", "json")
     ]
     assert drawn == [
-        ("markdown", ("`get_table_schema` :gray[analytics.orders] :blue-badge[9 rows]",)),
+        ("markdown", ("`get_table_schema` :gray[analytics.orders] :orange-badge[9 rows]",)),
         ("markdown", ("`run_query` :gray[SELECT sum(revenue) FROM analytics.orders] " + ZERO,)),
         ("markdown", (":gray[:small[Cited in the answer]]",)),
         ("markdown", ("- query 1\\: 3 rows, names live views",)),
@@ -897,7 +897,7 @@ def test_a_replayed_turn_is_collapsed_and_has_no_duration(lab, shown_captions, e
     assert expander_labels(lab.app.st) == [
         (
             ":gray[1] `ask_catalog` :gray[Desks?] "
-            ":orange-badge[0 tool calls, 0 cited, 0 candidates]",
+            ":yellow-badge[0 tool calls, 0 cited, 0 candidates]",
             False,
         )
     ]

@@ -19,7 +19,7 @@ from strands.models import Model
 from valkey.exceptions import ResponseError, ValkeyClusterException
 from valkey.exceptions import TimeoutError as ValkeyTimeoutError
 
-from workshop_common import redaction
+from workshop_common import pacing, redaction
 from workshop_common.db import connect
 from workshop_common.valkey_connection import valkey_client
 
@@ -718,3 +718,27 @@ def story_of(lab4_seed):
         return Story(lab4_seed, products, lab4_seed.SEED if seed is None else seed)
 
     return run
+
+
+class PacingClock:
+    """A fake clock for the answer pacer: it is the pacer's clock, and its sleep moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        """Move the clock on by ``seconds`` and let the other tasks run, without waiting."""
+        self.now += seconds
+        await asyncio.sleep(0)
+
+
+@pytest.fixture(autouse=True)
+def pacing_clock(monkeypatch) -> PacingClock:
+    """Give every test an instant pacer, so no test waits for an answer to be revealed."""
+    clock = PacingClock()
+    monkeypatch.setattr(pacing, "now", clock)
+    monkeypatch.setattr(pacing, "sleep", clock.sleep)
+    return clock
