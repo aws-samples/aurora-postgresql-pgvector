@@ -119,22 +119,14 @@ parameter and every output.
 In the workshop's Code Editor, setup has already done this: go to [Lab checks](#lab-checks). On
 your own machine, you need Git, PostgreSQL 18 with pgvector 0.8 or later, and AWS credentials.
 Lab 3 and Lab 4 also need features that only Aurora has: the `aws_ml` extension, the RDS Data API
-and `aurora_analytics`.
+and `aurora_analytics`. [Local setup details](docs/local-setup.md) explains these steps.
 
-1. Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`. A
-   package manager's older 3.14 release, such as Homebrew's, does not satisfy the exact pin, and
-   uv 0.11.21 cannot download this patch release. uv finds the interpreter through the
-   `.python-version` file.
-
-   Option for a laptop only: if you cannot install 3.14.11, run `export UV_PYTHON=3.14` to make
-   uv use any 3.14.x interpreter. Results may differ from CI and the hosted environment, which
-   run 3.14.11. `UV_PYTHON` affects every uv project in that shell, so run `unset UV_PYTHON`
-   when you are done.
-
+1. Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.
+   Homebrew's older 3.14 does not satisfy the exact pin. If you cannot install 3.14.11, see
+   [Local setup details](docs/local-setup.md#python-version).
 2. Install uv 0.11.21, for example with `python3 -m pip install uv==0.11.21`.
 3. Clone the repository, then install the locked packages for the labs and for the Lab 4 MCP
-   server. The server has its own lock file, because it needs a newer `mcp` package than Strands
-   Agents does:
+   server, which has its own lock file:
 
    ```bash
    git clone https://github.com/aws-samples/aurora-postgresql-pgvector.git
@@ -144,8 +136,7 @@ and `aurora_analytics`.
    ```
 
 4. Choose the Region, `us-west-2` or `us-east-1`. Set it as `region` in `~/.aws/config`, or run
-   `export AWS_REGION=<region>`. The labs read `AWS_REGION` first, then your AWS configuration,
-   and stop with the fix when neither names a Region.
+   `export AWS_REGION=<region>`.
 5. Check what the first call to Claude needs. Claude Sonnet 5.5, Claude Haiku 5.5 and Amazon Titan
    Text Embeddings V2 are serverless models, on by default in Amazon Bedrock, and the labs call
    Claude through global cross-Region inference profiles. The first call to Claude Sonnet 5.5 and
@@ -174,7 +165,6 @@ and `aurora_analytics`.
    set -a; source .env; set +a
    ```
 
-   A line you leave blank exports an empty value, and the labs treat an empty value as not set.
 7. Check Lab 1 and load its catalog, then open the README of the lab you want to run:
 
    ```bash

@@ -1166,16 +1166,21 @@ ESCAPE_HATCH = (
 )
 
 
+LOCAL_SETUP = "docs/local-setup.md"
+
+
 def readme_texts():
-    """Return each README's text with its whitespace collapsed, keyed by its relative path."""
+    """Return each README's and docs page's text with its whitespace collapsed, by path."""
+    pages = [REPO / "README.md", *sorted(REPO.glob("0*/README.md"))]
+    pages += sorted(REPO.glob("docs/*.md"))
     return {
         path.relative_to(REPO).as_posix(): " ".join(path.read_text(encoding="utf-8").split())
-        for path in [REPO / "README.md", *sorted(REPO.glob("0*/README.md"))]
+        for path in pages
     }
 
 
-def test_the_root_readme_states_the_uv_python_escape_hatch():
-    assert ESCAPE_HATCH in readme_texts()["README.md"]
+def test_the_local_setup_page_states_the_uv_python_escape_hatch():
+    assert ESCAPE_HATCH in readme_texts()[LOCAL_SETUP]
 
 
 def test_every_readme_that_mentions_uv_python_states_the_same_escape_hatch():
@@ -1222,14 +1227,15 @@ def test_the_badge_anchor_check_fails_when_the_heading_is_renamed():
     assert readme_badge_fragment(renamed) not in readme_heading_slugs(renamed)
 
 
-def test_the_python_badge_reads_the_exact_pin_and_links_to_the_laptop_option():
+def test_the_python_badge_reads_the_exact_pin_and_leads_to_the_laptop_option():
     text = root_readme()
     image, fragment = PYTHON_BADGE.search(text).groups()
     section = text.split("\n## Set up once\n", 1)[1].split("\n## ", 1)[0]
 
     assert f"img.shields.io/badge/Python-{python_pins()}_%28exact%29-" in image
     assert fragment == "set-up-once"
-    assert ESCAPE_HATCH in " ".join(section.split())
+    assert f"]({LOCAL_SETUP}#" in section
+    assert ESCAPE_HATCH in readme_texts()[LOCAL_SETUP]
 
 
 def test_check_pins_flags_the_root_readme_badge_when_its_version_drifts(checker, tmp_path):
