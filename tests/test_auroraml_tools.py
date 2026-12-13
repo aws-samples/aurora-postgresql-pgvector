@@ -878,3 +878,28 @@ def test_a_worker_that_cannot_connect_hides_the_host_its_address_and_the_user(
     assert f"worker failed: {LIBPQ_FAILURE_SHOWN}\n" in err
     assert f"progress stopped, but the fill goes on: {LIBPQ_FAILURE_SHOWN}\n" in err
     assert_no_login_details(err)
+
+
+def test_a_truncated_movie_archive_does_not_leave_partial_data(scratch, tmp_path, monkeypatch):
+    """Even if the SQL is complete, a missing gzip footer must stop setup before import."""
+    damaged = tmp_path / "damaged.sql.gz"
+    damaged.write_bytes(DUMP.read_bytes()[:-8])
+    monkeypatch.setitem(
+        globals(), "SETUP_SQL",
+        SETUP_SQL.replace("03-aurora-ml/data/movies.sql.gz", f"'{damaged}'"),
+    )
+    with connect() as db:
+        db.execute(STAND_IN)
+    result = _run_setup(tmp_path)
+    assert result.returncode != 0
+    with connect() as db:
+        assert db.execute("SELECT to_regclass('movie.movies')").fetchone()[0] is None
+
+
+def test_the_runner_rejects_an_empty_movie_table(movies, runner, capsys):
+    movies.execute("TRUNCATE movie.movies CASCADE")
+    assert runner.main(["--workers", "1"]) == 1
+    output = capsys.readouterr()
+    assert "movie.movies is empty" in output.err
+    assert "starting" not in output.out
+    assert _calls(movies, "embed") == 0

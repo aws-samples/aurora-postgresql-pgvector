@@ -135,6 +135,13 @@ def _fill_all(workers: int) -> int:
                 )
                 return 1
             before = conn.execute(PROGRESS_SQL).fetchone()
+        if not before[1]:
+            print(
+                "movie.movies is empty. Check the import in 03-aurora-ml/setup.sql "
+                "before starting the workers.",
+                file=sys.stderr,
+            )
+            return 1
         print(f"embedded {before[0]}/{before[1]} before this run; starting {workers} workers")
         started = time.monotonic()
         failures = _run_workers(workers, started)
@@ -147,6 +154,9 @@ def _fill_all(workers: int) -> int:
     print(f"embedded {embedded}/{total} in {elapsed:.1f} s with {workers} workers")
     for failure in failures:
         print(f"worker failed: {failure}", file=sys.stderr)
+    if not total:
+        print("movie.movies is empty. Check the movie import.", file=sys.stderr)
+        return 1
     if failures or embedded < total:
         print(
             f"{total - embedded} movies have no embedding. Run this script again to continue.",

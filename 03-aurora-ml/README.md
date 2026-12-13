@@ -142,17 +142,20 @@ skipped.
 
 ### Set up the database
 
-From the repository root, load the database settings and run the setup file:
+Use a terminal with your Aurora settings loaded. Code Editor loads `~/.workshop/pg-env.sh`
+for you. On another machine, follow [Set up once](../README.md#set-up-once) and point the
+connection at your workshop Aurora cluster. Run this from the repository root.
 
 ```bash
-source ~/.workshop/pg-env.sh
-psql -f 03-aurora-ml/setup.sql
+psql -X -f 03-aurora-ml/setup.sql
 ```
 
 `setup.sql` creates the `vector` and `aws_ml` extensions, loads `data/movies.sql.gz` (the `movie`
 schema with 9,985 movies and their reviews) when `movie.movies` does not exist yet, adds the
 `movie_embedding vector(1024)` column, creates the functions in `data/functions.sql`, and creates
-the HNSW index `movies_embedding_hnsw_idx`. It does not embed the movies. You can run it again at
+the HNSW index `movies_embedding_hnsw_idx`. It verifies the gzip archive before importing
+data. If the import fails, resolve the reported error and rerun setup before starting the
+workers. Setup does not embed the movies. You can run it again at
 any time: it does not reload the data or change a vector.
 
 ### Embed the movies
@@ -297,7 +300,7 @@ message to the user.
 
 ### Check it on a cluster
 
-Run these from the repository root after `source ~/.workshop/pg-env.sh`.
+Run these from the repository root in the same terminal you used for setup.
 
 ```bash
 # 1. The extensions
