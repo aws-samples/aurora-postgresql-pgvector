@@ -32,6 +32,7 @@ from valkey.exceptions import ResponseError
 from agent import build_agent
 from cache import DEFAULT_THRESHOLD, LookupResult, SemanticCache
 from reuse import (
+    OTHER_CITIES,
     SKIPPED_QUESTION,
     about_you,
     conversation_problem,
@@ -73,6 +74,7 @@ TRIP_CHECK_KEY = "trip_check"
 PERSONAL_TURN_KEY = "personal_turn"
 TRIP_CHECK_LABEL = "Check the trip before reusing directions"
 TRIP_CHECK_HELP = (
+    "When on, the app checks both the cities and the direction of travel. "
     "Off is the lab's unsafe teaching example: a hit reuses directions by similarity alone, "
     "even for the opposite trip."
 )
@@ -221,7 +223,9 @@ def show_cache_details(call: dict) -> None:
         st.markdown(streamlit_ui.escape(SKIPPED_HELP))
         return
     question = result.get("matched_question") or result.get("nearest_question")
-    if "not_reused" in result:
+    if result.get("not_reused") == OTHER_CITIES:
+        st.markdown("The questions name different cities. The agent will answer this one.")
+    elif "not_reused" in result:
         st.markdown(streamlit_ui.escape(
             "Similarity alone would reuse the stored answer. The stored question "
             f"{described_trip(question)}, and this one {described_trip(call['input']['query'])}."

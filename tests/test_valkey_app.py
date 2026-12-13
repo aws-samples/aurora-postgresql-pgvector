@@ -1707,3 +1707,13 @@ def test_the_readme_examples_of_questions_that_do_not_count_behave_as_it_says(la
     assert '"Do I need a visa for Tokyo?" is a question, not a statement' in shares
     assert lab.app.shared_cache_problem("Do I need a visa for Tokyo?") is None
     assert "The check does not compare how you travel" in shares
+
+
+def test_a_hit_about_food_in_another_city_reaches_the_agent(lab):
+    stored = lab.cache.LookupResult(True, 0.99, "What food is Sydney known for?", "Sydney food.")
+    outcome = run(lab, FakeCache(stored), question="What food is Tokyo known for?")
+    assert outcome.calls[0]["result"]["not_reused"] == "the cities differ"
+    assert outcome.agent.questions == ["What food is Tokyo known for?"]
+    lab.app.st.markdown.assert_any_call(
+        "The questions name different cities. The agent will answer this one."
+    )

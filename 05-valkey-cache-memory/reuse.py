@@ -11,7 +11,8 @@ Sydney Airport to the city when someone asks for the opposite trip. The app adds
   about the traveler (``about_you``), lookup and store, because the agent's answers can draw on
   what the traveler said. A turn that only points back or names no known city skips the cache
   for that turn alone.
-- ``reuse_problem`` compares the trips of two directions questions, so a hit is reused only when
+- ``reuse_problem`` checks that the questions name the same known cities. For directions,
+  it also compares the trips, so a hit is reused only when
   both go from the same place to the same place. It does not compare how the traveler goes.
 
 The guards read the words of the question, not its meaning, so they can be wrong both ways.
@@ -66,6 +67,7 @@ NO_CITY = "no city from the travel knowledge is named"
 SKIPPED_QUESTION = "the question skipped the shared cache"
 SKIPPED_EARLIER = "an earlier turn was about you"
 OTHER_TRIP = "the trip differs"
+OTHER_CITIES = "the cities differ"
 ONE_TRIP = "one question names no trip"
 FROM_TO = re.compile(r"\bfrom (?P<origin>.+?) (?:to|into|towards?) (?P<destination>.+)", re.I)
 TO_FROM = re.compile(
@@ -174,6 +176,11 @@ def conversation_problem(
     return None
 
 
+def _cities(question: str) -> list[str]:
+    """Return the distinct known cities, ignoring case, extra spaces and order."""
+    return sorted({city.lower() for city in CITY.findall(_plain(question))})
+
+
 def _place(words: str, cities: list[str]) -> Place:
     """Return the place ``words`` name; a place with no city takes the question's only city."""
     named = CITY.search(words)
@@ -201,7 +208,7 @@ def trip(question: str) -> Trip | None:
     if found is None:
         return None
     origin, destination = _end(found, "origin"), _end(found, "destination")
-    cities = sorted({city.lower() for city in CITY.findall(text)})
+    cities = _cities(text)
     return Trip(
         _place(origin, cities) if origin else None,
         _place(destination, cities),
@@ -214,11 +221,12 @@ def reuse_problem(question: str, stored_question: str) -> str | None:
 
     A trip must match the stored question's trip, from the same place to the same place; when
     only one of the two names a trip, they cannot be compared, so the answer is not reused. Two
-    questions that name no trip the check can read pass, so questions about anything but
-    directions are not held back, and directions in other words rely on similarity alone. How
+    questions with no readable trip still have to name the same set of known cities. How
     the traveler goes ("by taxi", "by train") is not compared.
     """
     asked, kept = trip(question), trip(stored_question)
-    if asked == kept:
-        return None
-    return OTHER_TRIP if asked and kept else ONE_TRIP
+    if asked != kept:
+        return OTHER_TRIP if asked and kept else ONE_TRIP
+    if _cities(question) != _cities(stored_question):
+        return OTHER_CITIES
+    return None

@@ -21,8 +21,9 @@ from pathlib import Path
 import psycopg
 from tqdm import tqdm
 
-from workshop_common.bedrock import embed
+from workshop_common.bedrock import embed, stopping_on_bedrock_failure
 from workshop_common.db import connect
+from workshop_common.pins import EMBEDDING_MODEL
 from workshop_common.redaction import redacted_error
 
 DEFAULT_CSV = Path(__file__).resolve().parent / "travel_knowledge_base.csv"
@@ -107,6 +108,10 @@ def load_rows(
         embedder: Turns a sentence into a 1024-dimension vector.
         truncate: Delete the existing rows first.
     """
+    if not rows:
+        raise ValueError("The travel dataset is empty. Check the CSV before loading it.")
+    if len({row_id for row_id, _, _ in rows}) != len(rows):
+        raise ValueError("The travel dataset has duplicate IDs. Use a unique ID for each row.")
     ensure_table(conn)
     embedded = [
         (row_id, content, embedder(content), category)
@@ -148,8 +153,12 @@ def main() -> None:
     except RuntimeError as error:
         print(error, file=sys.stderr)
         raise SystemExit(1) from None
-    with conn:
-        count = load_rows(conn, read_rows(arguments.csv), truncate=arguments.truncate)
+    try:
+        with conn, stopping_on_bedrock_failure(EMBEDDING_MODEL, "Existing travel rows were kept."):
+            count = load_rows(conn, read_rows(arguments.csv), truncate=arguments.truncate)
+    except (OSError, ValueError, csv.Error, psycopg.Error) as error:
+        print(f"Could not load travel data: {redacted_error(error)}", file=sys.stderr)
+        raise SystemExit(1) from None
     print(f"Stored {count} travel sentences in travel_knowledge_base.")
 
 

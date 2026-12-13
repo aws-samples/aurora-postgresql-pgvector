@@ -249,3 +249,18 @@ def test_two_directions_questions_with_no_readable_trip_rely_on_similarity_alone
     assert reuse.trip(LANDING) is None and reuse.trip(leaving) is None
     assert reuse.reuse_problem(leaving, LANDING) is None
     assert f'"{LANDING}" and "{leaving}", are compared by similarity alone' in readme
+
+
+@pytest.mark.parametrize("question", [
+    "What food is Tokyo known for?",
+    "What food should I try in Sydney and London?",
+])
+def test_a_hit_for_a_different_city_does_not_reuse_a_food_answer(reuse, question):
+    assert reuse.shared_cache_problem(question) is None
+    assert reuse.reuse_problem(question, FOOD_IN_SYDNEY) == "the cities differ"
+
+
+def test_cities_match_regardless_of_case_spacing_and_order(reuse):
+    first = "What food should I try in New York and Sydney?"
+    second = "What food is SYDNEY and New   York known for?"
+    assert reuse.reuse_problem(first, second) is None
