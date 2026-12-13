@@ -20,8 +20,9 @@ from workshop_common.tools.kb import retrieve_from_knowledge_base
 
 KB_ID = "ABCDEFGHIJ"
 EXPORT_KB_ID = (
-    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
-    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")"
+    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output json --query "
+    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId\" | "
+    "jq -er 'if length > 1 then error(\"Duplicate names\") else .[0] // \"None\" end')"
 )
 LAB = "02-agentic-rag"
 LOOKUP_FIX = (

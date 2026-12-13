@@ -49,8 +49,9 @@ MAX_RESULTS = 10
 NO_KB_ID = "KB_ID is not set, so no Knowledge Base is selected"
 KB_NAME = "aurora-pg-demo-kb"
 EXPORT_KB_ID = (
-    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
-    f"\"knowledgeBaseSummaries[?name=='{KB_NAME}'].knowledgeBaseId | [0]\")"
+    "export KB_ID=$(aws bedrock-agent list-knowledge-bases --output json --query "
+    f"\"knowledgeBaseSummaries[?name=='{KB_NAME}'].knowledgeBaseId\" | "
+    "jq -er 'if length > 1 then error(\"Duplicate names\") else .[0] // \"None\" end')"
 )
 # The page section that sets KB_ID for a Knowledge Base that already exists.
 SET_KB_ID_SECTION = "Lab 2, task 3, section 4 (Set `KB_ID` in a new terminal)"

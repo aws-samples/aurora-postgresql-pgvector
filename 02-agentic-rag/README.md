@@ -123,11 +123,12 @@ the database settings and the Region.
 In tasks 2 and 3 of the workshop guide you prepare Aurora and the bucket, create the Knowledge
 Base `aurora-pg-demo-kb`, upload the PostgreSQL 16 release notes
 (`02-agentic-rag/data/postgresql-16-US.pdf`) to its bucket and sync it. Then set its ID in the
-terminal that starts the agent or the app, looked up by the Knowledge Base's name, and check that
-it answers from the release notes:
+terminal that starts the agent or the app. This lookup uses the AWS CLI and `jq` (included
+in Code Editor). A duplicate name is ambiguous. Resolve it before you continue. Check that
+the Knowledge Base answers from the release notes.
 
 ```bash
-export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]")
+export KB_ID=$(aws bedrock-agent list-knowledge-bases --output json --query "knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId" | jq -er 'if length > 1 then error("Duplicate names") else .[0] // "None" end')
 uv run python -m workshop_common.tools.kb
 ```
 
@@ -261,10 +262,9 @@ so a failure leaves the previous rows in place.
 Lab 6's knowledge specialist reads `rag.documents` and the Knowledge Base, so keep them until you
 finish the workshop. The table lives in the Aurora cluster and goes with the stack.
 
-The Knowledge Base does not belong to the stack, so delete it yourself before you delete the
-stack. In the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/home), choose
-**Knowledge bases** and select `aurora-pg-demo-kb`. If the console lists its data source
-`kb-s3-data-source` separately, delete the data source first, then delete the Knowledge Base.
-Keep its service role, `AmazonBedrockExecutionRoleForKnowledgeBase_pgvector`: the stack owns it
-and deletes it. The release notes stay in the Knowledge Base bucket until you empty the buckets,
-as the root README's [Cost and cleanup](../README.md#cost-and-cleanup) describes.
+At an AWS event, your facilitator handles cleanup. In your own account, follow
+[step 1 of the cleanup guide](https://catalog.workshops.aws/pgvector/en-US/9-lab-cleanup).
+Check the Region, service role, Aurora cluster and bucket before deleting anything.
+If you created `kb-s3-data-source`, delete it and wait for it to disappear. Then delete
+`aurora-pg-demo-kb`. CloudFormation owns the service role and buckets. Keep those for
+[stack cleanup](../README.md#cost-and-cleanup).

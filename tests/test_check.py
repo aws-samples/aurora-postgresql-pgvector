@@ -258,9 +258,8 @@ def test_every_lab_prints_one_check_mark_per_prerequisite_and_exits_0(
 KB_WARNING = (
     f"{WARN} Lab 2 Knowledge Base (optional): KB_ID is not set, so no Knowledge Base is "
     "selected. Fix: In Lab 2, task 3, create the Knowledge Base aurora-pg-demo-kb in us-west-2. "
-    "Then, in the terminal that started this command or app, stop it, run `export KB_ID=$(aws "
-    "bedrock-agent list-knowledge-bases --output text --query "
-    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")`, then "
+    "Then, in the terminal that started this command or app, stop it, run "
+    f"`{kb.EXPORT_KB_ID}`, then "
     "start it again. The lookup sets KB_ID to None when us-west-2 has no Knowledge Base of that "
     "name."
 )
@@ -287,8 +286,7 @@ KB_FOUND = (
     "Lab 2 Knowledge Base{suffix}: the Knowledge Base aurora-pg-demo-kb exists in us-west-2, but "
     "KB_ID is not set in this terminal. Fix: Set it as Lab 2, task 3, section 4 (Set `KB_ID` in a "
     "new terminal) shows: in the terminal that started this command or app, stop it, run "
-    "`export KB_ID=$(aws bedrock-agent list-knowledge-bases --output text --query "
-    "\"knowledgeBaseSummaries[?name=='aurora-pg-demo-kb'].knowledgeBaseId | [0]\")`, then start "
+    f"`{kb.EXPORT_KB_ID}`, then start "
     "it again."
 )
 READY_WITH_KB_ID_TO_SET = (
