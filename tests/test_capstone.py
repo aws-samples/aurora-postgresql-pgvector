@@ -1585,3 +1585,30 @@ def test_the_same_session_brings_back_the_failed_turn_so_a_retry_needs_a_new_one
 
     assert NO_SETTINGS_ERROR in json.dumps(restored.messages)
     assert fresh.messages == []
+
+
+@pytest.mark.parametrize(("executed", "different"), [
+    ("'Shipped'", "'shipped'"),
+    ("'New  York'", "'New York'"),
+    ('"OrderStatus"', '"orderstatus"'),
+    ("$$on--time$$", "$$on--hold$$"),
+    ("$tag$A /* kept */ B$tag$", "$tag$A B$tag$"),
+    ("'A;\nB'", "'a;\nb'"),
+])
+def test_a_citation_preserves_quoted_values_and_names(lab, executed, different):
+    ran = f"SELECT {executed} FROM analytics.orders"
+    shown = "```sql\nselect   {} from analytics.orders; -- displayed\n```"
+    assert cited_when_run(lab, [ran], shown.format(executed))
+    assert cited_when_run(lab, [ran], shown.format(different)) == []
+
+
+def test_nested_comments_are_ignored_when_comparing_a_query(lab):
+    ran = "SELECT count(*) /* outer /* inner */ note */ FROM analytics.orders"
+    answer = "```sql\nSELECT count(*) FROM analytics.orders\n```"
+    assert cited_when_run(lab, [ran], answer) == ["query 1: 1 row, names live views"]
+
+
+def test_a_statement_quoted_as_text_is_not_a_citation(lab):
+    ran = "SELECT count(*) FROM analytics.orders"
+    shown = f"```sql\nSELECT $body$\n\n{ran};\n\n$body$;\n```"
+    assert cited_when_run(lab, [ran], shown) == []

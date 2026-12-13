@@ -93,9 +93,12 @@ def claude_version(model_id):
 
 
 def badges():
-    """Return ``(alt, image URL, link)`` for each line of the badge row under the title."""
+    """Return ``(alt, image URL, link)`` for the badge row after the introduction."""
     text = README.read_text(encoding="utf-8")
-    row = text.split(f"# {TITLE}\n", 1)[1].lstrip("\n").split("\n\n", 1)[0]
+    opening = text.split(f"# {TITLE}\n", 1)[1].split("\n## What you build", 1)[0].strip()
+    intro, row = opening.rsplit("\n\n", 1)
+    assert "](https://catalog.workshops.aws/pgvector/en-US)" in intro
+    assert "](#set-up-once)" in intro
     found = [BADGE_LINE.match(line) for line in row.splitlines()]
     assert all(found), row
     return [match.groups() for match in found]
@@ -123,7 +126,7 @@ def test_the_readme_opens_with_the_cover_then_the_title():
     assert headings(README.read_text(encoding="utf-8"), 1) == [TITLE]
 
 
-def test_the_badges_are_one_row_under_the_title():
+def test_the_badges_are_one_row_after_the_workshop_link():
     sonnet = claude_version(pins.CLAUDE_SONNET)
     found = badges()
 
@@ -239,19 +242,22 @@ def test_resources_link_the_agent_framework_the_labs_use():
     assert "bedrock/latest/userguide/agents.html" not in text
 
 
-def test_cost_and_cleanup_keeps_the_deletion_order_and_the_bucket_commands():
+def test_cleanup_follows_the_guide_and_avoids_deleting_resources_by_name_alone():
     text = section("Cost and cleanup")
     steps = re.findall(r"^\d\. (.+)$", text, re.MULTILINE)
-    buckets = ("knowledgebase-${ACCOUNT_ID}", "pgvector-lake-${ACCOUNT_ID}",
-               "knowledgebase-${ACCOUNT_ID}-access-logs")
-
-    assert len(steps) == 4, steps
-    assert "`aurora-pg-demo-kb`" in steps[0]
-    assert "`azflights-cache`" in steps[1] and "`azflights-cache-sg`" in steps[1]
+    assert len(steps) == 5, steps
+    assert steps[0].index("`kb-s3-data-source`") < steps[0].index("`aurora-pg-demo-kb`")
+    assert steps[1].index("`azflights-cache`") < steps[1].index("`azflights-cache-sg`")
+    assert "workshop VPC" in steps[1]
     assert "three S3 buckets" in steps[2]
-    assert "CloudFormation stack" in steps[3]
-    for bucket in buckets:
-        assert f'aws s3 rm "s3://{bucket}" --recursive' in text, bucket
+    assert steps[3].index("log group") < steps[3].index("CloudFormation stack")
+    assert "`RDSOSMetrics`" in steps[4]
+    lab_pages = [lab_readme(n).read_text(encoding="utf-8") for n in (2, 5)]
+    for page in (text, *lab_pages):
+        assert "](https://catalog.workshops.aws/pgvector/en-US/9-lab-cleanup)" in page
+        assert "aws s3 rm" not in page
+        assert "aws ec2 delete-security-group" not in page
+        assert "aws elasticache delete-serverless-cache" not in page
 
 
 def test_the_readme_links_every_docs_page():

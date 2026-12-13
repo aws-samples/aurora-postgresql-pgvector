@@ -27,7 +27,14 @@ CREATE EXTENSION IF NOT EXISTS aws_ml CASCADE;
 -- failed load leaves nothing behind and its empty search_path does not reach this session.
 SELECT to_regclass('movie.movies') IS NULL AS needs_load \gset
 \if :needs_load
-\! gunzip -c 03-aurora-ml/data/movies.sql.gz | psql -X -q -1 -v ON_ERROR_STOP=1
+-- A pipe reports the status of psql even if gunzip stopped early. Check the entire
+-- archive first, then make a shell failure stop this parent psql session too.
+\! gzip -t 03-aurora-ml/data/movies.sql.gz && gunzip -c 03-aurora-ml/data/movies.sql.gz | psql -X -q -1 -v ON_ERROR_STOP=1
+\if :SHELL_ERROR
+DO $$ BEGIN
+    RAISE EXCEPTION 'Movie import failed. Check the archive and the preceding errors before retrying setup.';
+END $$;
+\endif
 \endif
 
 ALTER TABLE movie.movies ADD COLUMN IF NOT EXISTS movie_embedding vector(1024);

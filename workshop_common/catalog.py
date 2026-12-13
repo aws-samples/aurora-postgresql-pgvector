@@ -135,7 +135,9 @@ def embed_with_retry(text: str) -> list[float]:
 def embed_all(texts: list[str]) -> np.ndarray:
     """Embed ``texts`` with ``MAX_WORKERS`` requests at a time; one float32 row per text."""
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        vectors = list(tqdm(pool.map(embed_with_retry, texts), total=len(texts), desc="Embedding"))
+        # Bound outstanding requests so a rejected call does not queue the entire catalog.
+        pending = pool.map(embed_with_retry, texts, buffersize=2 * MAX_WORKERS)
+        vectors = list(tqdm(pending, total=len(texts), desc="Embedding"))
     return np.asarray(vectors, dtype=np.float32)
 
 

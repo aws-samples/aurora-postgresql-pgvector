@@ -32,8 +32,8 @@ stop and say how to set one.
 
 ## The .env file
 
-`06-capstone-multi-agent/env.example` lists every variable the labs read. No lab reads `.env`
-itself, so Set up once exports its values into your shell with `set -a; source .env; set +a`. A
+`06-capstone-multi-agent/env.example` lists the settings for the three specialists. No lab reads `.env`
+itself, so Set up once exports its values into your shell with `set -a`, `source ./.env` and `set +a`. A
 line you leave blank exports an empty value, and the labs treat an empty value as not set.
 
 Do not source `.env` in the workshop's Code Editor: its blank lines would replace the settings

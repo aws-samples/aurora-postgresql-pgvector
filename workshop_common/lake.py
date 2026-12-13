@@ -8,6 +8,7 @@ analytics views: seeding, the reader's grants, the readiness check and the label
 
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -226,22 +227,39 @@ def _block_comment_end(statement: str, start: int) -> int:
     return len(statement)
 
 
-def _code_only(statement: str) -> str:
-    """Return ``statement`` with comments and literals blanked and simple quoted names unquoted.
-
-    A quoted name such as ``"orders"`` is the same as ``orders``; one that is not a plain
-    lowercase name, such as ``"analytics.orders"`` (a single name with a dot in it), is blanked.
-    """
-    parts, position = [], 0
+def _sql_parts(statement: str) -> Iterator[tuple[str, str]]:
+    """Yield unquoted SQL followed by one quoted token, or a space for a comment."""
+    position = 0
     while found := NOT_CODE.search(statement, position):
-        parts.append(statement[position:found.start()])
-        quoted = found["quoted"]
-        if quoted is not None and SIMPLE_NAME.fullmatch(quoted):
-            parts.append(quoted)
+        value = found[0]
+        yield statement[position:found.start()], " " if value.startswith(("--", "/*")) else value
+        position = _block_comment_end(statement, found.start()) if found["block"] else found.end()
+    yield statement[position:], ""
+
+
+def comparison_sql(statement: str) -> str:
+    """Remove comments and protect quoted values before comparing SQL in a citation.
+
+    Use a reversible hex key inside quotes for each literal or quoted name. This keeps case,
+    whitespace and statement separators inside quotes significant while the caller normalizes
+    and splits the surrounding SQL. The keys are only for comparison, never for display.
+    """
+    parts = []
+    for code, quoted in _sql_parts(statement):
+        parts.append(code)
+        parts.append(f"'{quoted.encode().hex()}'" if quoted.strip() else quoted)
+    return "".join(parts)
+
+
+def _code_only(statement: str) -> str:
+    """Blank comments and literals. Unquote only simple lowercase names like `orders`."""
+    parts = []
+    for code, token in _sql_parts(statement):
+        parts.append(code)
+        if token.startswith('"') and SIMPLE_NAME.fullmatch(token[1:-1]):
+            parts.append(token[1:-1])
         else:
             parts.append(" ")
-        position = _block_comment_end(statement, found.start()) if found["block"] else found.end()
-    parts.append(statement[position:])
     return "".join(parts)
 
 

@@ -26,6 +26,11 @@ Region for the stack and every lab: the labs call Amazon Bedrock in that Region.
 
 ## Deploy
 
+At an AWS event, use the provided stack. In your own account, deploy **one copy** across
+both supported Regions. The template creates IAM roles with fixed, account-wide names.
+Follow the [self-paced guide](https://catalog.workshops.aws/pgvector/en-US/1-introduction/c-prerequisites/selfpaced)
+to check model subscriptions, permissions and costs before you begin.
+
 CloudFormation reads a template from a file you upload or from Amazon S3, not from a GitHub
 address. Clone this repository, or download `genai-pgvector-labs.yml` from this folder.
 
@@ -35,7 +40,8 @@ Under **Specify template**, choose **Upload a template file** and choose
 shows. The stack creates IAM roles with custom names, so the review page asks you to
 acknowledge that.
 
-With the AWS CLI, run these commands from the repository root. Set the Region first:
+With the AWS CLI, run these commands from the repository root. Set the Region and replace
+`ACCOUNT_ID` and `YOUR_ROLE` with your account number and an existing IAM role name.
 
 ```bash
 export AWS_REGION=us-west-2   # or us-east-1
@@ -48,7 +54,10 @@ aws cloudformation create-stack \
     ParameterKey=ParticipantRoleArn,ParameterValue=arn:aws:iam::ACCOUNT_ID:role/YOUR_ROLE
 ```
 
-The workshop's Self-Paced Setup page estimates 25 to 40 minutes. Wait for `CREATE_COMPLETE`.
+Wait for `CREATE_COMPLETE` (about 20 minutes), then open the private `CodeEditorURL`
+output. Code Editor may need up to 15 more minutes to install tools. If its terminal says setup
+is still running, check `cat ~/.workshop/setup-finished` there. Once it prints `ok`, type `exit`
+and reload the tab. For `failed`, see [Code Editor troubleshooting](https://catalog.workshops.aws/pgvector/en-US/8-troubleshooting/1-code-editor-application-access).
 
 ## Parameters
 
@@ -78,16 +87,16 @@ The stack bills while it exists. The Aurora cluster runs Aurora Serverless v2 wi
 8 ACUs, so it bills compute even when idle. The Code Editor instance bills while it runs. The
 buckets hold little data.
 
-Delete in this order. The workshop's Cleanup page has the commands.
-
-1. The Knowledge Base `aurora-pg-demo-kb`, which you created in Lab 2.
-2. The ElastiCache cache `azflights-cache` from Lab 5, then its security group `azflights-cache-sg`.
-3. The objects in the three buckets. CloudFormation cannot delete a bucket that holds objects.
-4. The stack.
+For a self-paced stack, follow the [workshop cleanup guide](https://catalog.workshops.aws/pgvector/en-US/9-lab-cleanup).
+Confirm the stack, account and Region. Remove the Lab 2 data source and Knowledge Base,
+then the Lab 5 cache and its dedicated security group, if you created them. Empty the stack's
+three buckets and record the four workshop log groups **before** you delete the stack.
+Delete only the recorded groups after the stack is gone. Event organizers handle cleanup
+for event accounts.
 
 ## Keeping the copy in step
 
-This file is a byte-identical copy of `static/genai-pgvector-labs.yml` in the workshop content
+`genai-pgvector-labs.yml` is a byte-identical copy of `static/genai-pgvector-labs.yml` in the workshop content
 repository, which is not public. `genai-pgvector-labs.source.json` records the commit it was
 copied from and its sha256. `tests/test_cloudformation.py` fails when the file changes and the
 record does not. To update, copy the file byte for byte from the content repository, then record

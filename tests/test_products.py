@@ -578,3 +578,9 @@ def test_negation_reaches_past_the_first_index_candidates(catalog):
     assert {"semantic", "keyword"} <= set(ids)
     assert any(i.startswith("far-") for i in ids)
     assert not any(i.startswith("near-") for i in ids)
+
+
+def test_filtered_vector_ranks_use_a_fresh_sort_after_the_hnsw_limit(catalog):
+    plan = _plan(catalog, "toy", category="Pet Supplies")
+    assert "Index Scan using products_embedding_idx" in plan
+    assert any("Sort Key:" in line and "distance" in line for line in plan.splitlines()), plan

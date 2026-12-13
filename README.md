@@ -2,6 +2,15 @@
 
 # Build Agentic AI Applications with pgvector on Amazon Aurora PostgreSQL
 
+Which five products would you recommend from a catalog of 10,002? Use pgvector in Aurora
+PostgreSQL to find them. Then use Strands Agents and Amazon Bedrock to answer questions about
+documents and orders. By the last lab, you can trace a claim back to the tool and data that
+support it.
+
+**[Start the four-hour workshop](https://catalog.workshops.aws/pgvector/en-US)** ·
+[AWS event](#at-an-aws-event) · [Your AWS account](#in-your-own-aws-account) ·
+[Local development](#set-up-once)
+
 [![CI](https://img.shields.io/github/actions/workflow/status/aws-samples/aurora-postgresql-pgvector/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/aws-samples/aurora-postgresql-pgvector/actions/workflows/ci.yml?query=branch%3Amain)
 [![License](https://img.shields.io/badge/License-MIT--0-green?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.14.11_%28exact%29-3776AB?style=flat-square)](#set-up-once)
@@ -10,22 +19,11 @@
 [![Strands Agents](https://img.shields.io/badge/Strands_Agents-1.48.0-232F3E?style=flat-square)](https://strandsagents.com/)
 [![Amazon Bedrock with Claude Sonnet 5.5](https://img.shields.io/badge/Amazon_Bedrock-Claude_Sonnet_5.5-D97757?style=flat-square)](https://aws.amazon.com/bedrock/anthropic/)
 
-This repository holds the code for a 4-hour workshop of six labs, in which you build Python agents
-with [Strands Agents](https://strandsagents.com/) and
-[Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-bedrock.html) that
-search, query and remember data in
-[Amazon Aurora PostgreSQL](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.AuroraPostgreSQL.html)
-with [pgvector](https://github.com/pgvector/pgvector) and in
-[Amazon ElastiCache for Valkey](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/WhatIs.html).
-
-Run it [at an AWS event](#at-an-aws-event), [in your own AWS account](#in-your-own-aws-account) or
-[on your own machine](#set-up-once).
-
 ## What you build
 
-Each lab builds one part of an assistant, and Lab 6 puts the parts together. An orchestrator agent
-reads your question, asks one or more of three specialist agents, and combines their answers with
-the results each answer cites. Each specialist is an agent with the tools from an earlier lab.
+The capstone routes a question to a catalog, knowledge or analytics specialist. Each specialist
+uses tools from earlier labs. Inspect the trace to see what the orchestrator asked each one
+and which results it used.
 
 ```mermaid
 flowchart LR
@@ -70,59 +68,50 @@ Bedrock: Claude for the agents, and Titan Text Embeddings V2 to turn a search in
 | 5 | [Semantic Caching and Agent Memory](05-valkey-cache-memory/) | A semantic cache in front of a travel agent, and conversation memory that survives a restart | 30 min |
 | 6 | [Capstone: Multi-Agent Assistant](06-capstone-multi-agent/) | An orchestrator that asks three specialist agents, keeps the conversation in Valkey and shows a trace of every turn | 40 min |
 
-The times are estimates, and the introduction and setup take about 15 more minutes. Work through
-the labs in order: Lab 1 creates the `products` table that Lab 4 and Lab 6 read, and Lab 6 also
-uses what Labs 2, 4 and 5 create, when you have done them. You need basic SQL and a little Python,
-and no machine learning experience.
+Allow another 15 minutes for the introduction and event setup. Basic SQL and a little Python
+are enough. Keep the Lab 1 catalog for Labs 4 and 6 and the Lab 2 documents for Lab 6.
+The capstone can also use Lab 4 analytics and Lab 5 memory. Lab 3 stands alone.
 
 ## Get started
 
-Choose one way to run the labs:
-
-- [At an AWS event](#at-an-aws-event): Workshop Studio gives you an AWS account with everything
-  deployed.
-- [In your own AWS account](#in-your-own-aws-account): one CloudFormation stack deploys the same
-  environment.
-- [On your own machine](#set-up-once): read and change the code, or run a lab against your own
-  PostgreSQL 18 and your AWS credentials.
+Use a browser for the guided labs. Code Editor includes the repository and Python environment.
+If you are developing on your own machine, jump to [Set up once](#set-up-once).
 
 ### At an AWS event
 
-1. Follow the [workshop guide](https://catalog.workshops.aws/pgvector/en-US).
-2. Open the browser-based Code Editor as the guide shows. This repository is at
-   `/workshop/aurora-postgresql-pgvector`, the Python environment is installed, and every terminal
-   loads the database settings, the Region and the Lab 4 settings from `~/.workshop/pg-env.sh`.
-   Do not source a `.env` file there: its blank lines would replace those settings.
-3. The Code Editor also has the Claude Code CLI, set up to use Claude Sonnet 5.5 through Amazon
-   Bedrock. To ask it about a lab, run `claude` in a terminal. If its steps differ from the guide,
-   follow the guide.
-4. Start each lab with its [lab check](#lab-checks).
+1. Follow [event setup](https://catalog.workshops.aws/pgvector/en-US/1-introduction/c-prerequisites/awsevent)
+   with the access code from your facilitator. The stack is already deployed.
+2. Open Code Editor. Keep the sign-in link private. Terminals open in
+   `/workshop/aurora-postgresql-pgvector` and load `~/.workshop/pg-env.sh` automatically.
+   Sourcing a local `.env` here can erase the workshop settings.
+3. Wait for the terminal to say it is ready, then run the [Lab 1 check](#lab-checks).
+   For optional help, run `claude` to start the Claude Code CLI, set up to use Claude Sonnet 5.5
+   through Amazon Bedrock. Type `/exit` to return to the shell before running lab commands.
 
 ### In your own AWS account
 
-You need permission to create a CloudFormation stack that creates IAM roles.
-[`cloudformation/README.md`](cloudformation/README.md) has the console and CLI steps, every
-parameter and every output.
-
-1. Deploy [`cloudformation/genai-pgvector-labs.yml`](cloudformation/genai-pgvector-labs.yml) in
-   US West (Oregon) `us-west-2` or US East (N. Virginia) `us-east-1`. It refuses other Regions.
-2. Set `ParticipantRoleArn`, the one parameter without a default, to the ARN of any IAM role in
-   your account, such as your console role. Keep the defaults for the others.
-3. Wait 25 to 40 minutes for `CREATE_COMPLETE`, then open the `CodeEditorURL` output and follow
-   the same [workshop guide](https://catalog.workshops.aws/pgvector/en-US). The first call to each
-   Claude model subscribes the account to it in AWS Marketplace, which needs the permissions and
-   the payment method that [Set up once](#set-up-once) names.
-4. When you finish, delete everything in the order that [Cost and cleanup](#cost-and-cleanup) gives.
+1. Follow [self-paced setup](https://catalog.workshops.aws/pgvector/en-US/1-introduction/c-prerequisites/selfpaced).
+   Check [model subscriptions](#set-up-once) and permissions to create IAM roles before you
+   start. Resources incur charges. Fixed role names limit the workshop to **one stack per account**.
+2. Deploy the [CloudFormation template](cloudformation/genai-pgvector-labs.yml) in `us-west-2`
+   or `us-east-1`. Supply the ARN of an IAM role in the account as `ParticipantRoleArn`.
+   Keep the other defaults. See [deployment steps and outputs](cloudformation/README.md).
+3. Allow about 20 minutes for `CREATE_COMPLETE`. Open the private `CodeEditorURL` output.
+   Editor setup can take up to 15 more minutes. If the terminal is still installing tools,
+   run `cat ~/.workshop/setup-finished`. When it prints `ok`, type `exit` and reload the tab.
+   If it prints `failed`, follow [troubleshooting](https://catalog.workshops.aws/pgvector/en-US/8-troubleshooting/1-code-editor-application-access).
+4. Run the [Lab 1 check](#lab-checks). When you finish, follow [Cost and cleanup](#cost-and-cleanup).
 
 ## Set up once
 
-In the workshop's Code Editor, setup has already done this: go to [Lab checks](#lab-checks). On
-your own machine, you need Git, PostgreSQL 18 with pgvector 0.8 or later, and AWS credentials.
-Lab 3 and Lab 4 also need features that only Aurora has: the `aws_ml` extension, the RDS Data API
-and `aurora_analytics`. [Local setup details](docs/local-setup.md) explains these steps.
+In Code Editor, skip to [Lab checks](#lab-checks). On your own machine, you need Git,
+PostgreSQL 18 with pgvector 0.8 or later, and AWS credentials.
+Lab 3 requires Aurora ML. Lab 4 uses the RDS Data API and `aurora_analytics`. For Lab 5
+you need network access to a Valkey 9 cluster with vector search.
+[Local setup details](docs/local-setup.md) explains the interpreter and environment settings.
 
 1. Install Python 3.14.11 with the installer from python.org or with `pyenv install 3.14.11`.
-   Homebrew's older 3.14 does not satisfy the exact pin. If you cannot install 3.14.11, see
+   The workshop pins the patch release. If you cannot install 3.14.11, see
    [Local setup details](docs/local-setup.md#python-version).
 2. Install uv 0.11.21, for example with `python3 -m pip install uv==0.11.21`.
 3. Clone the repository, then install the locked packages for the labs and for the Lab 4 MCP
@@ -136,8 +125,9 @@ and `aurora_analytics`. [Local setup details](docs/local-setup.md) explains thes
    ```
 
 4. Choose the Region, `us-west-2` or `us-east-1`. Set it as `region` in `~/.aws/config`, or run
-   `export AWS_REGION=<region>`.
-5. Check what the first call to Claude needs. Claude Sonnet 5.5, Claude Haiku 5.5 and Amazon Titan
+   `export AWS_REGION=us-west-2` (change the value if you use `us-east-1`).
+5. Check [Amazon Bedrock model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html).
+   Claude Sonnet 5.5, Claude Haiku 5.5 and Amazon Titan
    Text Embeddings V2 are serverless models, on by default in Amazon Bedrock, and the labs call
    Claude through global cross-Region inference profiles. The first call to Claude Sonnet 5.5 and
    the first call to Claude Haiku 5.5 each subscribe the account to that model in AWS
@@ -150,27 +140,30 @@ and `aurora_analytics`. [Local setup details](docs/local-setup.md) explains thes
    Amazon Bedrock sets up the subscription in the background, which takes up to 15 minutes, or
    up to 2 minutes after a missing permission is granted. Titan Text Embeddings V2 is not sold
    through AWS Marketplace and needs no subscription.
-6. Give the labs your database settings. Copy the example file, which lists every variable the
-   labs read:
+6. Use a dedicated database. If you already export your PostgreSQL settings, keep them.
+   Otherwise, create a private settings file in the repository root.
 
    ```bash
-   cp 06-capstone-multi-agent/env.example .env
+   cp -n 06-capstone-multi-agent/env.example .env
+   chmod 600 .env
    ```
 
-   Fill in `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` in `.env`. Set
-   `PGSSLMODE=disable` only for a local database without TLS. The default is `require`. No lab
-   reads the file, so export its values into your shell:
+   Set `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. The default
+   `PGSSLMODE=require` expects TLS. Use `disable` only for a local database without TLS.
+   Bash runs this file as shell code. Quote special characters, review every line and load only
+   your own file. The labs read the environment. Repeat the following commands in each new terminal.
 
    ```bash
-   set -a; source .env; set +a
+   set -a
+   source ./.env
+   set +a
    ```
 
-7. Check Lab 1 and load its catalog, then open the README of the lab you want to run:
-
-   ```bash
-   uv run python -m workshop_common.check 1
-   uv run python 01-pgvector-fundamentals/load_products.py
-   ```
+7. Run `uv run python -m workshop_common.check 1`, then open the
+   [Lab 1 notebook instructions](01-pgvector-fundamentals/README.md#run-it). The notebook
+   loads the catalog. **Only if you skip Lab 1** and need the catalog for a later lab, run
+   `uv run python 01-pgvector-fundamentals/load_products.py`. Both paths call Amazon
+   Bedrock to embed the products on a fresh database.
 
 ## Lab checks
 
@@ -197,7 +190,7 @@ file states another one.
 | Python | 3.14.11 |
 | uv | 0.11.21 |
 | Amazon Aurora PostgreSQL | 18.6, with automatic minor version upgrades turned off |
-| pgvector | 0.8.2 |
+| pgvector | 0.8.2 ([Aurora extension versions](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraPostgreSQLReleaseNotes/AuroraPostgreSQL.Extensions.html)) |
 | Strands Agents | 1.48.0 |
 | PostgreSQL MCP server (`awslabs.postgres-mcp-server`) | 1.2.6 |
 | Amazon ElastiCache for Valkey | Serverless, major engine version 9 |
@@ -207,39 +200,21 @@ file states another one.
 
 ## Cost and cleanup
 
-At an AWS event, the account is closed when the event ends, so you have nothing to clean up.
+**At an AWS event**, stop running apps with **Ctrl+C**. The event handles resource cleanup.
 
-In your own account, the resources bill while they exist:
+**In your own account**, closing the browser leaves resources running. Aurora Serverless v2
+keeps at least 8 ACUs active. The editor instance, ElastiCache, storage, logs and model calls
+also incur charges. Save your work first.
 
-- The Aurora cluster runs Aurora Serverless v2 with a minimum of 8 ACUs, so it bills compute
-  even when it is idle.
-- The Code Editor instance bills while it runs.
-- The Lab 5 cache bills for at least 100 MB of data, about $0.20 a day when idle in `us-west-2`.
-  See [ElastiCache pricing](https://aws.amazon.com/elasticache/pricing/).
-- Amazon Bedrock bills for each model call. The three S3 buckets hold little data.
+Follow the [workshop cleanup guide](https://catalog.workshops.aws/pgvector/en-US/9-lab-cleanup)
+for commands and ownership checks. Verify the account, Region and stack. Skip any optional
+resources you did not create. Stop if a resource belongs to another environment.
 
-When you finish, delete in this order. The stack cannot delete while the cache's security group
-is still in its VPC or while its buckets hold objects.
-
-1. The Knowledge Base `aurora-pg-demo-kb` and its data source `kb-s3-data-source`, from Lab 2.
-2. The cache `azflights-cache`, then its security group `azflights-cache-sg`, from Lab 5.
-3. The objects in the stack's three S3 buckets.
-4. The CloudFormation stack.
-
-The Clean up sections of [Lab 2](02-agentic-rag/README.md#clean-up) and
-[Lab 5](05-valkey-cache-memory/README.md#clean-up) have the steps for the first two. To empty the
-buckets, run these in a terminal that has access to your account:
-
-```bash
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-aws s3 rm "s3://knowledgebase-${ACCOUNT_ID}" --recursive
-aws s3 rm "s3://pgvector-lake-${ACCOUNT_ID}" --recursive
-aws s3 rm "s3://knowledgebase-${ACCOUNT_ID}-access-logs" --recursive
-```
-
-The access-logs bucket receives log files from the other two. If the stack reports that it is not
-empty, run the last command again. Then delete the stack in the CloudFormation console, in the
-Region where you created it.
+1. Delete the Lab 2 data source `kb-s3-data-source`, then its Knowledge Base `aurora-pg-demo-kb`.
+2. Delete `azflights-cache`, wait for deletion and remove `azflights-cache-sg` in the workshop VPC.
+3. In CloudShell, verify and empty the stack's three S3 buckets. Empty the access logs last.
+4. Record the four workshop log group names before deleting the CloudFormation stack.
+5. After the stack is gone, remove only those log groups. Leave the shared `RDSOSMetrics` group.
 
 ## Security
 
@@ -255,22 +230,25 @@ Region where you created it.
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Before you
-open a pull request, run the checks that CI runs, from the repository root:
+open a pull request, review the [CI workflow](.github/workflows/ci.yml). **Use disposable test
+services.** Tests replace tables and roles and can pause Valkey. Point `PGHOST` at an isolated
+PostgreSQL 18 instance with pgvector and password authentication. Use a dedicated Valkey 9
+cluster with the search module for `VALKEY_HOST`. Run these checks from the repository root:
 
 ```bash
 uv sync --locked --group dev
 uv sync --locked --project 04-mcp-data-agent/mcp-server
 uv run --locked ruff check .
 python3 -I scripts/check_pins.py
-uv run pytest
+uv run --locked pytest -rs
 ```
 
-The tests need PostgreSQL 18 with pgvector, named by `PGHOST`. The tests that need Valkey run
-when `VALKEY_HOST` names a Valkey 9 endpoint with the search module, and skip without it.
+Without `VALKEY_HOST`, the real Valkey tests skip. Review the skip reasons in the test summary.
 
-To report a bug in a lab,
-[open a GitHub issue](https://github.com/aws-samples/aurora-postgresql-pgvector/issues) with the
-lab number and the output of its check. Never paste passwords, keys or the contents of `.env`.
+Send guide feedback to [pgvector-usecase@amazon.com](mailto:pgvector-usecase@amazon.com).
+For a code bug, [search or open a GitHub issue](https://github.com/aws-samples/aurora-postgresql-pgvector/issues)
+with the lab, task, expected result and sanitized error. Remove credentials, account IDs,
+Code Editor links and private data. Use [private reporting](#security) for security issues.
 
 ## Resources
 

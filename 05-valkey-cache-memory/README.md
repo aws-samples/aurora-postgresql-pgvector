@@ -79,50 +79,25 @@ the check or the app reports a timeout, wait a minute and try again.
 
 ### Create the cache
 
-Vector search on ElastiCache Serverless needs Valkey 9.0 or later, so the cache is created with
-major engine version 9:
+Follow [Lab 5, task 1](https://catalog.workshops.aws/pgvector/en-US/6-semantic-caching-and-agent-memory/task1)
+in one Code Editor terminal. It looks up your VPC, subnets and host security group, then creates
+`azflights-cache` with `--major-engine-version 9`. The endpoint is private. The dedicated
+security group must allow TCP 6379 and 6380 from your host, as described in the
+[ElastiCache setup guide](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/set-up.html).
 
-```bash
-aws elasticache create-serverless-cache \
-  --serverless-cache-name azflights-cache \
-  --engine valkey \
-  --major-engine-version 9 \
-  --subnet-ids <subnet-id> <subnet-id> \
-  --security-group-ids <security-group-id>
-```
-
-The security group must allow inbound TCP 6379 and 6380 from the host that runs the lab, the
-workshop's Code Editor instance. The cache serves reads and writes on 6379 and eventually
-consistent reads on 6380, both
-[under the same hostname](https://repost.aws/knowledge-center/elasticache-connection-test), and
-[AWS asks for both ports](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/set-up.html)
-because many clients connect to both even when they do not read from replicas. The lab connects
-to 6379, but an error can name port 6380: the cache also advertises 6380, and the client can try
-it when it reconnects. The cache has no public endpoint, so run the lab from a host inside its
-VPC.
-
-When the status is `available`, print the engine version and the endpoint:
-
-```bash
-aws elasticache describe-serverless-caches --serverless-cache-name azflights-cache \
-  --query 'ServerlessCaches[0].{Status:Status,Engine:Engine,Major:MajorEngineVersion,Full:FullEngineVersion,Host:Endpoint.Address,Port:Endpoint.Port}'
-```
-
-`Engine` must be `valkey` and `Major` must be `9`. Set the endpoint for the terminal that starts
-the agent and the app:
-
-```bash
-export VALKEY_HOST=<Host from the output>
-export VALKEY_PORT=6379
-```
+Before using an existing cache, confirm the account, Region and VPC. Wait for `available` and
+check that the engine is Valkey 9 and that the cache uses **only** the security group you
+created for this workshop. Stop if anything differs. Use the task's export commands to set
+`VALKEY_HOST` and `VALKEY_PORT`, then repeat the Lab 5 check in that terminal.
 
 ### Load the knowledge and ask
 
 Run every command from the repository root, in a terminal that has the database settings and
 `VALKEY_HOST`. In the workshop's Code Editor, terminals load the database settings for you.
 
-1. Load the travel knowledge base into Aurora. The loader calls Titan V2 once per sentence, so
-   it takes a minute or two:
+1. Skip this step if you already loaded the 500 sentences in task 1. Otherwise, the following
+   command replaces the contents of `travel_knowledge_base` and makes one Titan V2 call
+   per sentence. Allow a minute or two.
 
    ```bash
    uv run python 05-valkey-cache-memory/load_travel_knowledge_base.py --truncate
@@ -315,8 +290,9 @@ what belongs to one conversation out of it:
   dropped that turn. **New conversation** starts clean, and a turn that failed is taken back,
   so it does not count. A turn that only points back at the conversation or names no city from
   the travel knowledge skips the cache for that turn only.
-- With **Check the trip before reusing directions** on, which is the default, a hit is reused
-  only when both questions go from the same place to the same place. The check reads trips
+- With **Check the trip before reusing directions** on (the default), both questions must
+  name the same known cities. A food question about Tokyo cannot reuse an answer about Sydney.
+  For directions, the start and end points must also match. The check reads trips
   written "from A to B" or "to B from A", and a trip with no start such as "get to B" or "the
   train to B". In a question about Sydney, "Sydney Airport" and "the airport" are the same
   place, and so are "the city", "downtown" and "the city centre". An airport with its own name
@@ -422,29 +398,15 @@ CI starts the container pinned in `workshop_common/pins.py` as a single-node clu
 
 ## Clean up
 
-Lab 6 can keep its conversation in this cache, so keep it until you finish the workshop. The
-`travel_knowledge_base` table lives in the Aurora cluster and goes with the stack. The cache and
-its security group do not belong to the stack. Delete them before you delete the stack, because
-the stack cannot delete its VPC while the security group is still in it.
+Keep the cache until you finish Lab 6. Stop the app with **Ctrl+C**. At an AWS event,
+the event handles cleanup.
 
-1. Delete the cache:
+In your own account, keep Code Editor open. Follow
+[step 2 of the cleanup guide](https://catalog.workshops.aws/pgvector/en-US/9-lab-cleanup)
+even if you created only the security group. It checks `azflights-cache-sg` in the editor's
+VPC and verifies that `azflights-cache` uses that group alone. A matching name in another
+VPC is insufficient. If a lookup fails, resolve the error before proceeding.
 
-   ```bash
-   aws elasticache delete-serverless-cache --serverless-cache-name azflights-cache --region "$AWS_REGION"
-   ```
-
-2. Wait until the cache is gone. This loop checks every 15 seconds. If you press Ctrl-C, the
-   deletion continues, because the loop only watches it:
-
-   ```bash
-   while aws elasticache describe-serverless-caches --serverless-cache-name azflights-cache --region "$AWS_REGION" > /dev/null 2>&1; do echo "The cache is still deleting"; sleep 15; done
-   ```
-
-3. Delete the security group:
-
-   ```bash
-   aws ec2 delete-security-group --group-id "$(aws ec2 describe-security-groups --filters Name=group-name,Values=azflights-cache-sg --query 'SecurityGroups[0].GroupId' --output text --region "$AWS_REGION")" --region "$AWS_REGION"
-   ```
-
-   If it reports `DependencyViolation`, the cache is still deleting. Run step 2 again, then this
-   command.
+Wait for the cache to disappear before removing its dedicated security group. Leaving the group
+in the VPC can block [stack deletion](../README.md#cost-and-cleanup). The travel table goes
+with the Aurora cluster.

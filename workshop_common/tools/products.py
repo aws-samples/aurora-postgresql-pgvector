@@ -56,8 +56,10 @@ def _any_word_query(parameter: str) -> str:
 CATEGORY_FILTER = "AND category = %(category)s"
 EXCLUSION_FILTER = f"AND NOT (search_vector @@ {_any_word_query('negative')})"
 
+# With relaxed scans, PostgreSQL can treat the HNSW output as sorted. The + 0 forces
+# a fresh sort of the limited candidate set before rank fusion (pgvector, iterative scans).
 VECTOR_LEG_SQL = """
-    SELECT id, row_number() OVER (ORDER BY distance) AS rank
+    SELECT id, row_number() OVER (ORDER BY distance + 0, id) AS rank
     FROM (
         SELECT id, embedding <=> %(embedding)s AS distance
         FROM products

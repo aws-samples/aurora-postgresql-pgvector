@@ -450,3 +450,13 @@ def test_a_failure_while_inserting_rolls_back_the_truncate(travel_db, loader):
             loader.load_rows(db, rows, embedder=wrong_size_for_the_fourth_row, truncate=True)
 
         assert stored_ids(db) == [1, 2]
+
+
+@pytest.mark.parametrize("invalid", [[], [(1, "First", "Food"), (1, "Second", "Food")]])
+def test_invalid_replacement_keeps_all_rows_and_makes_no_model_calls(knowledge, loader, invalid):
+    with connect() as db:
+        before = db.execute("SELECT id, content FROM travel_knowledge_base ORDER BY id").fetchall()
+        with pytest.raises(ValueError, match="empty|duplicate"):
+            loader.load_rows(db, invalid, embedder=lambda _: pytest.fail("embedded"), truncate=True)
+        after = db.execute("SELECT id, content FROM travel_knowledge_base ORDER BY id").fetchall()
+    assert before == after

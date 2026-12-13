@@ -229,8 +229,9 @@ in that specialist's answer.
   does that compare with 2025?" The analytics specialist writes SQL over the live orders and
   the data lake. Each query that returned rows is a candidate such as
   `query 2: 12 rows, names live + lake views`, and it is cited when the answer shows that
-  exact query in a fenced SQL block. A query that is only the start of the one shown, such
-  as the same query without its `ORDER BY`, is not cited.
+  exact query in a fenced SQL block. Check the filters, dates and quoted values. A different
+  string literal or a missing `ORDER BY` can change the result. A citation alone cannot tell
+  you whether a number in the answer agrees with the rows.
   The views come from the names in the SQL text, with comments and quoted text left out. They
   hint at the data the query read. Read the SQL to see what produced each figure.
 - **Read the citations critically.** A search keeps its best five results as candidates, even
@@ -340,7 +341,7 @@ need PostgreSQL with pgvector (`PGHOST`) and skip without it.
 
 ## Clean up
 
-Lab 6 creates nothing outside the stack. With Valkey memory, each conversation's keys expire 24
+Stop the app with **Ctrl+C**. With Valkey memory, each conversation's keys expire 24
 hours after its last message. The data the specialists read belongs to the earlier labs: see the
 Clean up sections of [Lab 2](../02-agentic-rag/README.md#clean-up) and
 [Lab 5](../05-valkey-cache-memory/README.md#clean-up) for what to delete before the stack.
