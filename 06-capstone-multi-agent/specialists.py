@@ -37,7 +37,7 @@ from workshop_common.agent_events import (
     tool_uses,
 )
 from workshop_common.bedrock import agent_model
-from workshop_common.lake import sql_sources
+from workshop_common.lake import comparison_sql, sql_sources
 from workshop_common.pins import CLAUDE_HAIKU
 from workshop_common.redaction import (
     hide,
@@ -135,13 +135,10 @@ def _results(call: dict) -> list[dict]:
 # A cited name starts and ends at a word boundary: not inside "MyAurora.pdf" or "x.pdf2".
 LEFT_EDGE = r"(?<![\w.$-])"
 RIGHT_EDGE = r"(?![\w-]|\.\d)"
-# A fenced block, ```sql or bare; the end of a statement inside one; a blank line; and a SQL
-# comment, ``--`` to the end of the line or ``/* */``, found after any quoted string or name
-# before it, so that dashes inside quotes are not a comment.
+# Split code fences after protecting quoted SQL with comparison_sql.
 FENCED = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 STATEMENT_END = re.compile(r";[ \t]*(?:\n|$)")
 BLANK_LINE = re.compile(r"\n[ \t]*\n")
-QUOTED_OR_COMMENT = re.compile(r"""('(?:[^']|'')*'|"(?:[^"]|"")*")|--[^\n]*|/\*.*?\*/""", re.DOTALL)
 
 
 def _names_token(text: str, token: str) -> bool:
@@ -200,26 +197,21 @@ def _search_evidence(call: dict, answer: str) -> tuple[list[str], list[str]]:
     return top, cited
 
 
-def _without_comments(sql: str) -> str:
-    """Return ``sql`` with each comment replaced by a space; quoted strings and names stay.
-
-    The executed SQL and the SQL an answer shows both go through this before they are compared,
-    so a comment on either side, or a different one on each, changes nothing. A comment that
-    fills a line leaves a blank line.
-    """
-    return QUOTED_OR_COMMENT.sub(lambda found: found[1] or " ", sql)
-
-
 def _one_line(text: str) -> str:
-    """Return a statement without comments, on one line, in lower case and without a final ``;``."""
-    return " ".join(_without_comments(text).split()).casefold().rstrip(";").strip()
+    """Normalize unquoted SQL after comparison_sql has protected strings and identifiers."""
+    return " ".join(text.split()).casefold().rstrip(";").strip()
+
+
+def _statement_key(sql: str) -> str:
+    """Return the comparison key for a statement that the specialist ran."""
+    return _one_line(comparison_sql(sql))
 
 
 def _shown_statements(answer: str, ran: set[str]) -> set[str]:
     """Return each SQL statement the answer shows in a fenced block, in ``_one_line`` form.
 
     A block holds one statement, or several that each end with ``;`` at the end of a line, or
-    several split by blank lines. Comments go first (``_without_comments``), so a line that
+    several split by blank lines. Comments go first (``comparison_sql``), so a line that
     holds only a comment counts as a blank line and a comment after a ``;`` still ends the
     statement. A blank line splits a statement only when every part is a statement that ran
     (``ran``), so a query with a blank line before its ``ORDER BY`` stays whole, and the same
@@ -227,7 +219,7 @@ def _shown_statements(answer: str, ran: set[str]) -> set[str]:
     """
     shown = set()
     for block in FENCED.findall(answer):
-        block = _without_comments(block)
+        block = comparison_sql(block)
         for statement in [block, *STATEMENT_END.split(block)]:
             shown.add(_one_line(statement))
             parts = {_one_line(part) for part in BLANK_LINE.split(statement)} - {""}
@@ -244,7 +236,7 @@ def _query_evidence(call: dict, number: int, shown: set[str]) -> tuple[list[str]
     statement read, not proof of which rows gave a figure. A statement counts as cited when the
     answer shows that exact statement in a fenced block, as the prompt asks, whatever the
     spacing, the case, the comments and a final ``;`` (``shown``, from ``_shown_statements``),
-    since ``_one_line`` drops the comments of the executed SQL as well. A statement that is
+    with quoted names and values kept exact. A statement that is
     only the start of the one shown, such as the same query without its ``ORDER BY``, is not
     cited.
     """
@@ -254,7 +246,7 @@ def _query_evidence(call: dict, number: int, shown: set[str]) -> tuple[list[str]
     views = sql_sources(sql)
     named = f"names {views} views" if views else "names no analytics view"
     label = f"query {number}: {call['outcome']}, {named}"
-    return [label], [label] if _one_line(sql) in shown else []
+    return [label], [label] if _statement_key(sql) in shown else []
 
 
 def _add_new(found: list[str], labels: list[str]) -> None:
@@ -283,7 +275,7 @@ def evidence(calls: list[dict], answer: str) -> tuple[list[str], list[str]]:
     cited: list[str] = []
     queries = 0
     sqls = [call["input"].get("sql", "") for call in calls if call["name"] == "run_query"]
-    shown = _shown_statements(answer, {_one_line(str(sql)) for sql in sqls})
+    shown = _shown_statements(answer, {_statement_key(str(sql)) for sql in sqls})
     for call in calls:
         if call["name"] == "run_query":
             queries += 1
