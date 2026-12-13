@@ -103,10 +103,14 @@ If you skipped Lab 1, the products line is ❌ and gives the command that loads 
 
 ### Set it up
 
-Run every command from the repository root, in a terminal where you have run
-`source ~/.workshop/pg-env.sh`. In the workshop's Code Editor, terminals load that file for you.
-It sets the database variables, `DB_CLUSTER_ARN`, `MCP_READER_SECRET_ARN` and `LAKE_BUCKET`.
-If one of them is missing, run `workshop-refresh-env`, then `source ~/.workshop/pg-env.sh`.
+Run every command from the repository root against a dedicated workshop database. Code
+Editor loads the database variables, `DB_CLUSTER_ARN`, `MCP_READER_SECRET_ARN` and
+`LAKE_BUCKET` from `~/.workshop/pg-env.sh`. If a setting is missing, run
+`workshop-refresh-env`, then `source ~/.workshop/pg-env.sh`. On another host, set these
+values for your own stack following [Set up once](../README.md#set-up-once).
+
+**Check your target before seeding.** A rerun replaces the `shop` and `lake` schemas and
+overwrites four files in the workshop bucket. Keep unrelated data out of those locations.
 
 1. Seed the synthetic orders, upload the 2025 history and create the views. It needs the
    `products` table from Lab 1 and `LAKE_BUCKET` (`pg-env.sh` sets it):
@@ -255,7 +259,8 @@ psql -c "SELECT has_table_privilege('mcp_reader', 'analytics.orders', 'INSERT')"
 # administrator's secret (DB_SECRET_ARN, the ARN of the master secret that holds the
 # cluster's administrator login); it logs "Refusing to start" and exits with 1:
 CLUSTER_REGION=$(echo "$DB_CLUSTER_ARN" | cut -d: -f4)
-uv run --project 04-mcp-data-agent/mcp-server --locked --quiet awslabs.postgres-mcp-server \
+LOGURU_LEVEL=WARNING uv run --project 04-mcp-data-agent/mcp-server --locked --quiet \
+  python 04-mcp-data-agent/mcp-server/start_server.py \
   --connection_method RDS_API --db_type APG --db_cluster_arn "$DB_CLUSTER_ARN" \
   --secret_arn "$DB_SECRET_ARN" --database postgres --region "$CLUSTER_REGION" \
   --privilege_check enforce
@@ -425,6 +430,7 @@ Several layers each stop a write. Removing one still leaves the others.
 
 ## Clean up
 
+At an AWS event, leave resource cleanup to the organizer. In your own account,
 Lab 6's analytics specialist reads the orders through the same reader role, so keep them until
 you finish the workshop.
 

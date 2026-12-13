@@ -1,24 +1,23 @@
 # Contributing Guidelines
 
-Thank you for your interest in contributing to our project. Whether it's a bug report, new feature, correction, or additional
-documentation, we greatly value feedback and contributions from our community.
-
-Please read through this document before submitting any issues or pull requests to ensure we have all the necessary
-information to effectively respond to your bug report or contribution.
-
+For a correction to a [workshop guide](https://catalog.workshops.aws/pgvector/en-US) page,
+email [pgvector-usecase@amazon.com](mailto:pgvector-usecase@amazon.com) with the lab, task
+and step. For a problem with the notebook, scripts, apps or template, use the issue tracker
+below. Report suspected security issues [privately](#security-issue-notifications).
 
 ## Reporting Bugs/Feature Requests
 
-We welcome you to use the GitHub issue tracker to report bugs or suggest features.
+Search [open and closed issues](https://github.com/aws-samples/aurora-postgresql-pgvector/issues)
+before filing a report. Include enough detail for someone else to reproduce it.
 
-When filing an issue, please check existing open, or recently closed, issues to make sure somebody else hasn't already
-reported the issue. Please try to include as much information as you can. Details like these are incredibly useful:
+* Give the lab number, command or notebook section, what you expected and what happened.
+* Include the revision from `git rev-parse --short HEAD`, the AWS Region and whether you
+  used an event, your own stack or a local installation.
+* Include the relevant output of `uv run python -m workshop_common.check 1`, replacing
+  `1` with your lab number. Mention any edits that affect the result.
 
-* A reproducible test case or series of steps
-* The version of our code being used
-* Any modifications you've made relevant to the bug
-* Anything unusual about your environment or deployment
-
+Remove account IDs, credentials, private data, Code Editor sign-in links and secret values
+from logs and screenshots. Never attach `.env` or the contents of `~/.workshop/`.
 
 ## Contributing via Pull Requests
 Contributions via pull requests are much appreciated. Before sending us a pull request, please ensure that:
@@ -31,12 +30,13 @@ To send us a pull request, please:
 
 1. Fork the repository.
 2. Modify the source; please focus on the specific change you are contributing. If you also reformat all the code, it will be hard for us to focus on your change.
-3. Ensure local tests pass.
+3. Run the [local checks](README.md#contributing) against disposable services. Include a
+   regression test for a bug fix and report any tests you skipped.
 4. Commit to your fork using clear commit messages.
 5. Send us a pull request, answering any default questions in the pull request interface.
 6. Pay attention to any automated CI failures reported in the pull request, and stay involved in the conversation.
 
-GitHub provides additional document on [forking a repository](https://help.github.com/articles/fork-a-repo/) and
+GitHub provides instructions for [forking a repository](https://help.github.com/articles/fork-a-repo/) and
 [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
 
 
@@ -51,7 +51,7 @@ opensource-codeofconduct@amazon.com with any additional questions or comments.
 
 
 ## Security issue notifications
-If you discover a potential security issue in this project we ask that you notify AWS/Amazon Security via our [vulnerability reporting page](http://aws.amazon.com/security/vulnerability-reporting/). Please do **not** create a public github issue.
+If you discover a potential security issue in this project we ask that you notify AWS/Amazon Security via our [vulnerability reporting page](https://aws.amazon.com/security/vulnerability-reporting/). Please do **not** create a public github issue.
 
 
 ## Licensing
