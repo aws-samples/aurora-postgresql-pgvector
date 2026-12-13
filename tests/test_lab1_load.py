@@ -906,3 +906,83 @@ def test_the_script_stops_with_the_bedrock_fix_before_it_changes_products(
         "in the Service Quotas console. The products table was not changed."
     )
     assert products_table() == before
+
+
+def test_wrong_id_does_not_hide_missing_product_or_trigger_endless_reloads(
+    catalog_db, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    run_script(load_lab_module, capsys)
+    with connect() as db:
+        db.execute("UPDATE products SET id = 'extra' WHERE id = 'P003'")
+
+    output = run_script(load_lab_module, capsys)
+    expected = {"rows": "30", "new": "1", "updated": "29", "total": "31"}
+    assert SUMMARY.search(output).groupdict() == expected
+    assert {row[0] for row in products_table()["rows"]} == set(fake_catalog["id"]) | {"extra"}
+
+    no_embedding(monkeypatch)
+    assert run_script(load_lab_module, capsys) == f"{ALREADY_LOADED}\n"
+
+
+def test_script_repairs_a_missing_gin_index_without_embedding_again(
+    catalog_db, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    run_script(load_lab_module, capsys)
+    before = products_table()
+    with connect() as db:
+        db.execute("DROP INDEX products_search_vector_gin")
+    no_embedding(monkeypatch)
+
+    run_script(load_lab_module, capsys)
+
+    assert products_table() == before
+
+
+def test_a_failed_search_setup_rolls_back_the_entire_script_load(
+    catalog_db, fake_catalog, load_lab_module, monkeypatch, capsys
+):
+    build_later_sections()
+    before = products_table()
+
+    def fail_after_ddl(conn):
+        shared.add_search_column(conn)
+        conn.execute("SELECT 1 / 0")
+
+    loader = load_lab_module(LAB1, "load_products")
+    monkeypatch.setattr(loader, "add_search_column", fail_after_ddl)
+    with pytest.raises(SystemExit) as failure:
+        loader.main()
+
+    assert failure.value.code == 1
+    assert "The products table was not changed." in capsys.readouterr().out
+    assert products_table() == before
+
+
+def test_embedding_failure_stops_queuing_the_rest_of_the_catalog(monkeypatch):
+    requested = []
+
+    def refused(text):
+        requested.append(text)
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(shared, "embed", refused)
+    monkeypatch.setattr(shared, "MAX_WORKERS", 2)
+    with pytest.raises(RuntimeError, match="model unavailable"):
+        shared.embed_all([str(i) for i in range(500)])
+    assert 1 <= len(requested) <= 6
+
+
+def test_filter_example_sorts_the_candidates_returned_by_the_index(catalog_db):
+    (source,) = cells_with(("FILTER_SQL =",))
+    query = source[source.index("FILTER_SQL ="):source.index("def filtered_count")]
+    namespace = {"TOP_K": 10}
+    exec(query, namespace)
+    with connect() as db:
+        db.execute(LATER_SECTIONS_DDL[0])
+        db.execute("SET enable_seqscan = off")
+        db.execute("SET hnsw.iterative_scan = relaxed_order")
+        params = {"vec": synthetic_catalog(1)[1][0], "category": "Books"}
+        plan = plan_of(db, namespace["FILTER_SQL"], params)
+    assert "Index Scan using products_embedding_hnsw" in plan
+    assert "Sort Key:" in plan
+    assert plan.index("Sort Key:") < plan.index("Index Scan")

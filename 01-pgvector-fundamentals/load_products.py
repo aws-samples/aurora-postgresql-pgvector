@@ -6,8 +6,8 @@ Run it from the repository root when you skipped Lab 1 and a later lab needs ``p
 
 When ``products`` already holds every catalog row with its embedding, as it does after the Lab 1
 notebook, the script embeds nothing and drops nothing. It only adds the full-text column if that
-is missing. Otherwise it embeds every product with Titan Text Embeddings V2 and loads the rows
-through the same functions the Lab 1 notebook calls (``workshop_common/catalog.py``), then adds
+is missing and repairs a missing GIN index. Otherwise it embeds the catalog with Titan Text
+Embeddings V2 and loads the rows through ``workshop_common/catalog.py``, then adds
 the full-text column that the ``search_products`` tool reads. Embedding the 10,002 products takes
 a few minutes. A load removes the two HNSW indexes that Lab 1, tasks 2 and 3 build, and says so.
 The load is one transaction: when it fails, the script says so and ``products`` keeps its rows,
@@ -51,11 +51,24 @@ LOAD_FAILED = (
 )
 
 
-def keep_loaded(conn: psycopg.Connection, state: ProductsState) -> str:
-    """Add the full-text column if it is missing, and return what the script did."""
-    message = ALREADY_LOADED.format(rows=state.rows)
+def catalog_present(conn: psycopg.Connection, state: ProductsState, ids: list[str]) -> bool:
+    """A row outside the catalog must neither hide a missing ID nor force a reload."""
+    if embedding_problem(state) is not None or state.rows < len(ids):
+        return False
+    matched = conn.execute(
+        "SELECT count(DISTINCT id) FROM products WHERE id = ANY(%s)", (ids,)
+    ).fetchone()[0]
+    return matched == len(ids)
+
+
+def keep_loaded(conn: psycopg.Connection, state: ProductsState, rows: int) -> str:
+    """Repair the full-text column or its index without disturbing the vector indexes."""
+    message = ALREADY_LOADED.format(rows=rows)
     if state.has_search_vector:
-        return message
+        if conn.execute("SELECT to_regclass('products_search_vector_gin')").fetchone()[0]:
+            return message
+        add_search_column(conn)
+        return f"{message} Rebuilt the full-text index."
     add_search_column(conn)
     return f"{message} {SEARCH_COLUMN_ADDED}"
 
@@ -80,17 +93,20 @@ def main() -> None:
             print(error)
             sys.exit(1)
         catalog = read_catalog()
-        if embedding_problem(state) is None and state.rows == len(catalog):
-            print(keep_loaded(conn, state))
-            return
-        with stopping_on_bedrock_failure(EMBEDDING_MODEL, PRODUCTS_UNCHANGED):
-            embeddings = embed_all(catalog["text"].tolist())
         try:
-            loaded = load_products(conn, catalog, embeddings)
+            if catalog_present(conn, state, catalog["id"].tolist()):
+                with conn.transaction():
+                    message = keep_loaded(conn, state, len(catalog))
+                print(message)
+                return
+            with stopping_on_bedrock_failure(EMBEDDING_MODEL, PRODUCTS_UNCHANGED):
+                embeddings = embed_all(catalog["text"].tolist())
+            with conn.transaction():
+                loaded = load_products(conn, catalog, embeddings)
+                add_search_column(conn)
         except psycopg.Error as error:
             print(LOAD_FAILED.format(error=error.diag.message_primary or str(error).strip()))
             sys.exit(1)
-        add_search_column(conn)
     seconds = time.perf_counter() - started
     print(
         f"Loaded {loaded.rows:,} rows into products in {seconds:.0f} s: {loaded.new:,} new, "

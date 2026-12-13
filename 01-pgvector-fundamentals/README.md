@@ -152,7 +152,9 @@ search_products(query: str, max_results: int = 5, category: str | None = None) -
 - In the same transaction it runs `SET LOCAL hnsw.ef_search = 100`, because HNSW returns at most
   `ef_search` rows (40 by default) and the vector list needs 50. With `category` set or a
   `-` word in the query, it also runs `SET LOCAL hnsw.iterative_scan = relaxed_order`, so a
-  narrow category or an exclusion still returns the number of rows you asked for.
+  filtered search can keep scanning for matches until it reaches the limit or exhausts the
+  scan budget. It [sorts the candidates again](https://github.com/pgvector/pgvector#iterative-index-scans)
+  by distance before assigning ranks. Fewer matches can still mean fewer rows.
 - It returns `{"query", "category", "count", "results"}`. If `category` matches no product,
   `count` is 0 and a `hint` lists the valid categories.
 - It returns `{"error", "fix"}` instead when the query is blank, the database settings are
