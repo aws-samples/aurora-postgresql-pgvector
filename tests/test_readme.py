@@ -96,7 +96,9 @@ def badges():
     """Return ``(alt, image URL, link)`` for the badge row after the introduction."""
     text = README.read_text(encoding="utf-8")
     opening = text.split(f"# {TITLE}\n", 1)[1].split("\n## What you build", 1)[0].strip()
-    intro, row = opening.rsplit("\n\n", 1)
+    intro, start, row, end = opening.rsplit("\n\n", 3)
+    assert start == '<div align="center">'
+    assert end == "</div>"
     assert "](https://catalog.workshops.aws/pgvector/en-US)" in intro
     assert "](#set-up-once)" in intro
     found = [BADGE_LINE.match(line) for line in row.splitlines()]
@@ -126,7 +128,7 @@ def test_the_readme_opens_with_the_cover_then_the_title():
     assert headings(README.read_text(encoding="utf-8"), 1) == [TITLE]
 
 
-def test_the_badges_are_one_row_after_the_workshop_link():
+def test_the_badges_are_one_centered_row_after_the_workshop_link():
     sonnet = claude_version(pins.CLAUDE_SONNET)
     found = badges()
 

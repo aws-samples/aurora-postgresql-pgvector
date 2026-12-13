@@ -11,6 +11,8 @@ support it.
 [AWS event](#at-an-aws-event) · [Your AWS account](#in-your-own-aws-account) ·
 [Local development](#set-up-once)
 
+<div align="center">
+
 [![CI](https://img.shields.io/github/actions/workflow/status/aws-samples/aurora-postgresql-pgvector/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/aws-samples/aurora-postgresql-pgvector/actions/workflows/ci.yml?query=branch%3Amain)
 [![License](https://img.shields.io/badge/License-MIT--0-green?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.14.11_%28exact%29-3776AB?style=flat-square)](#set-up-once)
@@ -18,6 +20,8 @@ support it.
 [![pgvector](https://img.shields.io/badge/pgvector-0.8.2-4169E1?style=flat-square)](https://github.com/pgvector/pgvector)
 [![Strands Agents](https://img.shields.io/badge/Strands_Agents-1.48.0-232F3E?style=flat-square)](https://strandsagents.com/)
 [![Amazon Bedrock with Claude Sonnet 5.5](https://img.shields.io/badge/Amazon_Bedrock-Claude_Sonnet_5.5-D97757?style=flat-square)](https://aws.amazon.com/bedrock/anthropic/)
+
+</div>
 
 ## What you build
 
