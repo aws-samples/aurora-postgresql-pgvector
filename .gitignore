@@ -8,3 +8,5 @@ venv/
 env/
 logs/
 *.log
+
+.local/

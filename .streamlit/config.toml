@@ -1,0 +1,88 @@
+# The look of the lab apps (Labs 2-6). Streamlit reads this file from the working directory,
+# which is the repository root for every lab. The workshop box sets the port, the base URL
+# path, headless mode and usage statistics through STREAMLIT_* environment variables.
+#
+# The theme is dark only, pure black with an orange accent: one [theme] table with base = "dark"
+# and no light theme, so the visitor's system setting does not change it. Each badge colour the
+# apps use (red, orange, yellow, green, violet, gray) has its text and background set here, so
+# tests/test_streamlit_config.py checks the contrast of every one.
+
+[server]
+enableStaticServing = true
+# The uploader states this limit; Lab 2's app enforces the same 20 MB (MAX_UPLOAD_BYTES).
+maxUploadSize = 20
+
+[client]
+toolbarMode = "viewer"
+
+# A rerun asked for while the script runs (a sidebar widget used mid-turn) reaches the running
+# script at its next write, and the script runs again only after that. Streamlit's default,
+# fast reruns, starts a second run at once instead: the first keeps waiting on its tools while
+# the second changes the same conversation in session state.
+[runner]
+fastReruns = false
+
+[theme]
+font = "IBM Plex Sans, sans-serif"
+codeFont = "IBM Plex Mono, monospace"
+headingFontWeights = 600
+baseFontSize = 16
+baseRadius = "6px"
+showSidebarBorder = true
+base = "dark"
+primaryColor = "#FF8A3D"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#161616"
+textColor = "#E6E6E6"
+borderColor = "#636363"
+linkColor = "#FFAD77"
+orangeColor = "#FF8A3D"
+orangeTextColor = "#FF9C5A"
+orangeBackgroundColor = "#381E0D"
+yellowTextColor = "#FBD54F"
+yellowBackgroundColor = "#302917"
+grayTextColor = "#9E9E9E"
+grayBackgroundColor = "#222222"
+# Streamlit 1.68's dark defaults, pinned so the contrast test covers every badge colour.
+redTextColor = "#F2919A"
+redBackgroundColor = "#412023"
+greenTextColor = "#7ED5B0"
+greenBackgroundColor = "#0E2F24"
+violetTextColor = "#BF8EF7"
+violetBackgroundColor = "#332244"
+
+# The fonts are served from each lab's static folder, a link to workshop_common/static.
+# Their versions and hashes are pinned in workshop_common/pins.py.
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-Regular-Latin1.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-Medium-Latin1.woff2"
+weight = 500
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-SemiBold-Latin1.woff2"
+weight = 600
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/fonts/IBMPlexMono-Regular-Latin1.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/fonts/IBMPlexMono-Medium-Latin1.woff2"
+weight = 500
+style = "normal"
+
+[theme.sidebar]
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#161616"
