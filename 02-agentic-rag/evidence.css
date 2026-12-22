@@ -17,9 +17,17 @@
   font-size: 1.05rem; line-height: 1.75;}
 [data-testid="stChatMessageContent"] li + li {margin-top: .45rem;}
 
+/* The conversation and a long source each scroll on their own, so the page never does. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-thread), .st-key-thread {
+  height: calc(100vh - 14.5rem) !important; min-height: 0; max-height: none; flex: none !important;}
+.st-key-thread, .st-key-evidence {
+  padding-right: 1rem; scrollbar-width: thin; scrollbar-color: #8A8A8A transparent;
+  overscroll-behavior: contain;}
+.st-key-evidence {max-height: calc(100vh - 14.5rem); overflow-y: auto;}
+
 /* A citation: a small pill in the sentence. */
 [data-testid="stChatMessageContent"] a[href^="#t"] {
-  background: #2B2B2B; color: #FFB27F; border-radius: 999px; padding: .12rem .6rem;
+  background: #2B2B2B; color: #FFB340; border-radius: 999px; padding: .12rem .6rem;
   font-size: .78rem; font-weight: 500; line-height: 1; text-decoration: none; white-space: nowrap;
   vertical-align: .08em; transition: background .15s, color .15s;}
 [data-testid="stChatMessageContent"] a[href^="#t"]:hover {background: #454545;}
@@ -90,18 +98,18 @@
 .map .hit span {bottom: 11px;}
 .map .hit em {top: 9px; font-variant-numeric: tabular-nums; display: none;}
 .map .hit:is(.cited, .picked) :is(span, em) {color: #FFFFFF; display: block;}
-.map .hit:is(.cited, .picked) i {width: 17px; height: 17px; background: #FF8A3D;}
+.map .hit:is(.cited, .picked) i {width: 17px; height: 17px; background: #FF9500;}
 .map .hit.picked span {font-weight: 600;}
 .map .hit.picked i {animation: glow 2.2s infinite ease-in-out;}
 .map .beam {
-  position: absolute; left: 6.7%; top: 124px; height: 2px; background: #6B3E20;
+  position: absolute; left: 6.7%; top: 124px; height: 2px; background: #9C5A00;
   transform-origin: 0 50%;}
 .map .beam.picked {
-  background: linear-gradient(90deg, #FF8A3D22, #FF8A3D); height: 3px;
+  background: linear-gradient(90deg, #FF950022, #FF9500); height: 3px;
   animation: draw .5s both ease-out;}
 .map .wave {
   position: absolute; left: 6.7%; top: 125px; width: 1000px; height: 1000px; margin: -500px;
-  border-radius: 50%; border: 2px solid #FF8A3D; opacity: 0;}
+  border-radius: 50%; border: 2px solid #FF9500; opacity: 0;}
 .map.searching {margin-top: 5rem;}
 .map.searching .wave {animation: wave 2.4s calc(var(--d) * 3) infinite ease-out;}
 
@@ -118,7 +126,7 @@
 [data-testid="stApp"]:has(.st-key-start button:is(:hover, :focus-visible)) .field i {opacity: .25;}
 [data-testid="stApp"]:has([class*="st-key-start-aurora"] button:is(:hover, :focus-visible)) .aurora i,
 [data-testid="stApp"]:has([class*="st-key-start-bedrock"] button:is(:hover, :focus-visible)) .bedrock i {
-  background: #FF8A3D; opacity: 1; box-shadow: 0 0 16px #FF8A3D99;}
+  background: #FF9500; opacity: 1; box-shadow: 0 0 16px #FF950099;}
 [data-testid="stApp"]:has([class*="st-key-start-kb"] button:is(:hover, :focus-visible)) .kb i {
   background: #FFD43B; border-color: #FFD43B; opacity: 1; box-shadow: 0 0 16px #FFD43B99;}
 
@@ -132,13 +140,15 @@
 @keyframes arrive {from {scale: 0;}}
 @keyframes drift {50% {translate: 0 -6px;}}
 @keyframes glow {
-  0%, 100% {box-shadow: 0 0 0 3px #FF8A3D33;}
-  50% {box-shadow: 0 0 0 9px #FF8A3D26, 0 0 24px #FF8A3D99;}}
+  0%, 100% {box-shadow: 0 0 0 3px #FF950033;}
+  50% {box-shadow: 0 0 0 9px #FF950026, 0 0 24px #FF950099;}}
 @keyframes draw {from {transform: scaleX(0);}}
 @keyframes wave {0% {opacity: 1; scale: 0;} 70% {opacity: .5;} 100% {opacity: 0; scale: 1;}}
 @keyframes pop {from {opacity: 0; scale: .2;}}
 
 @media (max-width: 1000px) {
+  [data-testid="stLayoutWrapper"]:has(> .st-key-thread), .st-key-thread {height: 55vh !important;}
+  .st-key-evidence {max-height: none;}
   [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-evidence) {flex-direction: column;}
   [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-evidence)
     > [data-testid="stColumn"] {width: 100%; flex: none; position: static;}

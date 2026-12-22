@@ -45,7 +45,7 @@ KNOWLEDGE_BASE_DOTS = 46
 MAX_DOTS = 120
 CITED_NOTE = "The closest wording is marked. Does it support the claim?"
 NOT_CITED_NOTE = "The answer cites no passage. This is the nearest one the search returned."
-CHOSEN_LINK = "background: #FF8A3D !important; color: #1B0E04 !important;"
+CHOSEN_LINK = "background: #FF9500 !important; color: #1B0E04 !important;"
 
 
 @dataclass(frozen=True)
@@ -274,8 +274,12 @@ def panel_html(answers: Sequence[Answer], *, stored: int = 0, intro: bool = Fals
     for answer in answers:
         for citation in answer.citations:
             is_first = citation.id == first
+            # The answer whose search returned the passage: this one, or the latest one before it.
+            origin = next(
+                other for other in (answer, *reversed(answers)) if citation.passage in other.found
+            )
             body = _source(
-                citation.passage, citation.claim, answer, stored=stored, intro=intro and is_first
+                citation.passage, citation.claim, origin, stored=stored, intro=intro and is_first
             )
             sources.append(
                 f"<span class='anchor' id='{citation.id}'></span>"
@@ -287,11 +291,8 @@ def panel_html(answers: Sequence[Answer], *, stored: int = 0, intro: bool = Fals
 def _source(
     passage: Passage, claim: str | None, answer: Answer, *, stored: int, intro: bool
 ) -> str:
-    """Return a passage over the map of the search that returned it."""
+    """Return a passage over the map of the search of ``answer`` that returned it."""
     returned = [other for other in answer.found if other.call == passage.call]
-    if passage not in answer.found:
-        # An earlier answer's search returned it, so this answer's searches do not show it.
-        returned = [passage]
     others = max(0, stored - len(returned)) if passage.in_aurora else 0
     cited = {citation.passage.key for citation in answer.citations}
     note = CITED_NOTE if claim else NOT_CITED_NOTE

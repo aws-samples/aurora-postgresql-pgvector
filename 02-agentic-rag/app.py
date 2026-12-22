@@ -56,6 +56,7 @@ SUGGESTIONS = (
     ("kb-vacuum", "Which VACUUM options are new in PostgreSQL 16?", "Needs the Knowledge Base"),
 )
 STORED = "stored_chunks"
+THREAD_HEIGHT = 640
 SCORE_HELP = "Relevance score from the Knowledge Base, higher is closer"
 
 
@@ -302,7 +303,14 @@ def main() -> None:
     if not transcript and not answering and streamlit_chat.FAILED_KEY not in st.session_state:
         with start.container():
             start_screen()
-    thread, sources = st.columns([7, 5], gap="large")
+    chat, sources = st.columns([7, 5], gap="large")
+    # The conversation scrolls on its own, to its end as it grows; evidence.css fits its height to
+    # the window. Without a turn it would be an empty box under the start screen.
+    thread = (
+        chat.container(height=THREAD_HEIGHT, border=False, key="thread", autoscroll=True)
+        if transcript or answering
+        else chat
+    )
     answers = evidence.read_answers(transcript)
     with thread:
         show_conversation(transcript, answers)

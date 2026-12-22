@@ -220,6 +220,20 @@ def test_the_panel_opens_on_the_latest_answers_first_citation(evidence):
         assert f':has(#{link}:target) a[href="#{link}"]' in panel
 
 
+def test_a_reused_passage_shows_the_search_that_returned_it(evidence):
+    transcript = [
+        *turn("How many?", f"Six [{AURORA}, chunk 22].", search(chunk(22), chunk(9), chunk(8))),
+        *turn("Cost?", "It is bundled.", search(chunk(1))),
+        *turn("Say it again", f"Six [{AURORA}, chunk 22]."),
+    ]
+
+    panel = evidence.panel_html(evidence.read_answers(transcript), stored=97)
+
+    reused = panel.split("id='t2-1'")[1]
+    assert "Nearest first: Chunk 22, Chunk 9, Chunk 8" in reused
+    assert reused.count("class='other'") == 94
+
+
 def test_an_answer_that_cites_nothing_opens_the_nearest_passage_unmarked(evidence):
     transcript = turn("VACUUM?", "Not in the documents.", search(chunk(7, 0.7), chunk(65, 0.69)))
 
