@@ -102,7 +102,7 @@ If you are developing on your own machine, jump to [Set up once](#set-up-once).
    Keep the other defaults. See [deployment steps and outputs](cloudformation/README.md).
 3. Allow about 20 minutes for `CREATE_COMPLETE`. Open the private `CodeEditorURL` output.
    Editor setup can take up to 15 more minutes. If the terminal is still installing tools,
-   run `cat ~/.workshop/setup-finished`. When it prints `ok`, type `exit` and reload the tab.
+   run `cat ~/.workshop/setup-finished`. When it prints `ok`, run `exec bash` and reload the tab.
    If it prints `failed`, follow [troubleshooting](https://catalog.workshops.aws/pgvector/en-US/8-troubleshooting/1-code-editor-application-access).
 4. Run the [Lab 1 check](#lab-checks). When you finish, follow [Cost and cleanup](#cost-and-cleanup).
 

@@ -35,6 +35,7 @@ from reuse import (
     OTHER_CITIES,
     SKIPPED_QUESTION,
     about_you,
+    answer_problem,
     conversation_problem,
     reuse_problem,
     shared_cache_problem,
@@ -388,7 +389,8 @@ def store_answer(
 ) -> str:
     """Store the agent's final text unless it must stay private or a tool failed.
 
-    ``withheld`` is why the answer must stay out of the shared cache (``turn_problem``). A
+    ``withheld`` is why the answer must stay out of the shared cache (``turn_problem`` or
+    ``answer_problem``). A
     failed store leaves the answer shown. Storing embeds the question again, so an Amazon
     Bedrock failure is named by its error code; the next lookup shows a lasting one with its fix.
 
@@ -481,6 +483,7 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     """
     cache = st.session_state["cache"]
     steps = TurnSteps()
+    earlier = traveler_questions(agent.messages)
     kept_out = turn_problem(agent, question)
     answer, cache_call = shared_answer(cache, question, answer_box, kept_out)
     with calls_box:
@@ -502,7 +505,8 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
         )
     # The agent's time ends with its stream: revealing the answer (see Pacer) takes longer.
     agent_seconds = streamlit_chat.tool_watch(agent).streamed_at - started
-    stored = store_answer(cache, question, text, calls, withheld=kept_out)
+    withheld = kept_out or answer_problem(text, earlier)
+    stored = store_answer(cache, question, text, calls, withheld=withheld)
     timing = {
         "name": AGENT_CALL,
         "input": {"query": question},

@@ -56,7 +56,7 @@ aws cloudformation create-stack \
 
 Wait for `CREATE_COMPLETE` (about 20 minutes), then open the private `CodeEditorURL`
 output. Code Editor may need up to 15 more minutes to install tools. If its terminal says setup
-is still running, check `cat ~/.workshop/setup-finished` there. Once it prints `ok`, type `exit`
+is still running, check `cat ~/.workshop/setup-finished` there. Once it prints `ok`, run `exec bash`
 and reload the tab. For `failed`, see [Code Editor troubleshooting](https://catalog.workshops.aws/pgvector/en-US/8-troubleshooting/1-code-editor-application-access).
 
 ## Parameters

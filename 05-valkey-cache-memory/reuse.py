@@ -11,6 +11,8 @@ Sydney Airport to the city when someone asks for the opposite trip. The app adds
   about the traveler (``about_you``), lookup and store, because the agent's answers can draw on
   what the traveler said. A turn that only points back or names no known city skips the cache
   for that turn alone.
+- ``answer_problem`` keeps an answer out of the store when it points back at an earlier turn,
+  such as "the same option again": the next traveler never saw that turn.
 - ``reuse_problem`` checks that the questions name the same known cities. For directions,
   it also compares the trips, so a hit is reused only when
   both go from the same place to the same place. It does not compare how the traveler goes.
@@ -63,6 +65,14 @@ ABOUT_YOU = re.compile(
     r"|pregnant|wheelchair|disabled|disability|diabetic)\b",
     re.IGNORECASE,
 )
+# Words an answer uses to point back at an earlier turn of its conversation.
+ANSWER_POINTS_BACK = re.compile(
+    r"\b(?:again|earlier|previous|previously|already|as before)\b"
+    r"|\b(?:you|i) (?:just |also )?(?:asked|mentioned|said|told|gave|described|listed)\b"
+    r"|\b(?:last|first) (?:question|answer|message)\b",
+    re.IGNORECASE,
+)
+ANSWER_REFERS_BACK = "the answer refers to this conversation"
 NO_CITY = "no city from the travel knowledge is named"
 SKIPPED_QUESTION = "the question skipped the shared cache"
 SKIPPED_EARLIER = "an earlier turn was about you"
@@ -173,6 +183,22 @@ def conversation_problem(
         return SKIPPED_QUESTION
     if personal_before or any(about_you(said) for said in earlier):
         return SKIPPED_EARLIER
+    return None
+
+
+def answer_problem(answer: str, earlier: Iterable[str]) -> str | None:
+    """Return why the answer must not be stored in the shared cache, or None when it may be.
+
+    An answer in the first turn has nothing to point back at, so "tap again" there is only
+    advice. In a later turn the same words can mean the conversation, so the answer stays out: a
+    false match costs one more model call, a miss shows a traveler a turn they never had.
+
+    Args:
+        answer: The agent's final text.
+        earlier: The traveler's earlier questions in this conversation.
+    """
+    if any(True for _ in earlier) and ANSWER_POINTS_BACK.search(answer):
+        return ANSWER_REFERS_BACK
     return None
 
 

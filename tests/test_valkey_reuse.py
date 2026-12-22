@@ -264,3 +264,23 @@ def test_cities_match_regardless_of_case_spacing_and_order(reuse):
     first = "What food should I try in New York and Sydney?"
     second = "What food is SYDNEY and New   York known for?"
     assert reuse.reuse_problem(first, second) is None
+
+
+# The first is what the agent wrote on a test event, in the third turn, and the cache stored it.
+@pytest.mark.parametrize("answer", [
+    "The knowledge base gives the same main option again, plus one payment detail.",
+    "As I mentioned, take the T8 line to Central.",
+    "You asked about the airport earlier. The T8 line runs both ways.",
+    "Your previous question covered the train.",
+])
+def test_a_later_answer_that_points_back_is_not_shared(reuse, answer):
+    assert reuse.answer_problem(answer, [SYDNEY_AIRPORT]) == reuse.ANSWER_REFERS_BACK
+
+
+@pytest.mark.parametrize(("answer", "earlier"), [
+    ("Tap on with a bank card, then tap again when you leave.", []),
+    ("Try yum cha in Chinatown and a meat pie.", [SYDNEY_AIRPORT]),
+    ("The same T8 trains continue around the City Circle.", [SYDNEY_AIRPORT]),
+])
+def test_an_answer_that_stands_on_its_own_is_shared(reuse, answer, earlier):
+    assert reuse.answer_problem(answer, earlier) is None

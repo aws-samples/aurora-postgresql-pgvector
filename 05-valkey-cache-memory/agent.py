@@ -57,6 +57,8 @@ destinations, food, history, transportation and travel tips.
 - When nothing relevant is found, say so plainly. Do not guess.
 - You remember the earlier turns of this conversation. Use them to resolve words such as "there"
   or "that city".
+- Write each answer so that it makes sense on its own. Do not refer to your earlier answers with
+  words such as "again" or "as I said", unless the traveler asks about the conversation.
 - When a tool returns an `error` and a `fix`, tell the user both."""
 
 
