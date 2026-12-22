@@ -559,15 +559,23 @@ def take_question(st, placeholder: str, answer: Callable[[str], None]) -> None:
     st.rerun()
 
 
+def queue_question(session_state, question: str) -> None:
+    """Keep ``question`` for the run that answers it, and forget a failed turn.
+
+    A button passes it as ``on_click``, so a suggested question is asked as a typed one is.
+    """
+    session_state[PENDING_KEY] = question
+    session_state.pop(FAILED_KEY, None)
+
+
 def _question_input(st, placeholder: str) -> None:
     """Draw the chat input, which keeps a submitted question for the run that answers it."""
     st.chat_input(placeholder, key=QUESTION_KEY, on_submit=_keep_question, args=(st.session_state,))
 
 
 def _keep_question(session_state) -> None:
-    """Keep the submitted question for the run that answers it, and forget a failed turn."""
-    session_state[PENDING_KEY] = session_state[QUESTION_KEY]
-    session_state.pop(FAILED_KEY, None)
+    """Queue the submitted question."""
+    queue_question(session_state, session_state[QUESTION_KEY])
 
 
 def _show_failed_turn(st) -> None:

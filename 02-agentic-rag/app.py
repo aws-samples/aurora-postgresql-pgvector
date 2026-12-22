@@ -4,16 +4,21 @@ Run from the repository root:
 
     uv run streamlit run 02-agentic-rag/app.py
 
-The chat streams the answer and shows each tool call as a numbered step: the retriever, the
-query, what came back and how long it took, with the chunks or passages in a table. The sidebar
-adds the Knowledge Base tool when ``KB_ID`` holds a Knowledge Base ID and ingests uploaded PDFs
-into Aurora.
+The start screen suggests questions. The chat streams each answer under its tool calls, a numbered
+step each: the retriever, the query, what came back and how long it took. When the answer ends,
+its citations become links. Choosing one shows the passage beside the conversation, with the
+closest wording marked, over a map of the search. The switches at the top add the Knowledge Base
+tool when ``KB_ID`` holds a Knowledge Base ID and ingest uploaded PDFs into Aurora.
 """
+
+from collections.abc import Sequence
+from pathlib import Path
 
 import psycopg
 import streamlit as st
 from botocore.exceptions import BotoCoreError, ClientError
 
+import evidence
 from agent import build_agent
 from ingest import UnreadableDocumentError, ensure_schema, ingest_pdf
 from workshop_common import streamlit_chat, streamlit_ui
@@ -23,14 +28,11 @@ from workshop_common.db import connect
 from workshop_common.pins import CLAUDE_SONNET, EMBEDDING_DIMENSIONS, EMBEDDING_MODEL
 from workshop_common.redaction import redacted_error
 from workshop_common.tools.kb import kb_problem
+from workshop_common.tools.rag import document_counts
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_BATCH = 5
 TITLE = "Agentic RAG on Aurora PostgreSQL"
-CAPTION = (
-    "The agent decides which retriever to call, reads what comes back and cites it. "
-    "Each step below is one tool call."
-)
 MODEL_LINE = (
     f"Model: {CLAUDE_SONNET}. Embeddings: {EMBEDDING_MODEL}, {EMBEDDING_DIMENSIONS} dimensions."
 )
@@ -39,39 +41,42 @@ INGEST_STOPPED = (
     "Files shown as stored are kept. Ingest stores every file again and replaces its chunks, "
     "so none are stored twice."
 )
+STYLE = Path(__file__).with_name("evidence.css")
+ASK = "Ask about the documents"
+# The lab's own documents answer these: (key, question, where the answer is). The keys light up
+# that document on the start screen (evidence.css).
+SUGGESTIONS = (
+    ("aurora-copies", "How many copies of my data does Aurora keep?", "Aurora FAQ"),
+    (
+        "aurora-failover",
+        "Which replica does Aurora promote when the primary fails?",
+        "Aurora FAQ",
+    ),
+    ("bedrock-tune", "How do I fine-tune a model on Amazon Bedrock?", "Bedrock FAQ"),
+    ("kb-vacuum", "Which VACUUM options are new in PostgreSQL 16?", "Needs the Knowledge Base"),
+)
+STORED = "stored_chunks"
+THREAD_HEIGHT = 640
 SCORE_HELP = "Relevance score from the Knowledge Base, higher is closer"
 
 
-def sidebar() -> bool:
-    """Draw the sidebar and return whether the Knowledge Base tool is switched on."""
-    with st.sidebar:
-        streamlit_ui.sidebar_brand(st)
-        streamlit_ui.sidebar_section(st, "Retrievers")
-        streamlit_ui.tool_card(
-            st,
-            "search_documents",
-            "PDF chunks in Aurora PostgreSQL, ranked by pgvector cosine distance",
+def header() -> bool:
+    """Draw the title and the switches; return whether the Knowledge Base tool is on."""
+    title, switches = st.columns([4, 5], vertical_alignment="center")
+    title.title(TITLE)
+    problem = kb_problem()
+    fix = None if problem is None else f"{streamlit_ui.escape(problem['error'])}. {problem['fix']}"
+    with switches.container(
+        horizontal=True, horizontal_alignment="right", vertical_alignment="center"
+    ):
+        use_kb = st.toggle(
+            "Add the Knowledge Base tool", value=False, disabled=problem is not None, help=fix
         )
-        problem = kb_problem()
-        fix = (
-            None
-            if problem is None
-            else f"{streamlit_ui.escape(problem['error'])}. {problem['fix']}"
-        )
-        with streamlit_ui.tool_card(
-            st, "retrieve_from_knowledge_base", "The Amazon Bedrock Knowledge Base that KB_ID names"
-        ):
-            use_kb = st.toggle(
-                "Add the Knowledge Base tool",
-                value=False,
-                disabled=problem is not None,
-                help=fix,
-            )
-        streamlit_ui.sidebar_section(st, "Add PDFs to Aurora")
-        uploads = st.file_uploader("PDF files", type="pdf", accept_multiple_files=True)
-        if st.button("Ingest", disabled=not uploads):
-            ingest_uploads(uploads)
-        streamlit_ui.caption(st, MODEL_LINE)
+        with st.popover("Add PDFs", icon=":material/upload_file:"):
+            uploads = st.file_uploader("PDF files", type="pdf", accept_multiple_files=True)
+            if st.button("Ingest", disabled=not uploads):
+                ingest_uploads(uploads)
+            streamlit_ui.caption(st, MODEL_LINE)
     return use_kb
 
 
@@ -84,9 +89,7 @@ def ingest_uploads(uploads: list) -> None:
     ``ingest.py`` does.
     """
     if len(uploads) > MAX_FILES_PER_BATCH:
-        st.sidebar.error(
-            f"You chose {len(uploads)} files. Ingest at most {MAX_FILES_PER_BATCH} at a time."
-        )
+        st.error(f"You chose {len(uploads)} files. Ingest at most {MAX_FILES_PER_BATCH} at a time.")
         return
     try:
         with connect() as conn, st.spinner("Embedding chunks"):
@@ -94,23 +97,24 @@ def ingest_uploads(uploads: list) -> None:
             for upload in uploads:
                 ingest_upload(conn, upload)
     except (RuntimeError, psycopg.OperationalError) as error:
-        st.sidebar.error(redacted_error(error))
+        st.error(redacted_error(error))
     except (ClientError, BotoCoreError) as error:
-        st.sidebar.error(f"{aws_failure(error, EMBEDDING_MODEL)} {INGEST_STOPPED}")
+        st.error(f"{aws_failure(error, EMBEDDING_MODEL)} {INGEST_STOPPED}")
 
 
 def ingest_upload(conn: psycopg.Connection, upload) -> None:
-    """Ingest one uploaded PDF and show its outcome in the sidebar."""
+    """Ingest one uploaded PDF and show its outcome under the uploader."""
     if upload.size > MAX_UPLOAD_BYTES:
         limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
-        st.sidebar.error(f"{upload.name}: larger than the {limit_mb} MB limit.")
+        st.error(f"{upload.name}: larger than the {limit_mb} MB limit.")
         return
     try:
         count = ingest_pdf(conn, upload, name=upload.name)
     except UnreadableDocumentError as error:
-        st.sidebar.error(str(error))
+        st.error(str(error))
         return
-    st.sidebar.success(f"{upload.name}: {count} chunks stored")
+    st.session_state.pop(STORED, None)
+    st.success(f"{upload.name}: {count} chunks stored")
 
 
 def current_agent(use_kb: bool):
@@ -193,6 +197,14 @@ def show_details(call: dict) -> None:
 
 
 show_tool_calls = streamlit_ui.tool_steps(lambda: st, step_label, show_details)
+
+
+def show_live_call(calls: list[dict], first: int = 1, live: bool = True) -> None:
+    """Draw a call as it finishes, open only when it failed, so its fix shows at once."""
+    failed = any("error" in call["result"] for call in calls)
+    show_tool_calls(calls, first=first, live=live and failed)
+
+
 RUNNING = {
     "search_documents": ("Searching documents", "query"),
     "retrieve_from_knowledge_base": ("Searching the Knowledge Base", "query"),
@@ -201,28 +213,124 @@ RUNNING = {
 
 async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[str, list[dict]]:
     """Stream the agent's answer into ``answer_box`` and collect the tool calls."""
-    view = streamlit_chat.ToolCallView(show_tool_calls, phrases=RUNNING)
+    view = streamlit_chat.ToolCallView(show_live_call, phrases=RUNNING)
     return await streamlit_chat.stream_answer(agent, question, calls_box, answer_box, view)
 
 
+def suggest(suggestions: Sequence[tuple[str, str, str]], place: str) -> None:
+    """Draw each suggested question as a button that asks it.
+
+    Args:
+        suggestions: Entries of ``SUGGESTIONS``.
+        place: ``start`` or ``next``, the part of the page, which ``evidence.css`` styles.
+    """
+    with st.container(key=place, horizontal=True):
+        for key, question, where in suggestions:
+            st.button(
+                question,
+                key=f"{place}-{key}",
+                help=where,
+                on_click=streamlit_chat.queue_question,
+                args=(st.session_state, question),
+            )
+
+
+def start_screen() -> None:
+    """Draw the stored documents over the suggested questions, or say how to load them."""
+    stored = document_counts()
+    if "error" in stored:
+        st.warning(f"{stored['error']}\n\n{stored['fix']}")
+    else:
+        st.html(evidence.field_html(stored["counts"]))
+    with st.container(key="welcome"):
+        st.markdown("### What do you want to check?")
+    suggest(SUGGESTIONS, "start")
+
+
+def stored_chunks() -> int:
+    """Return how many chunks ``rag.documents`` holds, counted again only after an ingest."""
+    if STORED not in st.session_state:
+        st.session_state[STORED] = sum(document_counts().get("counts", {}).values())
+    return st.session_state[STORED]
+
+
+def show_conversation(transcript: Sequence[dict], answers: Sequence[evidence.Answer]) -> None:
+    """Draw every turn: the question, then the answer's steps and its text with its links."""
+    answer = iter(answers)
+    for turn in transcript:
+        with st.chat_message(turn["role"], avatar=streamlit_chat.AVATARS[turn["role"]]):
+            if turn["role"] == "user":
+                st.markdown(turn["content"])
+            else:
+                show_live_call(turn.get("calls", []))
+                st.markdown(next(answer).text)
+
+
+def suggest_next(transcript: Sequence[dict]) -> None:
+    """Suggest the questions of ``SUGGESTIONS`` that the conversation has not asked."""
+    asked = {turn["content"] for turn in transcript}
+    left = [entry for entry in SUGGESTIONS if entry[1] not in asked]
+    if left:
+        suggest(left, "next")
+
+
+def show_sources(answers: Sequence[evidence.Answer], answering: bool) -> None:
+    """Draw the passages the answers cite, or a moving map while a question is answered."""
+    with st.container(key="evidence"):
+        if answering:
+            st.html(evidence.searching_html(stored_chunks()))
+        elif answers:
+            intro = st.session_state.pop("new_answer", False)
+            st.html(evidence.panel_html(answers, stored=stored_chunks(), intro=intro))
+
+
 def main() -> None:
-    """Draw the page, replay the transcript and answer a new question."""
-    st.set_page_config(page_title=TITLE, layout="centered")
-    streamlit_ui.page_header(st, 2, TITLE, CAPTION)
-    use_kb = sidebar()
+    """Draw the switches, the conversation with its sources and the input; answer a question.
+
+    While a question is being answered, no suggestion is on the page, since a click on one would
+    rerun the script and stop the turn. The citations are links that rerun nothing.
+    """
+    st.set_page_config(page_title=TITLE, layout="wide")
+    st.html(STYLE)
+    use_kb = header()
     agent = current_agent(use_kb)
     if agent is None:
         return
     transcript = st.session_state.setdefault("transcript", [])
-    streamlit_chat.replay_transcript(st, transcript, show_tool_calls)
-    streamlit_chat.take_question(
-        st, "Ask about the documents", lambda question: ask(agent, question, transcript)
+    answering = streamlit_chat.PENDING_KEY in st.session_state
+    # Emptied first while a question is answered, so nothing of the start screen stays to click.
+    start = st.empty()
+    if not transcript and not answering and streamlit_chat.FAILED_KEY not in st.session_state:
+        with start.container():
+            start_screen()
+    chat, sources = st.columns([7, 5], gap="large")
+    # The conversation scrolls on its own, to its end as it grows; evidence.css fits its height to
+    # the window. Without a turn it would be an empty box under the start screen.
+    thread = (
+        chat.container(height=THREAD_HEIGHT, border=False, key="thread", autoscroll=True)
+        if transcript or answering
+        else chat
     )
+    answers = evidence.read_answers(transcript)
+    with thread:
+        show_conversation(transcript, answers)
+        if transcript and not answering:
+            suggest_next(transcript)
+    with sources:
+        show_sources(answers, answering)
+
+    def answer(question: str) -> None:
+        with thread:
+            ask(agent, question, transcript)
+
+    streamlit_chat.take_question(st, ASK, answer)
 
 
 def ask(agent, question: str, transcript: list[dict]) -> None:
     """Show the question, stream the agent's answer and record both in the transcript."""
+    turns = len(transcript)
     streamlit_chat.ask(st, agent, question, transcript, stream_answer, model_id=CLAUDE_SONNET)
+    st.session_state["new_answer"] = len(transcript) > turns
 
 
 if __name__ == "__main__":

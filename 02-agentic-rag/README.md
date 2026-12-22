@@ -113,10 +113,19 @@ the database settings and the Region.
    uv run streamlit run 02-agentic-rag/app.py
    ```
 
-   Each answer lists its tool calls as numbered steps. A step shows the retriever, the query,
-   what it found, such as `5 chunks, nearest 0.182` or `4 passages, best score 0.710`, and how
-   long it took. Open a step to see the chunks or passages in a table. The sidebar uploader
-   ingests more PDFs into Aurora.
+   Pick a suggested question or type your own. The tool calls show above the answer as numbered
+   steps. A step shows the retriever, the query, what it found, such as `5 chunks, nearest 0.182`
+   or `4 passages, best score 0.710`, and how long it took. Open a step to see the chunks or
+   passages in a table.
+
+   When the answer ends, each citation becomes a link such as **Chunk 22**. Choose one to read the
+   passage beside the conversation. The app marks the sentence that shares the most words with the
+   claim. That shows you where to look. It does not prove the claim. A red label means that no
+   search returned the passage.
+
+   The map under the passage shows what that search returned. A passage nearer to the question
+   mark is a better match. The dots on the right are the stored chunks it did not return, in no
+   particular order. **Add PDFs** at the top ingests more PDFs into Aurora.
 
 ### Add the Knowledge Base
 
@@ -175,7 +184,7 @@ When the Region has no Knowledge Base named `aurora-pg-demo-kb`, the lookup sets
 `None`. The tool and `python -m workshop_common.check` treat that as not set and name the
 Knowledge Base and the Region to check.
 
-In the app, the sidebar toggle "Add the Knowledge Base tool" starts off. It can be switched on
+In the app, the toggle "Add the Knowledge Base tool" starts off. It can be switched on
 only when `KB_ID` holds a usable Knowledge Base ID; otherwise its help says what is wrong with
 `KB_ID` and how to fix it. Switch it on to give the agent the tool. The agent keeps its
 conversation when you switch the toggle. The tool calls the Knowledge Base in the same Region as
@@ -252,7 +261,9 @@ so a failure leaves the previous rows in place.
 |------|---------|
 | `ingest.py` | Creates `rag.documents` and its HNSW index, then ingests PDFs |
 | `agent.py` | `build_agent(with_kb=...)` and a command-line entry point |
-| `app.py` | Streamlit chat that shows each tool call |
+| `app.py` | Streamlit chat that shows each tool call and the passages an answer cites |
+| `evidence.py` | Links an answer's citations to their passages, and draws the passage and the map |
+| `evidence.css` | The look and motion of the app |
 | `env.example` | The environment variables the lab reads, for use outside the workshop |
 | `../workshop_common/tools/rag.py` | The `search_documents` tool |
 | `../workshop_common/tools/kb.py` | The `retrieve_from_knowledge_base` tool, and the retrieval check run as `python -m workshop_common.tools.kb` |

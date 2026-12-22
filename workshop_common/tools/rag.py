@@ -24,8 +24,7 @@ SEARCH_SQL = """
     ORDER BY embedding <=> %(embedding)s, id
     LIMIT %(limit)s
 """
-
-
+COUNT_SQL = "SELECT source, count(*) FROM rag.documents GROUP BY source ORDER BY 2 DESC, 1"
 NO_DOCUMENTS_TABLE = "the rag.documents table does not exist"
 NO_DOCUMENTS = "the rag.documents table is empty"
 DOCUMENTS_FIX = (
@@ -45,6 +44,16 @@ def documents_problem(conn: psycopg.Connection) -> dict[str, str] | None:
     if not conn.execute("SELECT EXISTS (SELECT 1 FROM rag.documents)").fetchone()[0]:
         return {"error": NO_DOCUMENTS, "fix": DOCUMENTS_FIX}
     return None
+
+
+def document_counts() -> dict[str, Any]:
+    """Return ``{"counts": {source: chunks}}``, the largest first, or the ``error`` and ``fix``."""
+    conn, problem = checked_connect()
+    if problem:
+        return problem
+    with conn:
+        problem = documents_problem(conn)
+        return problem or {"counts": dict(conn.execute(COUNT_SQL).fetchall())}
 
 
 @tool

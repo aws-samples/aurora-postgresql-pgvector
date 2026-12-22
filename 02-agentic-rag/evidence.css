@@ -1,0 +1,158 @@
+/* The look and motion of the lab 2 app: a conversation on black, its sources beside it.
+   The [data-testid] names are Streamlit 1.68's own; tests/test_rag_evidence.py checks that they
+   still exist. */
+[data-testid="stApp"], [data-testid="stHeader"], [data-testid="stBottom"] > div {background: #000000;}
+[data-testid="stMainBlockContainer"] {max-width: 1240px; padding: 3.75rem 1.5rem 2rem;}
+[data-testid="stMainBlockContainer"] :is(h1, h2, h3, h4, p, li) {color: #FFFFFF;}
+[data-testid="stMainBlockContainer"] h1 {font-size: 1rem; font-weight: 500; padding: 0;}
+
+/* The conversation: the question in a bubble on the right, the answer as plain text. */
+[data-testid="stChatMessage"] {background: transparent; padding: 0; gap: 0;}
+[data-testid="stChatMessage"] > :not([data-testid="stChatMessageContent"]) {display: none;}
+[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) {justify-content: flex-end; margin-top: 1rem;}
+[data-testid="stChatMessageContent"][aria-label="Chat message from user"] {
+  flex: 0 1 auto; width: fit-content; max-width: 80%; margin: 0 0 0 auto; background: #262626;
+  border-radius: 22px 22px 6px 22px; padding: .7rem 1.15rem;}
+[data-testid="stChatMessageContent"][aria-label="Chat message from assistant"] :is(p, li) {
+  font-size: 1.05rem; line-height: 1.75;}
+[data-testid="stChatMessageContent"] li + li {margin-top: .45rem;}
+
+/* The conversation and a long source each scroll on their own, so the page never does. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-thread), .st-key-thread {
+  height: calc(100vh - 14.5rem) !important; min-height: 0; max-height: none; flex: none !important;}
+.st-key-thread, .st-key-evidence {
+  padding-right: 1rem; scrollbar-width: thin; scrollbar-color: #8A8A8A transparent;
+  overscroll-behavior: contain;}
+.st-key-evidence {max-height: calc(100vh - 14.5rem); overflow-y: auto;}
+
+/* A citation: a small pill in the sentence. */
+[data-testid="stChatMessageContent"] a[href^="#t"] {
+  background: #2B2B2B; color: #FFB340; border-radius: 999px; padding: .12rem .6rem;
+  font-size: .78rem; font-weight: 500; line-height: 1; text-decoration: none; white-space: nowrap;
+  vertical-align: .08em; transition: background .15s, color .15s;}
+[data-testid="stChatMessageContent"] a[href^="#t"]:hover {background: #454545;}
+[data-testid="stChatMessageContent"] a[href^="#t"]:focus-visible {outline: 2px solid #FFFFFF; outline-offset: 2px;}
+
+/* The tool calls: quiet lines above the answer. */
+[data-testid="stChatMessage"] [data-testid="stExpander"] details {border: 0; background: transparent;}
+[data-testid="stChatMessage"] [data-testid="stExpander"] summary {padding: .15rem 0; background: transparent;}
+[data-testid="stChatMessage"] [data-testid="stExpander"] summary p {font-size: .88rem;}
+
+[data-testid="stChatMessage"] [data-testid="stExpander"] .stMarkdownBadge {background: transparent !important; padding: 0;}
+
+/* Suggested questions. */
+.st-key-start {justify-content: center; max-width: 780px; margin: 0 auto;}
+.st-key-next {margin-top: .75rem; gap: .55rem;}
+:is(.st-key-start, .st-key-next) button {
+  background: #1C1C1C; border: 0; border-radius: 999px; padding: .55rem 1.1rem;
+  transition: background .18s, translate .18s;}
+:is(.st-key-start, .st-key-next) button:hover {background: #333333; translate: 0 -2px;}
+.st-key-welcome h3 {font-size: 2.3rem; font-weight: 600; letter-spacing: -.025em; text-align: center; padding: 0 0 .6rem;}
+
+/* The question box and the switches. */
+[data-testid="stBottomBlockContainer"] {max-width: 860px; padding: .5rem 1.5rem 1.75rem;}
+[data-testid="stChatInput"] > div {background: #1C1C1C; border: 1px solid #3A3A3A; border-radius: 30px; padding: .3rem .4rem .3rem .7rem;}
+[data-testid="stChatInput"] > div:focus-within {border-color: #7A7A7A;}
+[data-testid="stChatInput"] textarea::placeholder {color: #A8A8A8;}
+[data-testid="stChatInputSubmitButton"] {border-radius: 50%;}
+[data-testid="stCheckbox"] label > div:first-of-type {outline: 1px solid #7A7A7A;}
+[data-testid="stPopoverButton"] {background: transparent; border: 0;}
+[data-testid="stPopoverButton"]:hover {background: #1C1C1C;}
+[data-testid="stPopoverBody"] {background: #1C1C1C; border: 0; border-radius: 20px;}
+
+/* The sources: CSS shows the passage of the link chosen last, else the first one. */
+[data-testid="stColumn"]:has(> * .st-key-evidence) {position: sticky; top: 4.5rem; align-self: flex-start;}
+.sources .anchor {position: fixed; top: 0;}
+.sources .source {display: none;}
+.sources .anchor:target + .source {display: block;}
+.sources:not(:has(.anchor:target)) .first {display: block;}
+.sheet {padding: .4rem 0 0; animation: rise .4s both cubic-bezier(.2, .8, .2, 1);}
+[data-testid="stMainBlockContainer"] .sheet h4 {
+  font-size: .95rem; font-weight: 400; margin: 0; padding: 0 0 .8rem; overflow-wrap: anywhere;}
+[data-testid="stMainBlockContainer"] .sheet p {
+  color: #B9B9B9; font-size: 1.02rem; line-height: 1.8; margin: 0 0 .9rem; overflow-wrap: anywhere;}
+[data-testid="stMainBlockContainer"] :is(.sheet .note, .caption) {color: #A8A8A8; font-size: .88rem; margin: 0 0 .7rem;}
+.sheet summary {cursor: pointer; font-size: .88rem; color: #FFFFFF; width: fit-content;}
+.sheet details p {margin-top: .7rem; max-height: 15rem; overflow-y: auto;}
+.sheet mark {
+  color: #000000; background: linear-gradient(#FFD43B, #FFD43B) no-repeat; background-size: 100% 100%;
+  border-radius: 4px; padding: .12rem .3rem; box-decoration-break: clone;
+  -webkit-box-decoration-break: clone; animation: sweep .6s .25s both ease-out;}
+.caption {padding-top: 1.6rem;}
+
+/* The search map. */
+.map {position: relative; max-width: 540px; height: 250px; overflow: hidden;
+  -webkit-mask: linear-gradient(90deg, #000 88%, transparent); mask: linear-gradient(90deg, #000 88%, transparent);}
+.map .other {position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #5A5A5A;}
+.map .question {
+  position: absolute; left: 6.7%; top: 125px; translate: -50% -50%; width: 34px; height: 34px;
+  border-radius: 50%; background: #FFFFFF; color: #000000; display: grid; place-items: center;
+  font-size: 1.1rem;}
+.map .hit {position: absolute; width: 0; height: 0;}
+.map .hit i {
+  position: absolute; width: 11px; height: 11px; border-radius: 50%; background: #8A8A8A;
+  translate: -50% -50%;}
+.map .hit :is(span, em) {
+  position: absolute; translate: -50% 0; white-space: nowrap; font-style: normal; font-size: .82rem;
+  color: #A8A8A8;}
+.map .hit span {bottom: 11px;}
+.map .hit em {top: 9px; font-variant-numeric: tabular-nums; display: none;}
+.map .hit:is(.cited, .picked) :is(span, em) {color: #FFFFFF; display: block;}
+.map .hit:is(.cited, .picked) i {width: 17px; height: 17px; background: #FF9500;}
+.map .hit.picked span {font-weight: 600;}
+.map .hit.picked i {animation: glow 2.2s infinite ease-in-out;}
+.map .beam {
+  position: absolute; left: 6.7%; top: 124px; height: 2px; background: #9C5A00;
+  transform-origin: 0 50%;}
+.map .beam.picked {
+  background: linear-gradient(90deg, #FF950022, #FF9500); height: 3px;
+  animation: draw .5s both ease-out;}
+.map .wave {
+  position: absolute; left: 6.7%; top: 125px; width: 1000px; height: 1000px; margin: -500px;
+  border-radius: 50%; border: 2px solid #FF9500; opacity: 0;}
+.map.searching {margin-top: 5rem;}
+.map.searching .wave {animation: wave 2.4s calc(var(--d) * 3) infinite ease-out;}
+
+/* The start screen: a dot per stored chunk. A suggestion lights the document that answers it. */
+.field {position: relative; width: 100%; max-width: 900px; margin: 1.5rem auto 0; aspect-ratio: 900 / 330;}
+.field i {
+  position: absolute; width: var(--s); height: var(--s); border-radius: 50%; background: #6E6E6E;
+  box-sizing: border-box; transition: background .25s, opacity .25s, box-shadow .25s;
+  animation: arrive .6s var(--in) both cubic-bezier(.2, .8, .2, 1),
+    drift 5s var(--d) infinite ease-in-out;}
+.field span {
+  position: absolute; translate: -50% -50%; color: #A8A8A8; font-size: .85rem; white-space: nowrap;}
+.field .kb i {background: transparent; border: 1.5px solid #6E6E6E;}
+[data-testid="stApp"]:has(.st-key-start button:is(:hover, :focus-visible)) .field i {opacity: .25;}
+[data-testid="stApp"]:has([class*="st-key-start-aurora"] button:is(:hover, :focus-visible)) .aurora i,
+[data-testid="stApp"]:has([class*="st-key-start-bedrock"] button:is(:hover, :focus-visible)) .bedrock i {
+  background: #FF9500; opacity: 1; box-shadow: 0 0 16px #FF950099;}
+[data-testid="stApp"]:has([class*="st-key-start-kb"] button:is(:hover, :focus-visible)) .kb i {
+  background: #FFD43B; border-color: #FFD43B; opacity: 1; box-shadow: 0 0 16px #FFD43B99;}
+
+/* A new answer plays once: the search, then the passage. */
+.map.intro .wave {animation: wave 1.4s var(--d) both ease-out;}
+.map.intro .hit {animation: pop .45s var(--d) both cubic-bezier(.2, 1.5, .4, 1);}
+.map.intro .beam {animation: draw .5s calc(var(--d) + .3s) both ease-out;}
+
+@keyframes rise {from {opacity: 0; translate: 0 14px;}}
+@keyframes sweep {from {background-size: 0% 100%;}}
+@keyframes arrive {from {scale: 0;}}
+@keyframes drift {50% {translate: 0 -6px;}}
+@keyframes glow {
+  0%, 100% {box-shadow: 0 0 0 3px #FF950033;}
+  50% {box-shadow: 0 0 0 9px #FF950026, 0 0 24px #FF950099;}}
+@keyframes draw {from {transform: scaleX(0);}}
+@keyframes wave {0% {opacity: 1; scale: 0;} 70% {opacity: .5;} 100% {opacity: 0; scale: 1;}}
+@keyframes pop {from {opacity: 0; scale: .2;}}
+
+@media (max-width: 1000px) {
+  [data-testid="stLayoutWrapper"]:has(> .st-key-thread), .st-key-thread {height: 55vh !important;}
+  .st-key-evidence {max-height: none;}
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-evidence) {flex-direction: column;}
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-evidence)
+    > [data-testid="stColumn"] {width: 100%; flex: none; position: static;}
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="stApp"] *:is(.sheet, mark, .map *, .field i, button, a) {animation: none; transition: none;}
+}
