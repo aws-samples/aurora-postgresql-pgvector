@@ -4,11 +4,11 @@ Run from the repository root:
 
     uv run streamlit run 02-agentic-rag/app.py
 
-The start screen suggests questions. The chat streams each answer. When it ends, every claim gets
-a button for the passage it cites, which opens beside the answer with the closest wording marked,
-over a map of the search. The tool calls follow as numbered steps: the retriever, the query, what
-came back and how long it took. The switches at the top add the Knowledge Base tool when ``KB_ID``
-holds a Knowledge Base ID and ingest uploaded PDFs into Aurora.
+The start screen suggests questions. The chat streams each answer under its tool calls, a numbered
+step each: the retriever, the query, what came back and how long it took. When the answer ends,
+its citations become links. Choosing one shows the passage beside the conversation, with the
+closest wording marked, over a map of the search. The switches at the top add the Knowledge Base
+tool when ``KB_ID`` holds a Knowledge Base ID and ingest uploaded PDFs into Aurora.
 """
 
 from collections.abc import Sequence
@@ -37,7 +37,6 @@ MODEL_LINE = (
     f"Model: {CLAUDE_SONNET}. Embeddings: {EMBEDDING_MODEL}, {EMBEDDING_DIMENSIONS} dimensions."
 )
 PASSAGE_CHARS = 120
-QUESTION_CHARS = 160
 INGEST_STOPPED = (
     "Files shown as stored are kept. Ingest stores every file again and replaces its chunks, "
     "so none are stored twice."
@@ -56,17 +55,13 @@ SUGGESTIONS = (
     ("bedrock-tune", "How do I fine-tune a model on Amazon Bedrock?", "Bedrock FAQ"),
     ("kb-vacuum", "Which VACUUM options are new in PostgreSQL 16?", "Needs the Knowledge Base"),
 )
-CITED_NOTE = "The closest wording is marked. Does it support the claim?"
-NOT_CITED_NOTE = "The answer cites no passage. This is the nearest one the search returned."
-NOT_RETURNED = "The answer cites this, but no search returned it. Do not trust the claim."
 STORED = "stored_chunks"
-MAP_CAPTION = "**Everything this search returned** :gray[closer to **?** is a better match]"
 SCORE_HELP = "Relevance score from the Knowledge Base, higher is closer"
 
 
 def header() -> bool:
     """Draw the title and the switches; return whether the Knowledge Base tool is on."""
-    title, switches = st.columns([4, 5], vertical_alignment="bottom")
+    title, switches = st.columns([4, 5], vertical_alignment="center")
     title.title(TITLE)
     problem = kb_problem()
     fix = None if problem is None else f"{streamlit_ui.escape(problem['error'])}. {problem['fix']}"
@@ -221,38 +216,34 @@ async def stream_answer(agent, question: str, calls_box, answer_box) -> tuple[st
     return await streamlit_chat.stream_answer(agent, question, calls_box, answer_box, view)
 
 
-def suggest(suggestions: Sequence[tuple[str, str, str]], *, place: str, joined: str) -> None:
+def suggest(suggestions: Sequence[tuple[str, str, str]], place: str) -> None:
     """Draw each suggested question as a button that asks it.
 
     Args:
         suggestions: Entries of ``SUGGESTIONS``.
         place: ``start`` or ``next``, the part of the page, which ``evidence.css`` styles.
-        joined: What separates the question from where its answer is.
     """
-    with st.container(key=place):
+    with st.container(key=place, horizontal=True):
         for key, question, where in suggestions:
             st.button(
-                f"{question}{joined}:small[{where}]",
+                question,
                 key=f"{place}-{key}",
-                width="stretch",
+                help=where,
                 on_click=streamlit_chat.queue_question,
                 args=(st.session_state, question),
             )
 
 
 def start_screen() -> None:
-    """Draw the suggested questions beside the stored documents, or say how to load them."""
-    st.markdown("### What do you want to check?")
-    st.markdown("Pick a question to start, or type your own below.")
-    questions, documents = st.columns([5, 6], gap="large")
-    with questions:
-        suggest(SUGGESTIONS, place="start", joined="  \n")
+    """Draw the stored documents over the suggested questions, or say how to load them."""
     stored = document_counts()
-    with documents:
-        if "error" in stored:
-            st.warning(f"{stored['error']}\n\n{stored['fix']}")
-        else:
-            st.html(evidence.field_html(stored["counts"]))
+    if "error" in stored:
+        st.warning(f"{stored['error']}\n\n{stored['fix']}")
+    else:
+        st.html(evidence.field_html(stored["counts"]))
+    with st.container(key="welcome"):
+        st.markdown("### What do you want to check?")
+    suggest(SUGGESTIONS, "start")
 
 
 def stored_chunks() -> int:
@@ -262,127 +253,41 @@ def stored_chunks() -> int:
     return st.session_state[STORED]
 
 
-def pick(key: str | None) -> None:
-    """Show the passage of the citation button ``key`` from the next run on."""
-    st.session_state["picked"] = key
+def show_conversation(transcript: Sequence[dict], answers: Sequence[evidence.Answer]) -> None:
+    """Draw every turn: the question, then the answer's steps and its text with its links."""
+    answer = iter(answers)
+    for turn in transcript:
+        with st.chat_message(turn["role"], avatar=streamlit_chat.AVATARS[turn["role"]]):
+            if turn["role"] == "user":
+                st.markdown(turn["content"])
+            else:
+                show_live_call(turn.get("calls", []))
+                st.markdown(next(answer).text)
 
 
-def cited_passages(blocks: Sequence[evidence.Block]) -> dict[str, tuple[evidence.Passage, str]]:
-    """Return ``{button key: (passage, claim)}`` for each citation of a passage a tool returned."""
-    return {
-        f"{number}-{place}": (citation.passage, block.text)
-        for number, block in enumerate(blocks)
-        for place, citation in enumerate(block.citations)
-        if citation.passage is not None
-    }
+def suggest_next(transcript: Sequence[dict]) -> None:
+    """Suggest the questions of ``SUGGESTIONS`` that the conversation has not asked."""
+    asked = {turn["content"] for turn in transcript}
+    left = [entry for entry in SUGGESTIONS if entry[1] not in asked]
+    if left:
+        suggest(left, "next")
 
 
-def show_claims(blocks: Sequence[evidence.Block], picked: str | None) -> None:
-    """Draw the answer: a claim beside a button per passage it cites, and other text as it is."""
-    for number, block in enumerate(blocks):
-        if not block.citations:
-            st.markdown(block.text)
-            continue
-        with st.container(key=f"claim-{number}"):
-            text, buttons = st.columns([5, 1.45])
-            text.markdown(block.text)
-            for place, citation in enumerate(block.citations):
-                key = f"{number}-{place}"
-                buttons.button(
-                    citation.label,
-                    key=f"cite-{key}",
-                    width="stretch",
-                    type="primary" if key == picked else "secondary",
-                    disabled=citation.passage is None,
-                    help=NOT_RETURNED if citation.passage is None else None,
-                    on_click=pick,
-                    args=(key,),
-                )
-
-
-def show_evidence(
-    found: Sequence[evidence.Passage],
-    cited: dict[str, tuple[evidence.Passage, str]],
-    picked: str | None,
-) -> None:
-    """Draw the picked passage as a page, then the search that returned it as a map.
-
-    When the answer cites no passage, the page is the nearest one, unmarked.
-    """
-    passage, claim = cited.get(picked) or (evidence.nearest(found)[0], None)
-    note = CITED_NOTE if cited else NOT_CITED_NOTE
-    # A passage of an earlier turn is not in ``found``: that search is not on the page.
-    returned = [other for other in found if other.call == passage.call and passage in found]
-    returned = returned or [passage]
-    stored = stored_chunks() if passage.in_aurora else 0
+def show_sources(answers: Sequence[evidence.Answer], answering: bool) -> None:
+    """Draw the passages the answers cite, or a moving map while a question is answered."""
     with st.container(key="evidence"):
-        st.html(evidence.sheet_html(passage, claim, note))
-        st.markdown(MAP_CAPTION)
-        st.html(
-            evidence.map_html(
-                returned,
-                passage,
-                [cited_passage.key for cited_passage, _ in cited.values()],
-                others=max(0, stored - len(returned)),
-                intro=st.session_state.pop("new_answer", False),
-            )
-        )
-
-
-def show_answer(question: str, answer: dict, earlier: Sequence[dict]) -> None:
-    """Draw the latest answer: its claims and steps on the left, its evidence on the right.
-
-    Args:
-        question: The question it answers.
-        answer: The answer's transcript turn.
-        earlier: The turns before it, whose passages the answer may still cite.
-    """
-    calls = answer.get("calls", [])
-    found = evidence.passages(calls)
-    before = [call for turn in reversed(earlier) for call in turn.get("calls", [])]
-    blocks = evidence.claims(answer["content"], found + evidence.passages(before))
-    cited = cited_passages(blocks)
-    picked = st.session_state.get("picked")
-    if picked not in cited:
-        picked = next(iter(cited), None)
-    left, right = st.columns([6, 5], gap="large")
-    with left:
-        st.markdown(f"### {streamlit_ui.escape(streamlit_ui.shorten(question, QUESTION_CHARS))}")
-        show_claims(blocks, picked)
-        failed = any("error" in call["result"] for call in calls)
-        show_tool_calls(calls, live=failed)
-        asked = {turn["content"] for turn in earlier} | {question}
-        left_over = [entry for entry in SUGGESTIONS if entry[1] not in asked]
-        if left_over:
-            st.markdown("**Try next**")
-            suggest(left_over, place="next", joined=" ")
-    if found or cited:
-        with right:
-            show_evidence(found, cited, picked)
-
-
-def show_earlier(transcript: Sequence[dict]) -> None:
-    """Draw the turns before the latest one, closed."""
-    if not transcript:
-        return
-    with st.expander(f"Earlier in this conversation: {len(transcript) // 2}"):
-        streamlit_chat.replay_transcript(st, list(transcript), show_tool_calls)
-
-
-def show_page(transcript: Sequence[dict]) -> None:
-    """Draw the latest answer with its evidence, or the start screen before the first question."""
-    if transcript:
-        show_answer(transcript[-2]["content"], transcript[-1], transcript[:-2])
-        show_earlier(transcript[:-2])
-    elif streamlit_chat.FAILED_KEY not in st.session_state:
-        start_screen()
+        if answering:
+            st.html(evidence.searching_html(stored_chunks()))
+        elif answers:
+            intro = st.session_state.pop("new_answer", False)
+            st.html(evidence.panel_html(answers, stored=stored_chunks(), intro=intro))
 
 
 def main() -> None:
-    """Draw the switches, the page and the chat input, and answer a new question.
+    """Draw the switches, the conversation with its sources and the input; answer a question.
 
-    While a question is being answered, no citation or suggestion button is on the page, since a
-    click on one would rerun the script and stop the turn.
+    While a question is being answered, no suggestion is on the page, since a click on one would
+    rerun the script and stop the turn. The citations are links that rerun nothing.
     """
     st.set_page_config(page_title=TITLE, layout="wide")
     st.html(STYLE)
@@ -391,23 +296,33 @@ def main() -> None:
     if agent is None:
         return
     transcript = st.session_state.setdefault("transcript", [])
-    # Emptied first while a question is answered, so nothing of the last page stays to click.
-    page = st.empty()
-    if streamlit_chat.PENDING_KEY not in st.session_state:
-        with page.container():
-            show_page(transcript)
-    streamlit_chat.take_question(st, ASK, lambda question: ask(agent, question, transcript))
+    answering = streamlit_chat.PENDING_KEY in st.session_state
+    # Emptied first while a question is answered, so nothing of the start screen stays to click.
+    start = st.empty()
+    if not transcript and not answering and streamlit_chat.FAILED_KEY not in st.session_state:
+        with start.container():
+            start_screen()
+    thread, sources = st.columns([7, 5], gap="large")
+    answers = evidence.read_answers(transcript)
+    with thread:
+        show_conversation(transcript, answers)
+        if transcript and not answering:
+            suggest_next(transcript)
+    with sources:
+        show_sources(answers, answering)
+
+    def answer(question: str) -> None:
+        with thread:
+            ask(agent, question, transcript)
+
+    streamlit_chat.take_question(st, ASK, answer)
 
 
 def ask(agent, question: str, transcript: list[dict]) -> None:
-    """Stream the agent's answer beside a moving map and record the turn in the transcript."""
+    """Show the question, stream the agent's answer and record both in the transcript."""
     turns = len(transcript)
-    live, search = st.columns([6, 5], gap="large")
-    search.html(evidence.searching_html(stored_chunks()))
-    with live:
-        streamlit_chat.ask(st, agent, question, transcript, stream_answer, model_id=CLAUDE_SONNET)
+    streamlit_chat.ask(st, agent, question, transcript, stream_answer, model_id=CLAUDE_SONNET)
     st.session_state["new_answer"] = len(transcript) > turns
-    st.session_state.pop("picked", None)
 
 
 if __name__ == "__main__":

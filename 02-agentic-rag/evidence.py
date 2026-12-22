@@ -1,9 +1,11 @@
-"""What the lab 2 app shows beside an answer: its claims, the passages they cite and a search map.
+"""What the lab 2 app shows with an answer: its citations as links, their passages and a map.
 
-``claims`` splits a finished answer into blocks and matches each citation to a passage the tools
-returned. ``sheet_html``, ``map_html`` and ``field_html`` draw the evidence as plain HTML elements
-for ``st.html``, which removes SVG and scripts; ``evidence.css`` gives them their look and motion.
-Nothing here imports Streamlit, and every text from a document or the model is HTML-escaped.
+``cite`` turns the citations of a finished answer into links to the passages the tools returned.
+``panel_html`` draws those passages, each over a map of its search, as plain HTML elements for
+``st.html``, which removes SVG and scripts. A citation is a link to ``#<id>``, and CSS shows the
+passage with that id (``:target``), so choosing one needs no script and no Streamlit rerun, and
+cannot stop an answer. ``evidence.css`` holds the look and the motion. Nothing here imports
+Streamlit, and every text from a document or the model is HTML-escaped.
 """
 
 import math
@@ -20,7 +22,6 @@ CHUNKS = re.compile(
 )
 URI = re.compile(r"^(?:s3|https?)://\S+$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-BULLET = re.compile(r"^\s*[-*+]\s+")
 SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 WORD = re.compile(r"[a-z0-9_]+")
 COMMON_WORDS = frozenset(
@@ -36,12 +37,15 @@ OTHERS = (445, 530)
 # The rows passages take in turn. With MIN_GAP between ranks, two labels on one row are 72 apart.
 HEIGHTS = (98, 214, 40, 156)
 MIN_GAP = 18
-FIELD_SIZE = (560, 450)
+FIELD_SIZE = (900, 330)
 # Where the start screen puts each document's dots: centre x, centre y and radius.
-FIELD_SPOTS = ((190, 185, 135), (432, 318, 72), (300, 370, 48), (70, 372, 44))
-KNOWLEDGE_BASE_SPOT = (446, 108, 88)
+FIELD_SPOTS = ((235, 150, 132), (490, 180, 66), (380, 285, 34), (90, 290, 34))
+KNOWLEDGE_BASE_SPOT = (705, 150, 104)
 KNOWLEDGE_BASE_DOTS = 46
 MAX_DOTS = 120
+CITED_NOTE = "The closest wording is marked. Does it support the claim?"
+NOT_CITED_NOTE = "The answer cites no passage. This is the nearest one the search returned."
+CHOSEN_LINK = "background: #FF8A3D !important; color: #1B0E04 !important;"
 
 
 @dataclass(frozen=True)
@@ -76,18 +80,32 @@ class Passage:
 
 @dataclass(frozen=True)
 class Citation:
-    """A citation in the answer: its label, and its passage or None when no tool returned it."""
+    """A citation of a returned passage: its link's id, the passage and the claim that cites it."""
 
-    label: str
-    passage: Passage | None
+    id: str
+    passage: Passage
+    claim: str
 
 
 @dataclass(frozen=True)
-class Block:
-    """A part of the answer: its Markdown, without its citations, and those citations."""
+class Answer:
+    """A finished answer: its Markdown with linked citations, those, and what its tools returned."""
 
     text: str
-    citations: tuple[Citation, ...] = ()
+    citations: tuple[Citation, ...]
+    found: tuple[Passage, ...]
+
+
+def read_answers(transcript: Sequence[dict]) -> list[Answer]:
+    """Return each answer of the transcript. An answer may cite a passage of an earlier one."""
+    answers: list[Answer] = []
+    known: list[Passage] = []
+    for number, turn in enumerate(turn for turn in transcript if turn["role"] == "assistant"):
+        found = passages(turn.get("calls", []))
+        text, citations = cite(turn["content"], found + known, number)
+        answers.append(Answer(text, tuple(citations), tuple(found)))
+        known = found + known
+    return answers
 
 
 def passages(calls: Sequence[dict]) -> list[Passage]:
@@ -132,38 +150,57 @@ def nearest(found: Iterable[Passage]) -> list[Passage]:
     return sorted(found, key=_nearness)
 
 
-# --- the answer's claims -------------------------------------------------------------------------
+# --- the answer's citations --------------------------------------------------------------------
 
 
-def claims(answer: str, found: Sequence[Passage]) -> list[Block]:
-    """Split ``answer`` into blocks: one per paragraph or list item that cites, the rest joined.
+def cite(answer: str, found: Sequence[Passage], turn: int) -> tuple[str, list[Citation]]:
+    """Return ``answer`` with a link in place of each citation, and what the links show.
+
+    A citation of a passage no tool returned becomes a red label that says so, not a link.
 
     Args:
         answer: The finished answer, in Markdown.
         found: The passages the conversation's tools returned, the latest turn's first.
+        turn: The answer's place in the conversation, which keeps the links' ids unique.
     """
-    blocks: list[Block] = []
-    for raw in _raw_blocks(answer):
-        text, citations = _take_citations(raw, found)
-        if citations:
-            blocks.append(Block(BULLET.sub("", text).strip(), citations))
-        elif blocks and not blocks[-1].citations:
-            blocks[-1] = Block(blocks[-1].text + raw)
-        else:
-            blocks.append(Block(raw))
-    return [block for block in blocks if block.text.strip()]
+    shown: list[str] = []
+    citations: list[Citation] = []
+    for block in _blocks(answer):
+        if block.lstrip().startswith("```"):
+            shown.append(block)
+            continue
+        claim = BRACKET.sub("", block)
+        linked: set[str] = set()
+
+        def link(match: re.Match, claim: str = claim, linked: set[str] = linked) -> str:
+            cited = _resolve(match.group(1).strip(), claim, found)
+            labels = []
+            for label, passage in cited:
+                key = passage.key if passage else label
+                if key in linked:
+                    continue
+                linked.add(key)
+                if passage is None:
+                    labels.append(f":red-badge[{label}: no search returned it]")
+                    continue
+                citations.append(Citation(f"t{turn}-{len(citations) + 1}", passage, claim))
+                labels.append(f"[{label}](#{citations[-1].id})")
+            return "".join(f" {label}" for label in labels) if cited else match.group(0)
+
+        shown.append(BRACKET.sub(link, block))
+    return "".join(shown), citations
 
 
-def _raw_blocks(answer: str) -> list[str]:
+def _blocks(answer: str) -> list[str]:
     """Return the paragraphs, list items and code blocks of ``answer``, line breaks included."""
     blocks: list[str] = []
     fenced = False
     new = True
     for line in answer.splitlines(keepends=True):
         starts = not fenced and (new or bool(LIST_ITEM.match(line)))
-        if line.strip() and (starts or not blocks):
+        if not blocks or (line.strip() and starts):
             blocks.append(line)
-        elif blocks:
+        else:
             blocks[-1] += line
         if line.lstrip().startswith("```"):
             fenced = not fenced
@@ -171,32 +208,18 @@ def _raw_blocks(answer: str) -> list[str]:
     return blocks
 
 
-def _take_citations(raw: str, found: Sequence[Passage]) -> tuple[str, tuple[Citation, ...]]:
-    """Return ``raw`` without its citations, and the citations, each one once."""
-    if raw.lstrip().startswith("```"):
-        return raw, ()
-    taken: dict[tuple[str, str | None], Citation] = {}
-    claim = BRACKET.sub("", raw)
+def _resolve(inner: str, claim: str, found: Sequence[Passage]) -> list[tuple[str, Passage | None]]:
+    """Return the label and passage of each thing a bracket cites, or nothing.
 
-    def take(match: re.Match) -> str:
-        cited = _resolve(match.group(1).strip(), claim, found)
-        for citation in cited:
-            key = citation.passage.key if citation.passage else None
-            taken.setdefault((citation.label, key), citation)
-        return "" if cited else match.group(0)
-
-    text = BRACKET.sub(take, raw)
-    return text, tuple(taken.values())
-
-
-def _resolve(inner: str, claim: str, found: Sequence[Passage]) -> list[Citation]:
-    """Return what a bracket cites: ``source, chunk N``, a source URI, or nothing."""
+    A bracket can hold ``source, chunk N``, several of them, or a source URI. A URI has many
+    passages, so it stands for the one that shares the most words with the claim.
+    """
     if URI.match(inner):
         same = [passage for passage in found if passage.source == inner]
         if not same:
-            return [Citation(PurePosixPath(inner).name, None)]
+            return [(PurePosixPath(inner).name, None)]
         best = max(same, key=lambda passage: _overlap(passage.content, claim))
-        return [Citation(best.label, best)]
+        return [(best.label, best)]
     cited = []
     source = ""
     for match in CHUNKS.finditer(inner):
@@ -204,7 +227,7 @@ def _resolve(inner: str, claim: str, found: Sequence[Passage]) -> list[Citation]
         for number in re.findall(r"\d+", match.group(2)):
             key = f"{source}#{number}"
             passage = next((passage for passage in found if passage.key == key), None)
-            cited.append(Citation(f"Chunk {number}", passage))
+            cited.append((f"Chunk {number}", passage))
     return cited if source else []
 
 
@@ -229,6 +252,62 @@ def _sentences(content: str) -> list[str]:
 
 
 # --- the evidence as HTML ------------------------------------------------------------------------
+
+
+def panel_html(answers: Sequence[Answer], *, stored: int = 0, intro: bool = False) -> str:
+    """Return the sources of the conversation, of which CSS shows one at a time.
+
+    That is the one whose link was chosen last, else the latest answer's first citation, else
+    (it cites nothing) the nearest passage its searches returned.
+
+    Args:
+        answers: The conversation's answers, the latest last.
+        stored: How many chunks ``rag.documents`` holds.
+        intro: Whether the latest answer is new, so its search and its passage play in.
+    """
+    latest = answers[-1]
+    first = latest.citations[0].id if latest.citations else None
+    sources = []
+    if first is None and latest.found:
+        body = _source(nearest(latest.found)[0], None, latest, stored=stored, intro=intro)
+        sources.append(f"<section class='source first'>{body}</section>")
+    for answer in answers:
+        for citation in answer.citations:
+            is_first = citation.id == first
+            body = _source(
+                citation.passage, citation.claim, answer, stored=stored, intro=intro and is_first
+            )
+            sources.append(
+                f"<span class='anchor' id='{citation.id}'></span>"
+                f"<section class='source {'first' if is_first else ''}'>{body}</section>"
+            )
+    return f"<div class='sources'>{''.join(sources)}</div>{_link_style(answers, first)}"
+
+
+def _source(
+    passage: Passage, claim: str | None, answer: Answer, *, stored: int, intro: bool
+) -> str:
+    """Return a passage over the map of the search that returned it."""
+    returned = [other for other in answer.found if other.call == passage.call]
+    if passage not in answer.found:
+        # An earlier answer's search returned it, so this answer's searches do not show it.
+        returned = [passage]
+    others = max(0, stored - len(returned)) if passage.in_aurora else 0
+    cited = {citation.passage.key for citation in answer.citations}
+    note = CITED_NOTE if claim else NOT_CITED_NOTE
+    return sheet_html(passage, claim, note) + map_html(
+        returned, passage, cited, others=others, intro=intro
+    )
+
+
+def _link_style(answers: Sequence[Answer], first: str | None) -> str:
+    """Return the CSS that marks the link of the source on show."""
+    ids = [citation.id for answer in answers for citation in answer.citations]
+    page = '[data-testid="stApp"]'
+    chosen = [f'{page}:has(#{link}:target) a[href="#{link}"]' for link in ids]
+    if first is not None:
+        chosen.append(f'{page}:not(:has(.anchor:target)) a[href="#{first}"]')
+    return f"<style>{','.join(chosen)}{{{CHOSEN_LINK}}}</style>" if chosen else ""
 
 
 def sheet_html(passage: Passage, claim: str | None, note: str) -> str:
@@ -298,6 +377,7 @@ def map_html(
         )
     label = escape("Nearest first: " + ", ".join(passage.label for passage in ordered), quote=True)
     return (
+        "<p class='caption'>What this search returned. Closer to <b>?</b> is a better match.</p>"
         f"<div class='map {'intro' if intro else ''}' role='img' aria-label='{label}'>{_waves()}"
         f"{_other_dots(others)}{''.join(beams)}<b class='question'>?</b>{''.join(dots)}</div>"
     )

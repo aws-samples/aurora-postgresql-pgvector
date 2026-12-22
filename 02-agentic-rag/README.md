@@ -113,19 +113,19 @@ the database settings and the Region.
    uv run streamlit run 02-agentic-rag/app.py
    ```
 
-   Pick a suggested question or type your own. When the answer ends, each claim has a button for
-   the passage it cites. Choose one to open the passage beside the answer. The app marks the
-   sentence that shares the most words with the claim. That shows you where to look. It does not
-   prove the claim. A grayed-out button means that no search returned the passage.
+   Pick a suggested question or type your own. The tool calls show above the answer as numbered
+   steps. A step shows the retriever, the query, what it found, such as `5 chunks, nearest 0.182`
+   or `4 passages, best score 0.710`, and how long it took. Open a step to see the chunks or
+   passages in a table.
+
+   When the answer ends, each citation becomes a link such as **Chunk 22**. Choose one to read the
+   passage beside the conversation. The app marks the sentence that shares the most words with the
+   claim. That shows you where to look. It does not prove the claim. A red label means that no
+   search returned the passage.
 
    The map under the passage shows what that search returned. A passage nearer to the question
    mark is a better match. The dots on the right are the stored chunks it did not return, in no
-   particular order.
-
-   The tool calls follow the answer as numbered steps. A step shows the retriever, the query,
-   what it found, such as `5 chunks, nearest 0.182` or `4 passages, best score 0.710`, and how
-   long it took. Open a step to see the chunks or passages in a table. **Add PDFs** at the top
-   ingests more PDFs into Aurora.
+   particular order. **Add PDFs** at the top ingests more PDFs into Aurora.
 
 ### Add the Knowledge Base
 
@@ -261,8 +261,8 @@ so a failure leaves the previous rows in place.
 |------|---------|
 | `ingest.py` | Creates `rag.documents` and its HNSW index, then ingests PDFs |
 | `agent.py` | `build_agent(with_kb=...)` and a command-line entry point |
-| `app.py` | Streamlit chat that shows each claim beside the passage it cites, and each tool call |
-| `evidence.py` | Finds the claims and their passages in an answer, and draws the passage and the map |
+| `app.py` | Streamlit chat that shows each tool call and the passages an answer cites |
+| `evidence.py` | Links an answer's citations to their passages, and draws the passage and the map |
 | `evidence.css` | The look and motion of the app |
 | `env.example` | The environment variables the lab reads, for use outside the workshop |
 | `../workshop_common/tools/rag.py` | The `search_documents` tool |

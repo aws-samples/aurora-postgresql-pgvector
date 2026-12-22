@@ -1,11 +1,14 @@
-"""The lab 2 evidence view: the claims of an answer, the passages they cite, and the page."""
+"""The lab 2 page: the citations of an answer, the passages they open, and the conversation."""
 
 import re
+import sys
 from pathlib import Path
 
 import pytest
 import streamlit
 from streamlit.testing.v1 import AppTest
+
+from workshop_common.tools import rag
 
 ROOT = Path(__file__).resolve().parent.parent
 LAB = "02-agentic-rag"
@@ -31,14 +34,17 @@ def kb(content: str, score: float | None = 0.7, uri: str | None = NOTES) -> dict
     return {"content": content, "source_uri": uri, "score": score}
 
 
-def cited(blocks) -> list[tuple[str, list[str]]]:
-    return [(block.text.strip(), [c.label for c in block.citations]) for block in blocks]
+def turn(question: str, answer: str, *calls: dict) -> list[dict]:
+    return [
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": answer, "calls": list(calls)},
+    ]
 
 
-# --- claims --------------------------------------------------------------------------------------
+# --- citations -----------------------------------------------------------------------------------
 
 
-def test_each_cited_paragraph_and_list_item_is_a_claim_without_its_citation(evidence):
+def test_each_citation_becomes_a_link_and_keeps_its_claim(evidence):
     found = evidence.passages([search(chunk(22), chunk(9))])
     answer = (
         f"Aurora keeps **six copies** [{AURORA}, chunk 22].\n\n"
@@ -46,11 +52,18 @@ def test_each_cited_paragraph_and_list_item_is_a_claim_without_its_citation(evid
         "- Nothing to cite here.\n"
     )
 
-    assert cited(evidence.claims(answer, found)) == [
-        ("Aurora keeps **six copies**.", ["Chunk 22"]),
-        ("**Cost:** it is bundled.", ["Chunk 9"]),
-        ("- Nothing to cite here.", []),
+    text, citations = evidence.cite(answer, found, 0)
+
+    assert text == (
+        "Aurora keeps **six copies** [Chunk 22](#t0-1).\n\n"
+        "- **Cost:** it is bundled [Chunk 9](#t0-2).\n"
+        "- Nothing to cite here.\n"
+    )
+    assert [(c.id, c.passage.label) for c in citations] == [
+        ("t0-1", "Chunk 22"),
+        ("t0-2", "Chunk 9"),
     ]
+    assert citations[1].claim == "- **Cost:** it is bundled.\n"
 
 
 @pytest.mark.parametrize(
@@ -64,45 +77,57 @@ def test_each_cited_paragraph_and_list_item_is_a_claim_without_its_citation(evid
         f"[{AURORA}, chunk 22] [{AURORA}, chunk 9] [{AURORA}, chunk 22]",
     ],
 )
-def test_the_ways_a_model_cites_two_chunks_all_give_two_buttons(evidence, citation):
+def test_the_ways_a_model_cites_two_chunks_all_give_two_links(evidence, citation):
     found = evidence.passages([search(chunk(22), chunk(9))])
 
-    [block] = evidence.claims(f"Six copies {citation}.", found)
+    text, citations = evidence.cite(f"Six copies {citation}.", found, 3)
 
-    assert [c.passage.label for c in block.citations] == ["Chunk 22", "Chunk 9"]
-    assert "[" not in block.text
+    assert text == "Six copies [Chunk 22](#t3-1) [Chunk 9](#t3-2)."
+    assert len(citations) == 2
 
 
-def test_a_citation_no_search_returned_has_no_passage(evidence):
-    [block] = evidence.claims(f"Six [{AURORA}, chunk 99].", evidence.passages([search(chunk(22))]))
+def test_a_citation_no_search_returned_is_a_red_label_not_a_link(evidence):
+    found = evidence.passages([search(chunk(22))])
 
-    assert [(c.label, c.passage) for c in block.citations] == [("Chunk 99", None)]
+    text, citations = evidence.cite(f"Six [{AURORA}, chunk 99].", found, 0)
+
+    assert text == "Six :red-badge[Chunk 99: no search returned it]."
+    assert citations == []
 
 
 def test_a_uri_citation_takes_the_passage_that_shares_the_claims_words(evidence):
     found = evidence.passages([search(kb("Logical replication."), kb("VACUUM has PROCESS_MAIN."))])
 
-    [block] = evidence.claims(f"VACUUM gains `PROCESS_MAIN` [{NOTES}].", found)
+    text, [citation] = evidence.cite(f"VACUUM gains `PROCESS_MAIN` [{NOTES}].", found, 0)
 
-    assert block.citations[0].passage.content == "VACUUM has PROCESS_MAIN."
-
-
-def test_links_brackets_and_code_are_not_citations(evidence):
-    answer = (
-        "See [the docs](https://example.com) and [note].\n\n"
-        f"```sql\nSELECT a[1]; -- [{AURORA}, chunk 22]\n\nSELECT 2;\n```\n"
-    )
-
-    [block] = evidence.claims(answer, evidence.passages([search(chunk(22))]))
-
-    assert block.text == answer and block.citations == ()
+    assert citation.passage.content == "VACUUM has PROCESS_MAIN."
+    assert text == "VACUUM gains `PROCESS_MAIN` [Passage 2](#t0-1)."
 
 
-@pytest.mark.parametrize("answer", ["", "\n\n", "One line", "1. a\n2. b\n"])
-def test_an_answer_without_citations_is_kept_as_written(evidence, answer):
-    assert "".join(block.text for block in evidence.claims(answer, [])) == answer.strip("\n") + (
-        "\n" if answer.strip() and answer.endswith("\n") else ""
-    )
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "",
+        "\n\nOne line",
+        "1. a\n2. b\n",
+        "See [the docs](https://example.com) and [note].\n",
+        f"```sql\nSELECT a[1]; -- [{AURORA}, chunk 22]\n\nSELECT 2;\n```\nDone.",
+    ],
+)
+def test_an_answer_without_citations_is_shown_as_written(evidence, answer):
+    assert evidence.cite(answer, evidence.passages([search(chunk(22))]), 0) == (answer, [])
+
+
+def test_an_answer_can_cite_a_passage_of_an_earlier_one(evidence):
+    transcript = [
+        *turn("How many?", f"Six [{AURORA}, chunk 22].", search(chunk(22))),
+        *turn("Say it again", f"Six ways [{AURORA}, chunk 22]."),
+    ]
+
+    first, second = evidence.read_answers(transcript)
+
+    assert second.citations[0].passage == first.citations[0].passage
+    assert [first.citations[0].id, second.citations[0].id] == ["t0-1", "t1-1"]
 
 
 # --- the passage and the map ---------------------------------------------------------------------
@@ -178,88 +203,95 @@ def test_passages_without_a_score_still_draw_in_the_order_returned(evidence):
     assert drawn.count("class='hit") == 3 and "nan" not in drawn and "inf" not in drawn
 
 
+def test_the_panel_opens_on_the_latest_answers_first_citation(evidence):
+    transcript = [
+        *turn("How many?", f"Six [{AURORA}, chunk 22].", search(chunk(22))),
+        *turn("Cost?", f"Bundled [{AURORA}, chunk 9] [{AURORA}, chunk 8].",
+              search(chunk(9), chunk(8))),
+    ]  # fmt: skip
+
+    panel = evidence.panel_html(evidence.read_answers(transcript), stored=97, intro=True)
+
+    [first] = re.findall(r"id='([\w-]+)'></span><section class='source first'", panel)
+    assert first == "t1-1"
+    assert re.findall(r"class='anchor' id='([\w-]+)'", panel) == ["t0-1", "t1-1", "t1-2"]
+    assert panel.count("class='map intro'") == 1
+    for link in ("t0-1", "t1-1", "t1-2"):
+        assert f':has(#{link}:target) a[href="#{link}"]' in panel
+
+
+def test_an_answer_that_cites_nothing_opens_the_nearest_passage_unmarked(evidence):
+    transcript = turn("VACUUM?", "Not in the documents.", search(chunk(7, 0.7), chunk(65, 0.69)))
+
+    panel = evidence.panel_html(evidence.read_answers(transcript))
+
+    assert "chunk 65" in panel and "<mark>" not in panel
+    assert evidence.NOT_CITED_NOTE in panel
+
+
+@pytest.mark.parametrize("calls", [[], [search()], [search() | {"result": {"error": "x"}}]])
+def test_an_answer_with_no_passages_draws_an_empty_panel(evidence, calls):
+    answers = evidence.read_answers(turn("VACUUM?", "No.", *calls))
+
+    assert evidence.panel_html(answers) == "<div class='sources'></div>"
+
+
 # --- the page in real Streamlit ------------------------------------------------------------------
 
 
 @pytest.fixture
 def page(monkeypatch):
-    """Run the lab's app with a finished turn in its transcript."""
-    from workshop_common.tools import rag
-
-    for name in ("app", "agent", "ingest", "evidence"):
-        monkeypatch.delitem(__import__("sys").modules, name, raising=False)
+    """Run the lab's app with a finished conversation in its transcript."""
+    names = ("app", "agent", "ingest", "evidence")
+    for name in names:
+        monkeypatch.delitem(sys.modules, name, raising=False)
     monkeypatch.delenv("KB_ID", raising=False)
     monkeypatch.setattr(rag, "document_counts", lambda: {"counts": {AURORA: 81}})
 
-    def run(*turns: tuple[str, str, list[dict]]) -> AppTest:
+    def run(*transcript: dict) -> AppTest:
         app = AppTest.from_file(str(ROOT / LAB / "app.py"), default_timeout=30)
-        app.session_state["transcript"] = [
-            turn
-            for question, answer, calls in turns
-            for turn in (
-                {"role": "user", "content": question},
-                {"role": "assistant", "content": answer, "calls": calls},
-            )
-        ]
+        app.session_state["transcript"] = list(transcript)
         app.run()
         assert not app.exception, [error.value for error in app.exception]
         return app
 
     yield run
-    for name in ("app", "agent", "ingest", "evidence"):
-        __import__("sys").modules.pop(name, None)
+    for name in names:
+        sys.modules.pop(name, None)
 
 
 def finished(*hits: dict) -> dict:
     return search(*hits) | {"outcome": f"{len(hits)} results", "ms": 40}
 
 
-def sheet(app: AppTest) -> str:
-    return next(html.proto.body for html in app.get("html") if "class='sheet'" in html.proto.body)
+def drawn_html(app: AppTest) -> str:
+    return "".join(html.proto.body for html in app.get("html"))
 
 
-def test_choosing_a_citation_shows_its_passage(page):
-    other = chunk(9, 0.4, "Replication is bundled into the price.")
-    answer = f"Six ways [{AURORA}, chunk 22].\n\nIt is bundled [{AURORA}, chunk 9]."
-    app = page(("How many?", answer, [finished(chunk(22), other)]))
-    assert "chunk 22" in sheet(app)
-
-    next(button for button in app.button if button.label == "Chunk 9").click().run()
-
-    assert not app.exception
-    assert "chunk 9" in sheet(app) and "<mark>Replication is bundled" in sheet(app)
-
-
-def test_a_citation_no_search_returned_cannot_be_opened(page):
-    app = page(("How many?", f"Six [{AURORA}, chunk 99].", [finished(chunk(22))]))
-
-    [button] = [button for button in app.button if button.label == "Chunk 99"]
-    assert button.disabled and "Do not trust the claim" in button.help
-
-
-def test_an_answer_can_cite_a_passage_of_an_earlier_turn(page):
+def test_the_conversation_shows_every_turn_with_links_to_its_sources(page):
     app = page(
-        ("How many?", f"Six [{AURORA}, chunk 22].", [finished(chunk(22))]),
-        ("Say it again", f"Six ways [{AURORA}, chunk 22].", []),
+        *turn("How many?", f"Six [{AURORA}, chunk 22].", finished(chunk(22))),
+        *turn("Cost?", f"Bundled [{AURORA}, chunk 9].", finished(chunk(9))),
     )
 
-    assert "chunk 22" in sheet(app)
-    assert [box.label for box in app.expander][-2:][0].startswith("Earlier in this conversation: 1")
-
-
-@pytest.mark.parametrize("calls", [[], [finished()], [search() | {"outcome": "error: x",
-    "result": {"error": "no table", "fix": "Run ingest.py."}}]])  # fmt: skip
-def test_an_answer_with_no_passage_draws_without_an_evidence_column(page, calls):
-    app = page(("How many?", "The documents do not say.", calls))
-
-    assert not [html for html in app.get("html") if "class='sheet'" in html.proto.body]
+    shown = [text.value for text in app.markdown]
+    assert "Six [Chunk 22](#t0-1)." in shown and "Bundled [Chunk 9](#t1-1)." in shown
+    assert [message.name for message in app.chat_message] == ["user", "assistant"] * 2
+    assert "id='t0-1'" in drawn_html(app) and "id='t1-1'" in drawn_html(app)
 
 
 def test_a_question_already_asked_is_not_suggested_again(page):
-    app = page(("How many copies of my data does Aurora keep?", "Six.", []))
+    app = page(*turn("How many copies of my data does Aurora keep?", "Six."))
 
     suggested = [button.label for button in app.button if str(button.key).startswith("next-")]
     assert len(suggested) == 3 and not any("How many copies" in label for label in suggested)
+
+
+def test_the_start_screen_shows_the_documents_and_the_suggestions(page):
+    app = page()
+
+    assert "class='field'" in drawn_html(app) and "81" in drawn_html(app)
+    assert len([button for button in app.button if str(button.key).startswith("start-")]) == 4
 
 
 # --- the stylesheet ------------------------------------------------------------------------------
@@ -271,7 +303,7 @@ def test_every_streamlit_name_the_stylesheet_uses_is_in_the_installed_streamlit(
     scripts = Path(streamlit.__file__).parent / "static" / "static" / "js"
     shipped = "".join(path.read_text(errors="ignore") for path in scripts.glob("*.js"))
 
-    names = set(re.findall(r'data-testid="(\w+)"', style)) | {"stMain"}
+    names = set(re.findall(r'data-testid="(\w+)"', style))
     missing = {name for name in names if name not in shipped}
 
     assert len(names) > 10 and not missing
