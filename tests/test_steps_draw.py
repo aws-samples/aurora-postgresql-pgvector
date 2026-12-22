@@ -15,7 +15,9 @@ from streamlit.testing.v1 import AppTest
 from workshop_common.streamlit_ui import escape
 
 ROOT = Path(__file__).resolve().parent.parent
-LAB_MODULES = ("app", "agent", "ingest", "cache", "reuse", "orchestrator", "specialists")
+LAB_MODULES = (
+    "app", "agent", "ingest", "evidence", "cache", "reuse", "orchestrator", "specialists",
+)  # fmt: skip
 FAILED = {"error": "the server refused the call", "fix": "Check the setting, then ask again."}
 CITED_PRODUCT = "product 42: Quiet Keyboard"
 UNCITED_PRODUCT = "product 7: Loud Keyboard"

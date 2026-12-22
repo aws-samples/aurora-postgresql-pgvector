@@ -1,0 +1,145 @@
+/* The look and motion of the lab 2 app. The [data-testid] names are Streamlit 1.68's own;
+   tests/test_rag_evidence.py checks that they still exist. */
+[data-testid="stApp"] {background: radial-gradient(1100px 620px at 78% 18%, #262B31 0, #14171A 62%);}
+[data-testid="stHeader"] {background: transparent;}
+[data-testid="stBottom"] > div {background: linear-gradient(transparent, #14171A 1.5rem);}
+/* With a chat input, Streamlit scrolls .stMain to the end as an answer grows, past the question and
+   the passage. The page scrolls in .stMain's parent instead, so a new answer starts at its top. */
+[data-testid="stAppViewContainer"] {overflow-y: auto;}
+.stMain {overflow: visible; height: auto; min-height: 100%;}
+[data-testid="stMainBlockContainer"] {max-width: 1280px; padding: 3.9rem 1rem 0;}
+[data-testid="stMainBlockContainer"] h1 {font-size: 1.15rem; font-weight: 500; padding: 0;}
+[data-testid="stMainBlockContainer"] h3 {
+  font-size: 2.1rem; line-height: 1.15; letter-spacing: -.02em; padding: .75rem 0; text-wrap: balance;}
+[data-testid="stMainBlockContainer"] :is(h1, h3, p, li, summary) {color: #FFFFFF;}
+[data-testid="stExpander"] details {background: #1B1F23; border-color: #59626A;}
+[data-testid="stPopoverButton"] {background: #1D2125; border-color: #59626A;}
+[data-testid="stPopoverBody"] {background: #2C3238; box-shadow: 0 24px 48px #00000099;}
+[data-testid="stChatInput"] > div {
+  background: #2C3238; border-color: #59626A; box-shadow: 0 10px 28px #00000066;}
+[data-testid="stChatInput"] textarea::placeholder {color: #C3CAD0;}
+
+/* Suggested questions. */
+.st-key-start button, .st-key-next button {
+  background: #2C3238; border-color: #59626A; justify-content: flex-start;
+  transition: translate .2s, background .2s, border-color .2s;}
+.st-key-start button {min-height: 4.8rem; padding: .8rem 1.1rem;}
+.st-key-next button {min-height: 2.4rem; padding: .35rem 1rem;}
+:is(.st-key-start, .st-key-next) button:hover {background: #363D44; border-color: #FF8A3D;}
+.st-key-start button:hover {translate: 6px 0;}
+:is(.st-key-start, .st-key-next) button > div {justify-content: flex-start; width: 100%;}
+:is(.st-key-start, .st-key-next) button p {text-align: left; line-height: 1.5;}
+:is(.st-key-start, .st-key-next) button p span {color: #FFB27F;}
+.st-key-next {gap: .4rem;}
+[data-testid="stChatMessage"] {margin-top: .75rem;}
+
+/* Claims: the one whose passage shows is raised. */
+[data-testid="stLayoutWrapper"]:has(> [class*="st-key-claim-"]) + [data-testid="stLayoutWrapper"]:has(> [class*="st-key-claim-"]) {
+  margin-top: -.9rem;}
+[class*="st-key-claim-"] {padding: .8rem 1.1rem; border-radius: 10px; transition: background .18s;}
+[class*="st-key-claim-"]:has(button[kind="primary"]) {
+  background: #2C3238; box-shadow: inset 0 1px 0 #ffffff14, 0 10px 24px #00000059;}
+[class*="st-key-cite-"] button[kind="primary"] p {color: #1B0E04; font-weight: 600;}
+[class*="st-key-cite-"] button[kind="secondary"] {background: #1D2125; border-color: #59626A;}
+
+/* The passage: a lit page with others stacked behind it. */
+.sheet {
+  background: #F2F5F7; border-radius: 4px; padding: 1.4rem 1.7rem 1.2rem; margin-bottom: 1.6rem;
+  box-shadow: 0 18px 0 -10px #B4BEC6, 0 36px 0 -20px #75818B, 0 34px 48px #00000080;
+  animation: rise .45s both cubic-bezier(.2, .8, .2, 1);}
+[data-testid="stMainBlockContainer"] .sheet :is(h4, p, summary, strong) {color: #14191D;}
+[data-testid="stMainBlockContainer"] .sheet h4 {
+  font-size: 1rem; font-weight: 400; margin: 0; padding: 0 0 .7rem; overflow-wrap: anywhere;}
+.sheet p {line-height: 1.7; margin: 0 0 .8rem; overflow-wrap: anywhere;}
+[data-testid="stMainBlockContainer"] .sheet .note {color: #4C5963; font-size: .9rem;}
+.sheet summary {cursor: pointer; font-size: .9rem; font-weight: 500;}
+.sheet details p {margin-top: .7rem; max-height: 16rem; overflow-y: auto;}
+.sheet mark {
+  color: #14191D; background: linear-gradient(#FFD43B, #FFD43B) no-repeat; background-size: 100% 100%;
+  border-radius: 2px; padding: .1rem .2rem; box-decoration-break: clone;
+  -webkit-box-decoration-break: clone; animation: sweep .7s .4s both ease-out;}
+
+/* The page and the map stay in view while a long answer scrolls. */
+[data-testid="stColumn"]:has(> * .st-key-evidence) {position: sticky; top: 4rem; align-self: flex-start;}
+
+/* The search map. */
+.map {position: relative; max-width: 540px; height: 250px; overflow: hidden;}
+.map .other {position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #4E5860;}
+.map .question {
+  position: absolute; left: 6.7%; top: 125px; translate: -50% -50%; width: 36px; height: 36px;
+  border-radius: 50%; background: #FFFFFF; color: #14191D; display: grid; place-items: center;
+  font-size: 1.2rem;}
+.map .hit {position: absolute; width: 0; height: 0;}
+.map .hit i {
+  position: absolute; width: 13px; height: 13px; border-radius: 50%; background: #7F8A93;
+  translate: -50% -50%;}
+.map .hit :is(span, em) {
+  position: absolute; translate: -50% 0; white-space: nowrap; font-style: normal; font-size: .84rem;
+  color: #C3CAD0;}
+.map .hit span {bottom: 11px;}
+.map .hit em {top: 9px; font-variant-numeric: tabular-nums; display: none;}
+.map .hit:is(.cited, .picked) :is(span, em) {color: #FFFFFF; display: block;}
+.map .hit:is(.cited, .picked) i {width: 19px; height: 19px; background: #FF8A3D;}
+.map .hit.picked span {font-weight: 600;}
+.map .hit.picked i {animation: glow 2.2s infinite ease-in-out;}
+.map .beam {
+  position: absolute; left: 6.7%; top: 124px; height: 2px; background: #7A4A2A;
+  transform-origin: 0 50%;}
+.map .beam.picked {
+  background: linear-gradient(90deg, #FF8A3D33, #FF8A3D); height: 3px;
+  animation: draw .5s both ease-out;}
+.map .wave {
+  position: absolute; left: 6.7%; top: 125px; width: 1000px; height: 1000px; margin: -500px;
+  border-radius: 50%; border: 2px solid #FF8A3D; opacity: 0;}
+
+.map.searching {margin-top: 5rem;}
+.map.searching .wave {animation: wave 2.4s calc(var(--d) * 3) infinite ease-out;}
+
+/* The start screen: a dot per stored chunk. A suggestion lights the document that answers it. */
+.field {position: relative; width: 100%; aspect-ratio: 560 / 450; margin-top: -3.5rem;}
+.field i {
+  position: absolute; width: var(--s); height: var(--s); border-radius: 50%; background: #7F8A93;
+  box-sizing: border-box; transition: background .25s, opacity .25s, box-shadow .25s;
+  animation: arrive .6s var(--in) both cubic-bezier(.2, .8, .2, 1),
+    drift 5s var(--d) infinite ease-in-out;}
+.field span {
+  position: absolute; translate: -50% -50%; color: #FFFFFF; font-size: .92rem; white-space: nowrap;}
+.field .kb i {background: transparent; border: 1.5px solid #7F8A93;}
+[data-testid="stApp"]:has(.st-key-start button:is(:hover, :focus-visible)) .field i {opacity: .22;}
+[data-testid="stApp"]:has([class*="st-key-start-aurora"] button:is(:hover, :focus-visible)) .aurora i,
+[data-testid="stApp"]:has([class*="st-key-start-bedrock"] button:is(:hover, :focus-visible)) .bedrock i {
+  background: #FF8A3D; opacity: 1; box-shadow: 0 0 14px #FF8A3D88;}
+[data-testid="stApp"]:has([class*="st-key-start-kb"] button:is(:hover, :focus-visible)) .kb i {
+  background: #FFD43B; border-color: #FFD43B; opacity: 1; box-shadow: 0 0 14px #FFD43B88;}
+
+/* A new answer plays once: the search, then the page, then the claims. */
+.map.intro .wave {animation: wave 1.4s var(--d) both ease-out;}
+.map.intro .hit {animation: pop .45s var(--d) both cubic-bezier(.2, 1.5, .4, 1);}
+.map.intro .beam {animation: draw .5s calc(var(--d) + .3s) both ease-out;}
+[data-testid="stApp"]:has(.map.intro) .sheet {animation-delay: .8s;}
+[data-testid="stApp"]:has(.map.intro) .sheet mark {animation-delay: 1.3s;}
+[data-testid="stApp"]:has(.map.intro) [class*="st-key-claim-"] {animation: say .5s .9s both ease-out;}
+
+@keyframes rise {from {opacity: 0; translate: 0 26px; rotate: .8deg;}}
+@keyframes sweep {from {background-size: 0% 100%;}}
+@keyframes say {from {opacity: 0; translate: 0 10px;}}
+@keyframes arrive {from {scale: 0;}}
+@keyframes drift {50% {translate: 0 -6px;}}
+@keyframes glow {
+  0%, 100% {box-shadow: 0 0 0 3px #FF8A3D33;}
+  50% {box-shadow: 0 0 0 9px #FF8A3D26, 0 0 24px #FF8A3D99;}}
+@keyframes draw {from {transform: scaleX(0);}}
+@keyframes wave {0% {opacity: 1; scale: 0;} 70% {opacity: .5;} 100% {opacity: 0; scale: 1;}}
+@keyframes pop {from {opacity: 0; scale: .2;}}
+
+@media (max-width: 1000px) {
+  .field {margin-top: 0;}
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-evidence) {
+    flex-direction: column;}
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-evidence)
+    > [data-testid="stColumn"] {width: 100%; flex: none; position: static;}
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="stApp"] *:is(.sheet, mark, .map *, .field i, button, [class*="st-key-claim-"]) {
+    animation: none; transition: none;}
+}

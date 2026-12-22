@@ -100,6 +100,16 @@ def test_k_is_clamped_between_1_and_10(rag_db, ingest, monkeypatch, requested, e
     assert len(search_documents("text 3", k=requested)["results"]) == expected
 
 
+def test_document_counts_lists_the_chunks_of_each_document(documents):
+    counts = rag.document_counts()["counts"]
+
+    assert sum(counts.values()) == 3 and set(counts.values()) == {1}
+
+
+def test_document_counts_of_an_empty_database_says_how_to_load_the_documents(rag_db):
+    assert rag.document_counts() == {"error": rag.NO_DOCUMENTS_TABLE, "fix": rag.DOCUMENTS_FIX}
+
+
 def test_missing_table_returns_the_error_dict(rag_db, monkeypatch):
     monkeypatch.setattr(rag, "embed", lambda query: _axis(0))
     with psycopg.connect(autocommit=True) as db:

@@ -29,7 +29,9 @@ APPS = (
     "05-valkey-cache-memory",
     "06-capstone-multi-agent",
 )
-LAB_MODULES = ("app", "agent", "ingest", "cache", "reuse", "orchestrator", "specialists")
+LAB_MODULES = (
+    "app", "agent", "ingest", "evidence", "cache", "reuse", "orchestrator", "specialists",
+)  # fmt: skip
 TIMEOUT = 30
 SAMPLE_PDF = ROOT / "02-agentic-rag" / "data" / "Amazon Bedrock FAQs.pdf"
 SCRATCH_DATABASE = "app_failures_test"

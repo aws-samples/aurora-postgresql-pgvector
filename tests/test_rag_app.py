@@ -64,7 +64,9 @@ def app(load_lab_module, monkeypatch):
     module = load_lab_module(LAB, "app")
     fake = MagicMock()
     fake.session_state = {}
+    fake.columns.side_effect = lambda widths, **options: [MagicMock() for _ in widths]
     monkeypatch.setattr(module, "st", fake)
+    monkeypatch.setattr(module, "document_counts", lambda: {"counts": {"Aurora.pdf": 81}})
     return module
 
 
@@ -97,7 +99,7 @@ def stored_sources(app, scratch_db, monkeypatch):
 
 
 def _errors(app) -> list[str]:
-    return [call.args[0] for call in app.st.sidebar.error.call_args_list]
+    return [call.args[0] for call in app.st.error.call_args_list]
 
 
 def test_unreadable_uploads_show_one_message_each_and_the_rest_are_ingested(app, stored_sources):
@@ -115,7 +117,7 @@ def test_unreadable_uploads_show_one_message_each_and_the_rest_are_ingested(app,
     assert "locked.pdf" in errors[0] and "encrypted" in errors[0]
     assert "notes.pdf" in errors[1] and "not a readable PDF" in errors[1]
     assert "scan.pdf" in errors[2] and "no extractable text" in errors[2]
-    assert app.st.sidebar.success.call_count == 1
+    assert app.st.success.call_count == 1
     assert stored_sources() == ["good.pdf"]
 
 
@@ -130,7 +132,7 @@ def test_an_upload_without_pghost_says_to_restart_the_app_after_loading_the_sett
         "PGHOST is not set, so the database settings are missing. In the terminal that started "
         "this command or app, stop it, run `source ~/.workshop/pg-env.sh`, then start it again."
     ]
-    assert app.st.sidebar.success.call_count == 0
+    assert app.st.success.call_count == 0
 
 
 def test_a_file_over_the_size_limit_is_rejected_by_name(app, stored_sources):
@@ -431,8 +433,7 @@ def test_a_submitted_question_is_answered_with_the_input_disabled(app, monkeypat
     st.rerun.assert_called_once_with()
 
 
-def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app, shown_captions):
-    app.st.chat_input.return_value = None
+def test_the_page_opens_with_the_suggested_questions(app):
     app.st.toggle.return_value = False
     app.st.button.return_value = False
     app.st.session_state.update(agent=SimpleNamespace(messages=[]), agent_kb=False)
@@ -440,30 +441,31 @@ def test_the_page_opens_with_the_lab_the_title_and_what_the_agent_does(app, show
     app.main()
 
     app.st.set_page_config.assert_called_once_with(
-        page_title="Agentic RAG on Aurora PostgreSQL", layout="centered"
+        page_title="Agentic RAG on Aurora PostgreSQL", layout="wide"
     )
-    app.st.markdown.assert_any_call(":primary[Lab 2]")
-    app.st.title.assert_called_once_with("Agentic RAG on Aurora PostgreSQL")
-    caption = shown_captions(app.st)[0]
-    assert caption == app.CAPTION and len(caption) < 120
+    app.st.html.assert_any_call(app.STYLE)
+    assert app.STYLE.is_file()
+    buttons = {call.kwargs["key"]: call.kwargs for call in app.st.button.call_args_list if call[1]
+               and "key" in call.kwargs}  # fmt: skip
+    assert list(buttons) == [f"start-{key}" for key, _, _ in app.SUGGESTIONS]
+    chosen = buttons["start-kb-vacuum"]
+    chosen["on_click"](*chosen["args"])
+    assert app.st.session_state[streamlit_chat.PENDING_KEY] == (
+        "Which VACUUM options are new in PostgreSQL 16?"
+    )
 
 
-def test_the_sidebar_lists_the_retrievers_the_upload_and_the_models_last(app):
+def test_the_header_offers_the_knowledge_base_the_upload_and_the_models(app):
     app.st.toggle.return_value = False
     app.st.button.return_value = False
 
-    app.sidebar()
+    app.header()
 
-    written = [c for c in app.st.mock_calls if c[0] in ("markdown", "toggle")]
-    assert written[0] == ("markdown", (":material/database: **pgvector workshop**",), {})
-    assert ("markdown", ("**Retrievers**",), {}) in written
-    assert ("markdown", ("`search_documents`",), {}) in written
-    assert ("markdown", ("`retrieve_from_knowledge_base`",), {}) in written
-    assert ("markdown", ("**Add PDFs to Aurora**",), {}) in written
     assert app.st.toggle.call_args.args[0] == "Add the Knowledge Base tool"
+    assert app.st.popover.call_args.args[0] == "Add PDFs"
     assert app.st.file_uploader.call_args.args[0] == "PDF files"
     assert app.st.button.call_args.args[0] == "Ingest"
-    model_line = written[-1][1][0]
+    model_line = app.st.markdown.call_args.args[0]
     assert model_line == f":gray[:small[{app.MODEL_LINE}]]"
     assert CLAUDE_SONNET in model_line and EMBEDDING_MODEL in model_line
 
@@ -493,7 +495,7 @@ def test_the_knowledge_base_toggle_is_off_and_shows_the_fix_while_kb_id_is_not_u
     monkeypatch.setenv("KB_ID", "None")
     app.st.button.return_value = False
 
-    app.sidebar()
+    app.header()
 
     toggle = app.st.toggle.call_args.kwargs
     assert toggle["disabled"] is True
@@ -505,7 +507,7 @@ def test_the_knowledge_base_toggle_is_on_offer_once_kb_id_names_a_knowledge_base
     monkeypatch.delenv("KB_ID", raising=False)
     app.st.button.return_value = False
 
-    app.sidebar()
+    app.header()
 
     toggle = app.st.toggle.call_args.kwargs
     assert toggle["disabled"] is False and toggle["help"] is None
