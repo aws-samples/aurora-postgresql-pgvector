@@ -54,9 +54,9 @@ aws cloudformation create-stack \
     ParameterKey=ParticipantRoleArn,ParameterValue=arn:aws:iam::ACCOUNT_ID:role/YOUR_ROLE
 ```
 
-Wait for `CREATE_COMPLETE` (about 20 minutes), then open the private `CodeEditorURL`
-output. Code Editor may need up to 15 more minutes to install tools. If its terminal says setup
-is still running, check `cat ~/.workshop/setup-finished` there. Once it prints `ok`, run `exec bash`
+Wait for `CREATE_COMPLETE` (up to 35 minutes), then open the private `CodeEditorURL`
+output. The stack waits for Code Editor setup to end. If you open the editor early and its terminal
+says setup is still running, check `cat ~/.workshop/setup-finished` there. Once it prints `ok`, run `exec bash`
 and reload the tab. For `failed`, see [Code Editor troubleshooting](https://catalog.workshops.aws/pgvector/en-US/8-troubleshooting/1-code-editor-application-access).
 
 ## Parameters
@@ -67,6 +67,7 @@ and reload the tab. For `failed`, see [Code Editor troubleshooting](https://cata
 | `AssetsBucketName`, `AssetsBucketPrefix` | Keep the defaults. They name the public bucket and prefix that hold the nested templates and the setup script. Keep the prefix's trailing slash. |
 | `CodeEditorInstanceType` | `t4g.medium` by default, enough for every lab. |
 | `CodeEditorVolumeSize` | 40 GB by default. |
+| `FailStackOnSetupProblem` | Keep `false`. The stack then completes when setup ends with a problem, so you can fix it from the Code Editor terminal. Workshop Studio events use `true`. |
 | `TemplateName`, `VpcName`, `VpcCIDR`, the six subnet CIDRs, `DefaultCodeRepository` | Keep the defaults. They are the values Workshop Studio uses. |
 
 ## Outputs
