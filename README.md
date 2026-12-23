@@ -100,8 +100,8 @@ If you are developing on your own machine, jump to [Set up once](#set-up-once).
 2. Deploy the [CloudFormation template](cloudformation/genai-pgvector-labs.yml) in `us-west-2`
    or `us-east-1`. Supply the ARN of an IAM role in the account as `ParticipantRoleArn`.
    Keep the other defaults. See [deployment steps and outputs](cloudformation/README.md).
-3. Allow about 20 minutes for `CREATE_COMPLETE`. Open the private `CodeEditorURL` output.
-   Editor setup can take up to 15 more minutes. If the terminal is still installing tools,
+3. Allow up to 35 minutes for `CREATE_COMPLETE`, which includes editor setup. Open the private
+   `CodeEditorURL` output. If you open it early and the terminal is still installing tools,
    run `cat ~/.workshop/setup-finished`. When it prints `ok`, run `exec bash` and reload the tab.
    If it prints `failed`, follow [troubleshooting](https://catalog.workshops.aws/pgvector/en-US/8-troubleshooting/1-code-editor-application-access).
 4. Run the [Lab 1 check](#lab-checks). When you finish, follow [Cost and cleanup](#cost-and-cleanup).

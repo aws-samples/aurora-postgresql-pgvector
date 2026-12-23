@@ -114,6 +114,15 @@ Parameters:
     Type: Number
     Default: 40
 
+  # contentspec.yaml passes true at an event, so an account whose setup failed shows as failed and
+  # Workshop Studio can deploy it again. In an account of your own, the stack completes either way
+  # and the Code Editor terminal lists each problem with its fix.
+  FailStackOnSetupProblem:
+    Description: When true, the stack fails if Code Editor setup ends with a problem that stops the labs
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+
 Resources:
   VPCStack:
     Type: AWS::CloudFormation::Stack
@@ -169,6 +178,7 @@ Resources:
         DBSecretArn: !GetAtt APGStack.Outputs.RDSSecrets
         AssetsBucketName: !Ref AssetsBucketName
         AssetsBucketPrefix: !Ref AssetsBucketPrefix
+        FailStackOnSetupProblem: !Ref FailStackOnSetupProblem
 
   # Access-log target for the Knowledge Base and lake buckets. ACLs are off, so nothing but the
   # policy below grants access, and the public access block keeps the bucket private. It does not
