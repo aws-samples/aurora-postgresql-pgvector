@@ -301,6 +301,9 @@ what belongs to one conversation out of it:
   travel, so an answer about the train is reused for a question about a taxi on the same trip.
   Turned off, the app reuses directions by similarity alone: the unsafe teaching example.
 - The app does not store an answer when a tool returned an error.
+- After the first turn, the app does not store an answer that points back at the conversation,
+  such as "the same option again" or "as I said". The step shows `not stored: the answer refers
+  to this conversation`. The agent is also told to write answers that make sense on their own.
 
 The guards read words, not meaning, so they can be wrong both ways. Some mistakes cost a model
 call: "Is it far from here to Sydney Airport?" skips the cache, and so does "Is Tokyo cheaper
@@ -321,7 +324,8 @@ Others let something through:
 - An answer given after earlier turns that said nothing about you is stored, and the agent saw
   those turns when it wrote it. That includes a turn that pointed back or named no known city:
   after "What food should I try there?", the answer to "What food should I try in Sydney?" is
-  stored, although the agent wrote it with that turn in view.
+  stored, although the agent wrote it with that turn in view. Only an answer that points back in
+  words the list holds, such as "again" or "earlier", stays out.
 
 Every session's cache step shows the text of the nearest stored question, so keep personal
 details out of the questions you ask the app.

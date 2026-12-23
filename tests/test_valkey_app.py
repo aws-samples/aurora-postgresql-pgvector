@@ -77,8 +77,9 @@ SEARCH_RESULT = json.dumps({"results": [{**SENTENCE, "distance": 0.214}]})
 class FakeAgent:
     """Streams one tool call and an answer, like the real agent, with Strands' tool hooks."""
 
-    def __init__(self, result_text=SEARCH_RESULT):
+    def __init__(self, result_text=SEARCH_RESULT, answer="Take the train."):
         self.result_text = result_text
+        self.answer = answer
         self.questions = []
         self.messages = []
         self.hooks = HookRegistry()
@@ -94,7 +95,7 @@ class FakeAgent:
 
     async def stream_async(self, question):
         self.questions.append(question)
-        yield {"data": "Take the train."}
+        yield {"data": self.answer}
         async for event in self.search("1", "airport"):
             yield event
 
@@ -279,6 +280,26 @@ def test_an_answer_built_on_a_tool_error_is_not_stored(lab):
     assert outcome.text == "Take the train."
     assert cache.stored == []
     assert "not stored" in outcome.calls[-1]["outcome"]
+
+
+@pytest.mark.parametrize(("earlier", "stored"), [
+    (["What is Sydney known for?"], []),
+    ([], [(QUESTION, "Take the train again.")]),
+], ids=["later turn", "first turn"])
+def test_an_answer_that_points_back_is_shown_but_stored_only_in_a_first_turn(
+    lab, earlier, stored
+):
+    cache = FakeCache(lab.far_miss)
+    agent = FakeAgent(answer="Take the train again.")
+    agent.messages = [{"role": "user", "content": [{"text": said}]} for said in earlier]
+
+    outcome = run(lab, cache, agent)
+
+    assert outcome.text == "Take the train again."
+    assert cache.stored == stored
+    assert outcome.calls[-1]["outcome"].endswith(
+        ", stored in the cache" if stored
+        else ", not stored: the answer refers to this conversation")
 
 
 SETTINGS_HINT = (
